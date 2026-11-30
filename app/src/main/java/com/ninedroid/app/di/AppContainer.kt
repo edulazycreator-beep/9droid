@@ -21,6 +21,8 @@ import com.ninedroid.app.domain.attachments.AttachmentStore
 import com.ninedroid.app.system.HealthScheduler
 import com.ninedroid.app.system.BackupScheduler
 import com.ninedroid.app.system.GitHubBackup
+import com.ninedroid.app.system.ApkInstaller
+import com.ninedroid.app.data.repository.ProjectsRepository
 import com.ninedroid.app.domain.github.GitHubApi
 import com.ninedroid.app.system.KeyNotifier
 import com.ninedroid.app.system.SharedInbox
@@ -36,6 +38,8 @@ import com.ninedroid.app.domain.agent.tools.GitHubCreateRepoTool
 import com.ninedroid.app.domain.agent.tools.GitHubWriteFilesTool
 import com.ninedroid.app.domain.agent.tools.AndroidScaffoldTool
 import com.ninedroid.app.domain.agent.tools.GitHubActionsStatusTool
+import com.ninedroid.app.domain.agent.tools.AndroidIconTool
+import com.ninedroid.app.domain.agent.tools.EditImageTool
 import com.ninedroid.app.domain.github.GitHubFiles
 import com.ninedroid.app.domain.agent.tools.HttpRequestTool
 import com.ninedroid.app.domain.agent.tools.LocalNotesTool
@@ -132,6 +136,8 @@ class AppContainer(context: Context) {
     val attachmentStore: AttachmentStore by lazy { AttachmentStore(appContext) }
     val gitHubApi: GitHubApi by lazy { GitHubApi(okHttpClient, toolsRepository) }
     val gitHubFiles: GitHubFiles by lazy { GitHubFiles(gitHubApi) }
+    val projectsRepository: ProjectsRepository by lazy { ProjectsRepository(appContext) }
+    val apkInstaller: ApkInstaller by lazy { ApkInstaller(appContext, gitHubApi, gitHubFiles) }
     val gitHubBackup: GitHubBackup by lazy { GitHubBackup(gitHubApi, configTransferRepository, settingsRepository) }
 
     val summarizer: ConversationSummarizer by lazy { ConversationSummarizer(routerEngine) }
@@ -152,10 +158,12 @@ class AppContainer(context: Context) {
                 GitHubGrepTool(gitHubFiles),
                 GitHubEditFileTool(gitHubFiles),
                 GenerateImageTool(routerEngine, attachmentStore),
-                GitHubCreateRepoTool(gitHubFiles),
+                GitHubCreateRepoTool(gitHubFiles, projectsRepository),
                 GitHubWriteFilesTool(gitHubFiles),
-                AndroidScaffoldTool(gitHubFiles),
-                GitHubActionsStatusTool(gitHubFiles, gitHubApi)
+                AndroidScaffoldTool(gitHubFiles, projectsRepository),
+                GitHubActionsStatusTool(gitHubFiles, gitHubApi),
+                AndroidIconTool(routerEngine, gitHubFiles, attachmentStore),
+                EditImageTool(routerEngine, attachmentStore)
             ),
             toolsRepository,
             mcpClient,
@@ -180,6 +188,10 @@ class AppContainer(context: Context) {
                 if (!settingsRepository.current.creatorAgentsSeeded) {
                     agentRepository.ensureCreatorAgents()
                     settingsRepository.update { it.copy(creatorAgentsSeeded = true) }
+                }
+                if (!settingsRepository.current.creatorAgentsV2) {
+                    agentRepository.upgradeCreatorAgents()
+                    settingsRepository.update { it.copy(creatorAgentsV2 = true) }
                 }
                 if (!settingsRepository.current.plannerSeeded) {
                     agentRepository.ensurePlannerAgent()

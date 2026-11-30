@@ -66,6 +66,21 @@ class GitHubApi(baseClient: OkHttpClient, private val toolsRepo: ToolsRepository
             }
         }
 
+    /** Unduh biner (mis. zip artifact Actions). Redirect ke storage diikuti tanpa header Authorization. */
+    suspend fun download(token: String, url: String): ByteArray = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer ${Clean.secret(token)}")
+            .header("Accept", "application/vnd.github+json")
+            .get()
+            .build()
+        client.newBuilder().readTimeout(120, TimeUnit.SECONDS).callTimeout(300, TimeUnit.SECONDS).build()
+            .newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("Unduhan gagal (HTTP ${resp.code})")
+                resp.body?.bytes() ?: throw IOException("Unduhan kosong")
+            }
+    }
+
     suspend fun login(token: String): String {
         val r = call(token, "GET", "/user")
         if (r.code == 401) throw IOException("Token GitHub ditolak (401). Token salah atau kedaluwarsa.")

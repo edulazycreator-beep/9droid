@@ -107,6 +107,7 @@ import com.ninedroid.app.ui.components.Sheet
 import com.ninedroid.app.ui.components.SoftSnackbarHost
 import com.ninedroid.app.ui.components.SoftTextField
 import com.ninedroid.app.ui.components.GeneratedImage
+import com.ninedroid.app.system.ApkInstaller
 import com.ninedroid.app.ui.components.StatusDot
 import com.ninedroid.app.ui.components.formatTokens
 import com.ninedroid.app.ui.components.pressable
@@ -148,7 +149,8 @@ data class ChatActions(
     val onApproval: (ApprovalChoice) -> Unit = {},
     val onEditMessage: (String, String) -> Unit = { _, _ -> },
     val onRegenerate: (String, String?) -> Unit = { _, _ -> },
-    val onBranch: (String) -> Unit = {}
+    val onBranch: (String) -> Unit = {},
+    val onInstallApk: (String, Long?) -> Unit = { _, _ -> }
 )
 
 @Composable
@@ -255,7 +257,8 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
             onApproval = viewModel::respondApproval,
             onEditMessage = viewModel::editAndResend,
             onRegenerate = viewModel::regenerate,
-            onBranch = viewModel::branchFrom
+            onBranch = viewModel::branchFrom,
+            onInstallApk = viewModel::installApk
         )
     )
 }
@@ -590,16 +593,58 @@ private fun ApprovalDialog(pending: PendingApproval, onChoice: (ApprovalChoice) 
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(pending.request.summary, style = MaterialTheme.typography.labelLarge, color = NineColors.PrimaryText)
-                Text(
-                    pending.request.detail,
-                    style = CodeStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
-                    maxLines = 10,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (pending.request.isDiff) {
+                    DiffPreview(pending.request.detail)
+                } else {
+                    Text(
+                        pending.request.detail,
+                        style = CodeStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
+                        maxLines = 10,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             PrimaryButton("Izinkan sekali", onClick = { onChoice(ApprovalChoice.ALLOW_ONCE) }, modifier = Modifier.fillMaxWidth())
+            val scope = pending.request.scope
+            if (scope != null) {
+                SecondaryButton(
+                    "Selalu izinkan untuk ${scope.substringAfter(':')}",
+                    onClick = { onChoice(ApprovalChoice.ALLOW_SCOPE) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             SecondaryButton("Izinkan selama sesi ini", onClick = { onChoice(ApprovalChoice.ALLOW_SESSION) }, modifier = Modifier.fillMaxWidth())
             GhostButton("Tolak", onClick = { onChoice(ApprovalChoice.DENY) }, color = NineColors.TertiaryText, modifier = Modifier.align(Alignment.CenterHorizontally))
+        }
+    }
+}
+
+/** Diff berwarna (+ hijau, - merah) yang bisa di-scroll. */
+@Composable
+private fun DiffPreview(diff: String) {
+    val lines = remember(diff) { diff.split('\n') }
+    Column(
+        Modifier
+            .heightIn(max = 280.dp)
+            .verticalScroll(rememberScrollState())
+            .horizontalScroll(rememberScrollState())
+    ) {
+        lines.forEach { line ->
+            val (bg, fg) = when {
+                line.startsWith("+ ") -> NineColors.StatusActive.copy(alpha = 0.14f) to NineColors.StatusActive
+                line.startsWith("- ") -> NineColors.StatusError.copy(alpha = 0.14f) to NineColors.StatusError
+                line.startsWith("@@") -> androidx.compose.ui.graphics.Color.Transparent to NineColors.TertiaryText
+                else -> androidx.compose.ui.graphics.Color.Transparent to NineColors.SecondaryText
+            }
+            Text(
+                line.ifEmpty { " " },
+                style = CodeStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
+                color = fg,
+                softWrap = false,
+                modifier = Modifier
+                    .background(bg)
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            )
         }
     }
 }
@@ -968,6 +1013,11 @@ private fun AssistantMessage(
             AttachmentJson.decode(message.attachmentsJson).filter { it.kind == AttachmentKind.IMAGE }
         }
         images.forEach { GeneratedImage(it) }
+        val run = remember(message.content) { if (message.isError) null else ApkInstaller.findRun(message.content) }
+        if (run != null && (message.content.contains("BERHASIL", ignoreCase = true) || message.content.contains("APK", ignoreCase = true))) {
+            val (runRepo, runId) = run
+            SecondaryButton("Pasang APK", icon = NineIcons.Download, onClick = { actions.onInstallApk(runRepo, runId) })
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (showMeta && (message.providerName != null || message.keyAlias != null)) {
                 MetaLine(

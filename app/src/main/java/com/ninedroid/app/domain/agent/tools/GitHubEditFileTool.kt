@@ -62,8 +62,12 @@ class GitHubEditFileTool(private val files: GitHubFiles) : AgentTool {
         }
     }
 
-    override fun risk(args: JsonObject): ToolRisk =
-        ToolRisk(true, "Commit perubahan ke ${args.string("repo") ?: "?"}/${args.string("path") ?: "?"}")
+    override fun risk(args: JsonObject): ToolRisk = ToolRisk(
+        needsConfirm = true,
+        summary = "Edit ${args.string("path") ?: "?"} di ${args.string("repo") ?: "?"}",
+        detail = GitHubFiles.diffPreview(parseEdits(args).map { it.old to it.new }),
+        scope = GitHubFiles.scopeOf(args.string("repo"))
+    )
 
     override fun targetUrl(args: JsonObject): String = GitHubApi.API
 

@@ -27,6 +27,16 @@ import com.ninedroid.app.ui.theme.NineDroidTheme
 
 class MainActivity : ComponentActivity() {
 
+    override fun onStart() {
+        super.onStart()
+        com.ninedroid.app.system.AppVisibility.foreground = true
+    }
+
+    override fun onStop() {
+        com.ninedroid.app.system.AppVisibility.foreground = false
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),

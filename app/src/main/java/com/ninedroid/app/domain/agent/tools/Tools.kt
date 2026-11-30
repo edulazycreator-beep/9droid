@@ -27,7 +27,16 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /** Tingkat risiko eksekusi tool — dipakai untuk konfirmasi pengguna. */
-data class ToolRisk(val needsConfirm: Boolean, val summary: String = "")
+/**
+ * [detail] = pratinjau perubahan (mis. diff) untuk dialog konfirmasi.
+ * [scope] = cakupan izin "selalu izinkan", mis. "github:owner/repo".
+ */
+data class ToolRisk(
+    val needsConfirm: Boolean,
+    val summary: String = "",
+    val detail: String? = null,
+    val scope: String? = null
+)
 
 interface AgentTool {
     val name: String
@@ -48,7 +57,14 @@ interface AgentTool {
 data class ToolExecResult(val output: String, val isError: Boolean, val durationMs: Long)
 
 /** Permintaan persetujuan yang ditampilkan ke pengguna. */
-data class ApprovalRequest(val toolName: String, val summary: String, val detail: String)
+data class ApprovalRequest(
+    val toolName: String,
+    val summary: String,
+    val detail: String,
+    val scope: String? = null,
+    /** true bila [detail] berupa diff (+/-) yang perlu diwarnai. */
+    val isDiff: Boolean = false
+)
 
 interface ToolApprover {
     suspend fun approve(request: ApprovalRequest): Boolean
@@ -96,7 +112,13 @@ class ResolvedTools(val tools: Map<String, AgentTool>) {
             val risk = tool.risk(args)
             if (risk.needsConfirm && policy.confirmRisky && policy.approver != null) {
                 val approved = policy.approver.approve(
-                    ApprovalRequest(tool.name, risk.summary.ifBlank { tool.displayName }, argumentsJson.take(1500))
+                    ApprovalRequest(
+                        tool.name,
+                        risk.summary.ifBlank { tool.displayName },
+                        risk.detail ?: argumentsJson.take(1500),
+                        risk.scope,
+                        isDiff = risk.detail != null
+                    )
                 )
                 if (!approved) {
                     return ToolExecResult(
@@ -151,7 +173,8 @@ class ToolRegistry(
             map[tool.name] = if (tool is DelegateAgentTool) tool.snapshot() else tool
         }
         if (runCatching { imageAvailable() }.getOrDefault(false)) {
-            builtins.firstOrNull { it.name == GenerateImageTool.NAME }?.let { map.putIfAbsent(it.name, it) }
+            builtins.filter { it.name == GenerateImageTool.NAME || it.name == EditImageTool.NAME }
+                .forEach { map.putIfAbsent(it.name, it) }
         }
         toolsRepo.getCustomTools()
             .filter { it.enabled && it.name in enabled }

@@ -180,6 +180,9 @@ interface ChatDao {
     @Query("SELECT * FROM chat_sessions ORDER BY pinned DESC, updatedAt DESC")
     fun observeSessions(): Flow<List<ChatSessionEntity>>
 
+    @Query("SELECT * FROM messages WHERE role = 'ASSISTANT' AND attachmentsJson != '[]' ORDER BY createdAt DESC LIMIT 300")
+    suspend fun messagesWithAttachments(): List<MessageEntity>
+
     @Query("SELECT DISTINCT sessionId FROM messages WHERE content LIKE '%' || :q || '%'")
     suspend fun searchSessionIds(q: String): List<String>
 

@@ -84,7 +84,7 @@ fun GeneratedImage(a: Attachment) {
 }
 
 @Composable
-private fun ImageViewer(a: Attachment, onDismiss: () -> Unit) {
+fun ImageViewer(a: Attachment, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val full by produceState<ImageBitmap?>(initialValue = null, a.path) {
         value = withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(a.path)?.asImageBitmap() }.getOrNull() }

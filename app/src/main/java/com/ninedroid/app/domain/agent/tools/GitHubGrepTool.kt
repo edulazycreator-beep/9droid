@@ -42,6 +42,7 @@ class GitHubGrepTool(private val files: GitHubFiles) : AgentTool {
     override suspend fun execute(args: JsonObject): String {
         val token = files.token()
         val repo = files.resolveRepo(token, args.string("repo") ?: throw IllegalArgumentException("Parameter 'repo' wajib diisi"))
+        val rules = ProjectRules.prefix(files, token, repo)
         val ref = args.string("ref")?.trim()?.takeIf { it.isNotBlank() } ?: files.defaultBranch(token, repo)
         val scope = args.string("path")?.trim()?.trimStart('/').orEmpty()
         val pattern = args.string("pattern").orEmpty()
@@ -56,6 +57,7 @@ class GitHubGrepTool(private val files: GitHubFiles) : AgentTool {
 
         if (pattern.isBlank()) {
             return buildString {
+                append(rules)
                 appendLine("${inScope.size} file di $repo @$ref${if (scope.isNotEmpty()) " / $scope" else ""}:")
                 inScope.take(300).forEach { appendLine("${it.path}  (${it.size} B)") }
                 if (inScope.size > 300) append("…dan ${inScope.size - 300} file lain. Persempit dengan 'path'.")
@@ -89,6 +91,7 @@ class GitHubGrepTool(private val files: GitHubFiles) : AgentTool {
 
         val hits = perFile.flatMap { (path, matches) -> matches.map { Triple(path, it.first, it.second) } }
         return buildString {
+            append(rules)
             if (hits.isEmpty()) {
                 append("Tidak ada hasil untuk \"$pattern\" di ${candidates.size} file ($repo @$ref).")
             } else {

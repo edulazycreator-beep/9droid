@@ -142,6 +142,16 @@ class AgentOrchestrator(
         // Sub-agent memakai wadah milik agent induk agar gambar tetap sampai ke pengguna.
         val inherited = coroutineContext[RunArtifacts]
         val artifacts = inherited ?: RunArtifacts(profile.routerGroupId)
+        if (inherited == null) {
+            // Gambar acuan untuk edit_image / android_set_icon: lampiran terbaru, atau gambar terakhir di riwayat.
+            val current = userAttachments.filter { it.kind == AttachmentKind.IMAGE }
+            artifacts.inputImages = current.ifEmpty {
+                history.asReversed().asSequence()
+                    .flatMap { AttachmentJson.decode(it.attachmentsJson).asSequence() }
+                    .firstOrNull { it.kind == AttachmentKind.IMAGE && java.io.File(it.path).exists() }
+                    ?.let { listOf(it) }.orEmpty()
+            }
+        }
 
         val steps = mutableListOf<AgentStep>()
         var lastRoute: RouteInfo? = null

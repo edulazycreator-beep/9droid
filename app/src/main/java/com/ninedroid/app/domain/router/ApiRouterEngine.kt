@@ -455,7 +455,18 @@ class ApiRouterEngine(
      * Buat gambar lewat endpoint OpenAI-compatible /images/generations.
      * Mencoba key model gambar di grup [groupId] dulu, lalu semua key model gambar lain.
      */
-    suspend fun generateImage(groupId: String?, prompt: String, size: String?): GeneratedImage {
+    suspend fun generateImage(groupId: String?, prompt: String, size: String?): GeneratedImage =
+        runImage(groupId, "Gambar dibuat") { endpoint -> client.generateImage(endpoint, prompt, size) }
+
+    /** Edit gambar acuan lewat /images/edits. */
+    suspend fun editImage(groupId: String?, image: ByteArray, mime: String, prompt: String, size: String?): GeneratedImage =
+        runImage(groupId, "Gambar diedit") { endpoint -> client.editImage(endpoint, image, mime, prompt, size) }
+
+    private suspend fun runImage(
+        groupId: String?,
+        successLabel: String,
+        call: suspend (ResolvedEndpoint) -> Triple<ByteArray, String, String?>
+    ): GeneratedImage {
         val inGroup = orderedCandidates(groupId, Kind.IMAGE).second
         val all = orderedCandidates(null, Kind.IMAGE).second
         val candidates = (inGroup + all).distinctBy { it.key.id }
@@ -474,10 +485,10 @@ class ApiRouterEngine(
             )
             val started = System.currentTimeMillis()
             try {
-                val (bytes, mime, revised) = client.generateImage(endpoint, prompt, size)
+                val (bytes, mime, revised) = call(endpoint)
                 val latency = System.currentTimeMillis() - started
                 apiKeyDao.recordSuccess(endpoint.keyId, 0L, 0L, PricingCatalog.currentMonth(started), System.currentTimeMillis(), latency)
-                logs.log(RoutingEvent.SUCCESS, "Gambar dibuat (${bytes.size / 1024} KB)", groupId,
+                logs.log(RoutingEvent.SUCCESS, "$successLabel (${bytes.size / 1024} KB)", groupId,
                     endpoint.keyId, endpoint.keyAlias, endpoint.providerName, 200, latency)
                 return GeneratedImage(bytes, mime, route, revised)
             } catch (e: CancellationException) {

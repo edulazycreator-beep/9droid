@@ -33,6 +33,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setMaxIterations(n: Int) = container.settingsRepository.update { it.copy(maxAgentIterations = n.coerceIn(1, 50)) }
 
+    fun clearAllowedScopes() = container.settingsRepository.update { it.copy(allowedScopes = emptySet()) }
+
     fun setToolOutputK(k: Int) = container.settingsRepository.update { it.copy(toolOutputK = k.coerceIn(8, 128)) }
 
     fun setHealthInterval(min: Int) {

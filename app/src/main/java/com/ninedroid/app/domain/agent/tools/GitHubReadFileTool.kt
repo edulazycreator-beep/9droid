@@ -34,6 +34,7 @@ class GitHubReadFileTool(private val files: GitHubFiles) : AgentTool {
     override suspend fun execute(args: JsonObject): String {
         val token = files.token()
         val repo = files.resolveRepo(token, args.string("repo") ?: throw IllegalArgumentException("Parameter 'repo' wajib diisi"))
+        val rules = ProjectRules.prefix(files, token, repo)
         val owner = repo.owner
         val repoName = repo.name
         val path = (args.string("path") ?: throw IllegalArgumentException("Parameter 'path' wajib diisi"))
@@ -59,6 +60,7 @@ class GitHubReadFileTool(private val files: GitHubFiles) : AgentTool {
         }
         val width = end.toString().length
         return buildString {
+            append(rules)
             appendLine("$owner/$repoName/$path${if (ref.isNotBlank()) " @$ref" else ""} — baris $start–$end dari $total")
             appendLine()
             for (i in start - 1 until end) {

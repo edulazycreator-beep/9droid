@@ -29,7 +29,10 @@ data class AppSettings(
     /** Batas panjang hasil tool yang dikirim ke model, dalam ribuan karakter. */
     val toolOutputK: Int = 32,
     val autoTokensMigrated: Boolean = false,
-    val creatorAgentsSeeded: Boolean = false
+    val creatorAgentsSeeded: Boolean = false,
+    /** Cakupan yang selalu diizinkan tanpa konfirmasi, mis. "github:nama-repo". */
+    val allowedScopes: Set<String> = emptySet(),
+    val creatorAgentsV2: Boolean = false
 )
 
 class SettingsRepository(context: Context) {
@@ -59,7 +62,9 @@ class SettingsRepository(context: Context) {
         plannerSeeded = prefs.getBoolean(K_PLANNER, false),
         toolOutputK = prefs.getInt(K_TOOL_OUT, 32),
         autoTokensMigrated = prefs.getBoolean(K_AUTO_TOK, false),
-        creatorAgentsSeeded = prefs.getBoolean(K_CREATORS, false)
+        creatorAgentsSeeded = prefs.getBoolean(K_CREATORS, false),
+        allowedScopes = prefs.getStringSet(K_SCOPES, emptySet())?.toSet() ?: emptySet(),
+        creatorAgentsV2 = prefs.getBoolean(K_CREATORS_V2, false)
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -83,6 +88,8 @@ class SettingsRepository(context: Context) {
             .putInt(K_TOOL_OUT, next.toolOutputK)
             .putBoolean(K_AUTO_TOK, next.autoTokensMigrated)
             .putBoolean(K_CREATORS, next.creatorAgentsSeeded)
+            .putStringSet(K_SCOPES, next.allowedScopes)
+            .putBoolean(K_CREATORS_V2, next.creatorAgentsV2)
             .apply()
         _settings.value = next
     }
@@ -106,5 +113,7 @@ class SettingsRepository(context: Context) {
         private const val K_TOOL_OUT = "tool_output_k"
         private const val K_AUTO_TOK = "auto_tokens_migrated"
         private const val K_CREATORS = "creator_agents_seeded"
+        private const val K_SCOPES = "allowed_scopes"
+        private const val K_CREATORS_V2 = "creator_agents_v2"
     }
 }

@@ -116,7 +116,8 @@ fun SettingsRoute(viewModel: SettingsViewModel) {
             onAutoBackupChange = viewModel::setAutoBackup,
             onBackupNow = viewModel::backupToGitHub,
             onRestore = viewModel::restoreFromGitHub,
-            onToolOutputChange = viewModel::setToolOutputK
+            onToolOutputChange = viewModel::setToolOutputK,
+            onClearScopes = viewModel::clearAllowedScopes
         )
     )
 }
@@ -132,7 +133,8 @@ data class SettingsExtraActions(
     val onAutoBackupChange: (Boolean) -> Unit = {},
     val onBackupNow: () -> Unit = {},
     val onRestore: () -> Unit = {},
-    val onToolOutputChange: (Int) -> Unit = {}
+    val onToolOutputChange: (Int) -> Unit = {},
+    val onClearScopes: () -> Unit = {}
 )
 
 @Composable
@@ -152,6 +154,10 @@ fun SettingsScreen(
     extra: SettingsExtraActions = SettingsExtraActions()
 ) {
     var confirm by remember { mutableStateOf<Triple<String, String, () -> Unit>?>(null) }
+    var showProjects by remember { mutableStateOf(false) }
+    var showGallery by remember { mutableStateOf(false) }
+    if (showProjects) ProjectsDialog(onDismiss = { showProjects = false })
+    if (showGallery) GalleryDialog(onDismiss = { showGallery = false })
 
     Box(
         Modifier
@@ -262,6 +268,30 @@ fun SettingsScreen(
                     leading = { IconBadge(NineIcons.Key) },
                     horizontalPadding = 18.dp
                 )
+            }
+
+            SectionHeader("Pustaka", Modifier.padding(top = 28.dp))
+            Group {
+                ActionRow(NineIcons.Agents, "Proyek Android", "Repo buatan agent, status build & pasang APK", false) {
+                    showProjects = true
+                }
+                Divider(inset = 68.dp)
+                ActionRow(NineIcons.Eye, "Galeri gambar", "Semua gambar hasil generate", false) { showGallery = true }
+                Divider(inset = 68.dp)
+                ActionRow(
+                    NineIcons.Shield, "Izin tersimpan",
+                    if (settings.allowedScopes.isEmpty()) "Belum ada repo yang selalu diizinkan"
+                    else settings.allowedScopes.joinToString { it.substringAfter(':') } + " · ketuk untuk hapus semua",
+                    false
+                ) {
+                    if (settings.allowedScopes.isNotEmpty()) {
+                        confirm = Triple(
+                            "Hapus izin tersimpan?",
+                            "Agent akan kembali meminta konfirmasi sebelum mengubah repo-repo ini.",
+                            extra.onClearScopes
+                        )
+                    }
+                }
             }
 
             SectionHeader("Backup GitHub", Modifier.padding(top = 28.dp))

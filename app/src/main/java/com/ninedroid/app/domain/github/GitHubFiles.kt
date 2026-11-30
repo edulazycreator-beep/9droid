@@ -118,10 +118,18 @@ class GitHubFiles(private val github: GitHubApi) {
      * Tulis banyak file sekaligus sebagai SATU commit (Git Data API).
      * Mengembalikan SHA commit pendek.
      */
-    suspend fun writeFiles(token: String, repo: Repo, branch: String, files: Map<String, String>, message: String): String {
-        require(files.isNotEmpty()) { "Tidak ada file untuk ditulis" }
+    suspend fun writeFiles(
+        token: String,
+        repo: Repo,
+        branch: String,
+        files: Map<String, String>,
+        message: String,
+        binary: Map<String, ByteArray> = emptyMap()
+    ): String {
+        require(files.isNotEmpty() || binary.isNotEmpty()) { "Tidak ada file untuk ditulis" }
         val ref = github.call(token, "GET", "/repos/$repo/git/ref/heads/${enc(branch)}")
         if (ref.code == 404 || ref.code == 409) {
+            if (binary.isNotEmpty()) throw IOException("Repo $repo masih kosong; buat commit awal dulu (mis. android_scaffold).")
             // Repo kosong / branch belum ada: tulis satu per satu lewat Contents API.
             var last = "?"
             files.forEach { (path, text) -> last = put(token, repo, path, branch, text, getForEdit(token, repo, path, branch)?.sha, message) }
@@ -133,16 +141,32 @@ class GitHubFiles(private val github: GitHubApi) {
         commit.requireOk("Gagal membaca commit")
         val baseTree = (commit.json()["tree"] as? JsonObject)?.str("sha") ?: throw IOException("Tree tidak ditemukan")
 
+        // File biner (PNG, dll.) diunggah sebagai blob base64 lebih dulu.
+        val binaryEntries = binary.map { (path, bytes) ->
+            val blob = github.call(token, "POST", "/repos/$repo/git/blobs", buildJsonObject {
+                put("content", Base64.getEncoder().encodeToString(bytes))
+                put("encoding", "base64")
+            }.toString())
+            blob.requireOk("Gagal mengunggah $path")
+            val sha = blob.json().str("sha") ?: throw IOException("Blob tanpa SHA")
+            buildJsonObject {
+                put("path", path.trim().trimStart('/'))
+                put("mode", "100644")
+                put("type", "blob")
+                put("sha", sha)
+            }
+        }
+        val textEntries = files.map { (path, text) ->
+            buildJsonObject {
+                put("path", path.trim().trimStart('/'))
+                put("mode", if (path.endsWith("gradlew") || path.endsWith(".sh")) "100755" else "100644")
+                put("type", "blob")
+                put("content", text)
+            }
+        }
         val treeBody = buildJsonObject {
             put("base_tree", baseTree)
-            put("tree", kotlinx.serialization.json.JsonArray(files.map { (path, text) ->
-                buildJsonObject {
-                    put("path", path.trim().trimStart('/'))
-                    put("mode", if (path.endsWith("gradlew") || path.endsWith(".sh")) "100755" else "100644")
-                    put("type", "blob")
-                    put("content", text)
-                }
-            }))
+            put("tree", kotlinx.serialization.json.JsonArray(textEntries + binaryEntries))
         }
         val tree = github.call(token, "POST", "/repos/$repo/git/trees", treeBody.toString())
         if (tree.code == 403 || tree.code == 404) {
@@ -165,7 +189,7 @@ class GitHubFiles(private val github: GitHubApi) {
             throw IOException("GitHub menolak mengubah file workflow. Beri token izin 'Workflows: Read and write'.")
         }
         update.requireOk("Gagal memperbarui branch")
-        files.keys.forEach { invalidate(repo, it.trim().trimStart('/')) }
+        (files.keys + binary.keys).forEach { invalidate(repo, it.trim().trimStart('/')) }
         return newSha.take(7)
     }
 
@@ -191,7 +215,26 @@ class GitHubFiles(private val github: GitHubApi) {
         return Repo(o, n)
     }
 
+    private val rulesCache = HashMap<Repo, Pair<String?, Long>>()
+
+    /** Isi AGENTS.md / CLAUDE.md di repo (dicache 10 menit), atau null bila tidak ada. */
+    suspend fun projectRules(token: String, repo: Repo): String? {
+        val now = System.currentTimeMillis()
+        synchronized(rulesCache) { rulesCache[repo]?.takeIf { now - it.second < 10 * 60_000L }?.let { return it.first } }
+        var found: String? = null
+        for (name in listOf("AGENTS.md", "CLAUDE.md", ".github/AGENTS.md")) {
+            val text = runCatching { lines(token, repo, name, "").joinToString("\n") }.getOrNull()
+            if (!text.isNullOrBlank()) {
+                found = "($name)\n" + text.trim().take(4_000)
+                break
+            }
+        }
+        synchronized(rulesCache) { rulesCache[repo] = found to now }
+        return found
+    }
+
     fun invalidate(repo: Repo, path: String) {
+        if (path.endsWith("AGENTS.md") || path.endsWith("CLAUDE.md")) synchronized(rulesCache) { rulesCache.remove(repo) }
         synchronized(cache) { cache.keys.removeAll { it.repo == repo && it.path == path } }
     }
 
@@ -220,5 +263,26 @@ class GitHubFiles(private val github: GitHubApi) {
 
     companion object {
         private const val CACHE_MS = 5 * 60_000L
+
+        /** Cakupan izin "selalu izinkan" untuk sebuah repo (berdasarkan nama repo). */
+        fun scopeOf(repoArg: String?): String? {
+            val cleaned = repoArg?.trim()
+                ?.removePrefix("https://")?.removePrefix("http://")?.removePrefix("www.")?.removePrefix("github.com/")
+                ?.removeSuffix("/")?.removeSuffix(".git")
+                ?.takeIf { it.isNotBlank() } ?: return null
+            return "github:" + cleaned.substringAfterLast('/').lowercase()
+        }
+
+        /** Diff sederhana (-/+) untuk dialog konfirmasi. */
+        fun diffPreview(edits: List<Pair<String, String>>, maxLines: Int = 80): String {
+            val out = mutableListOf<String>()
+            edits.forEachIndexed { i, (old, new) ->
+                if (edits.size > 1) out += "@@ edit ${i + 1}"
+                if (old.isNotEmpty()) old.replace("\r\n", "\n").split('\n').forEach { out += "- $it" }
+                new.replace("\r\n", "\n").split('\n').forEach { out += "+ $it" }
+            }
+            return if (out.size <= maxLines) out.joinToString("\n")
+            else out.take(maxLines).joinToString("\n") + "\n… ${out.size - maxLines} baris lagi"
+        }
     }
 }

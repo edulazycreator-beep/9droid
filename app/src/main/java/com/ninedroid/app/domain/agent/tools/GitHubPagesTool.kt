@@ -48,8 +48,10 @@ class GitHubPagesTool(
         "path" to Schema.string("Opsional. Folder sumber", listOf("/", "/docs"))
     )
 
-    override fun risk(args: JsonObject): ToolRisk =
-        ToolRisk(true, "Aktifkan GitHub Pages: ${args.string("repo") ?: "?"}")
+    override fun risk(args: JsonObject): ToolRisk = ToolRisk(
+        true, "Aktifkan GitHub Pages: ${args.string("repo") ?: "?"}",
+        scope = com.ninedroid.app.domain.github.GitHubFiles.scopeOf(args.string("repo"))
+    )
 
     override fun targetUrl(args: JsonObject): String = API
 

@@ -14,6 +14,9 @@ class ChatRepository(private val dao: ChatDao) {
 
     suspend fun getMessages(sessionId: String): List<MessageEntity> = dao.getMessages(sessionId)
 
+    /** Pesan asisten yang membawa gambar hasil generate (untuk galeri). */
+    suspend fun generatedImageMessages(): List<MessageEntity> = dao.messagesWithAttachments()
+
     suspend fun getSession(id: String): ChatSessionEntity? = dao.getSession(id)
 
     suspend fun createSession(title: String, agentId: String?): ChatSessionEntity {

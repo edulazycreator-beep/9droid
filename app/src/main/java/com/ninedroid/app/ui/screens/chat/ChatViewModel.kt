@@ -10,6 +10,8 @@ import com.ninedroid.app.data.model.MessageRole
 import com.ninedroid.app.di.AppContainer
 import com.ninedroid.app.domain.agent.AgentListener
 import com.ninedroid.app.domain.agent.AgentStep
+import com.ninedroid.app.domain.agent.StepStatus
+import com.ninedroid.app.system.AgentRunService
 import com.ninedroid.app.domain.agent.AgentSteps
 import com.ninedroid.app.domain.agent.ConversationSummarizer
 import com.ninedroid.app.domain.agent.TokenEstimator
@@ -53,7 +55,7 @@ data class StreamingState(
 /** Permintaan persetujuan tool yang sedang menunggu jawaban pengguna. */
 data class PendingApproval(val request: ApprovalRequest)
 
-enum class ApprovalChoice { ALLOW_ONCE, ALLOW_SESSION, DENY }
+enum class ApprovalChoice { ALLOW_ONCE, ALLOW_SESSION, ALLOW_SCOPE, DENY }
 
 private data class LocalState(
     val sessionId: String? = null,
@@ -282,6 +284,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private val approver = object : ToolApprover {
         override suspend fun approve(request: ApprovalRequest): Boolean {
             if (request.toolName in sessionAllowedTools) return true
+            val scope = request.scope
+            if (scope != null && scope in container.settingsRepository.current.allowedScopes) return true
             val deferred = CompletableDeferred<ApprovalChoice>()
             approvalDeferred = deferred
             local.update { it.copy(approval = PendingApproval(request)) }
@@ -292,6 +296,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 approvalDeferred = null
             }
             if (choice == ApprovalChoice.ALLOW_SESSION) sessionAllowedTools += request.toolName
+            if (choice == ApprovalChoice.ALLOW_SCOPE && scope != null) {
+                container.settingsRepository.update { it.copy(allowedScopes = it.allowedScopes + scope) }
+            }
             return choice != ApprovalChoice.DENY
         }
     }
@@ -450,6 +457,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun consumeNotice() = local.update { it.copy(notice = null) }
 
+    /** Unduh APK dari run GitHub Actions lalu buka layar instalasi. */
+    fun installApk(repo: String, runId: Long?) {
+        viewModelScope.launch {
+            local.update { it.copy(notice = "Mengunduh APK dari GitHub…") }
+            local.update { it.copy(notice = installApkMessage(container, repo, runId)) }
+        }
+    }
+
     /** Ringkas pesan lama bila riwayat terlalu panjang. Mengembalikan sesi terbaru. */
     private suspend fun maybeSummarize(
         session: ChatSessionEntity,
@@ -488,6 +503,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     ) {
         val sessionId = initialSession.id
         local.update { it.copy(streaming = StreamingState(active = true), error = null) }
+        val ctx = container.appContext
+        val runTitle = "${agent.emoji} ${agent.name} bekerja"
+        AgentRunService.start(ctx, runTitle, "Memulai…")
         val listener = object : AgentListener {
             override fun onRoute(route: RouteInfo) =
                 local.update { it.copy(streaming = it.streaming.copy(route = route)) }
@@ -498,8 +516,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             override fun onReasoningDelta(fullReasoning: String) =
                 local.update { it.copy(streaming = it.streaming.copy(reasoning = fullReasoning)) }
 
-            override fun onStepsChanged(steps: List<AgentStep>) =
+            override fun onStepsChanged(steps: List<AgentStep>) {
                 local.update { it.copy(streaming = it.streaming.copy(steps = steps)) }
+                val current = steps.lastOrNull { it.status == StepStatus.RUNNING } ?: steps.lastOrNull()
+                if (current != null) {
+                    val child = current.children.lastOrNull()?.title
+                    AgentRunService.update(ctx, current.title + (child?.let { " › $it" } ?: ""))
+                }
+            }
 
             override fun onIterationStart(iteration: Int) =
                 local.update { it.copy(streaming = it.streaming.copy(iteration = iteration)) }
@@ -536,6 +560,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 )
             )
             if (container.settingsRepository.current.ttsAutoRead) container.tts.speak(messageId, content)
+            AgentRunService.notifyDone(
+                ctx, "${agent.emoji} ${agent.name} selesai",
+                content.replace(Regex("[*_`#>]"), "").trim().take(180).ifBlank { "Tugas selesai" }
+            )
         } catch (e: CancellationException) {
             val snapshot = local.value.streaming
             withContext(NonCancellable) {
@@ -569,6 +597,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 )
             )
         } finally {
+            AgentRunService.stop(ctx)
             local.update { it.copy(streaming = StreamingState(), approval = null) }
         }
     }
@@ -576,4 +605,15 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     companion object {
         const val MAX_ATTACHMENTS = 6
     }
+}
+
+/** Dipakai bersama layar chat & daftar proyek. */
+suspend fun installApkMessage(container: com.ninedroid.app.di.AppContainer, repo: String, runId: Long?): String = try {
+    val apk = container.apkInstaller.download(repo, runId)
+    if (container.apkInstaller.install(apk)) "Membuka instalasi ${apk.name} (${apk.length() / 1024} KB)…"
+    else "Izinkan 9droid memasang aplikasi di layar yang terbuka, lalu tekan Pasang APK lagi."
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    "Gagal memasang APK: ${e.message}"
 }

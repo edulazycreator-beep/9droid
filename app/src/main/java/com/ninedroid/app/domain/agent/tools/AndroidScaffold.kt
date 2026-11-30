@@ -291,6 +291,17 @@ jobs:
           name: app-debug
           path: app/build/outputs/apk/debug/*.apk
 """.trimStart(),
+            "AGENTS.md" to """
+# Aturan proyek untuk AI agent
+
+- Bahasa & UI: Kotlin + Jetpack Compose + Material 3. Jangan memakai XML layout atau AppCompat.
+- Package: `$packageName`. Kode di `app/src/main/java/$pkgPath/` (layar di `ui/`).
+- Versi terkunci (sudah terbukti build): AGP $AGP, Kotlin $KOTLIN, Compose BOM $COMPOSE_BOM, Gradle $GRADLE. Jangan diubah tanpa alasan kuat.
+- Tambah dependency hanya di `app/build.gradle.kts` dengan versi yang pasti ada di Maven Central/Google.
+- Hindari kapt/ksp (Room, Hilt) kecuali benar-benar diperlukan; untuk data sederhana pakai SharedPreferences/DataStore.
+- Setiap perubahan harus tetap lolos build GitHub Actions (`.github/workflows/android.yml`). Cek dengan github_actions_status setelah commit.
+- Ubah file yang sudah ada dengan edit kecil (github_edit_file), bukan menulis ulang seluruh file.
+""".trimStart(),
             "README.md" to """
 # ${appName}
 

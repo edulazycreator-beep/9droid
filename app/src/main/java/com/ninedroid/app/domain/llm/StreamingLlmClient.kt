@@ -153,6 +153,60 @@ class StreamingLlmClient(
             }
         }
 
+    /** POST {baseUrl}/images/edits (multipart) dengan gambar acuan. */
+    suspend fun editImage(
+        endpoint: ResolvedEndpoint,
+        image: ByteArray,
+        imageMime: String,
+        prompt: String,
+        size: String?
+    ): Triple<ByteArray, String, String?> = withContext(Dispatchers.IO) {
+        val ext = if (imageMime.contains("jpeg")) "jpg" else if (imageMime.contains("webp")) "webp" else "png"
+        val form = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+            .addFormDataPart("model", endpoint.model)
+            .addFormDataPart("prompt", prompt)
+            .addFormDataPart("n", "1")
+            .addFormDataPart("image", "image.$ext", image.toRequestBody(imageMime.toMediaType()))
+        if (!size.isNullOrBlank()) form.addFormDataPart("size", size)
+        val imageClient = baseClient.newBuilder()
+            .readTimeout(180, TimeUnit.SECONDS)
+            .callTimeout(240, TimeUnit.SECONDS)
+            .build()
+        val builder = Request.Builder()
+            .url(endpoint.baseUrl.trimEnd('/') + "/images/edits")
+            .header("Authorization", "Bearer ${endpoint.apiKey}")
+        endpoint.headers.forEach { (k, v) -> if (k.isNotBlank()) builder.header(k, v) }
+        val text = imageClient.newCall(builder.post(form.build()).build()).execute().use { resp ->
+            val t = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw LlmHttpException(resp.code, t, null)
+            t
+        }
+        parseImageResponse(imageClient, text)
+    }
+
+    private fun parseImageResponse(imageClient: OkHttpClient, text: String): Triple<ByteArray, String, String?> {
+        val json = LlmJson.parseToJsonElement(text) as? JsonObject ?: throw IOException("Respons gambar tidak valid")
+        val first = (json["data"] as? JsonArray)?.firstOrNull() as? JsonObject
+            ?: throw IOException("Respons tanpa data gambar: ${text.take(200)}")
+        val revised = (first["revised_prompt"] as? JsonPrimitive)?.contentOrNull
+        val b64 = (first["b64_json"] as? JsonPrimitive)?.contentOrNull
+        val url = (first["url"] as? JsonPrimitive)?.contentOrNull
+        return when {
+            !b64.isNullOrBlank() -> {
+                val bytes = java.util.Base64.getMimeDecoder().decode(b64.substringAfter("base64,"))
+                Triple(bytes, sniffMime(bytes), revised)
+            }
+            !url.isNullOrBlank() -> {
+                val dl = imageClient.newCall(Request.Builder().url(url).get().build()).execute().use { r ->
+                    if (!r.isSuccessful) throw IOException("Gagal mengunduh gambar (HTTP ${r.code})")
+                    r.body?.bytes() ?: throw IOException("Gambar kosong")
+                }
+                Triple(dl, sniffMime(dl), revised)
+            }
+            else -> throw IOException("Respons tanpa b64_json/url")
+        }
+    }
+
     private fun sniffMime(b: ByteArray): String = when {
         b.size > 4 && b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte() -> "image/png"
         b.size > 3 && b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte() -> "image/jpeg"

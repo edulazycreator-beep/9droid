@@ -1,5 +1,6 @@
 package com.ninedroid.app.domain.agent.tools
 
+import com.ninedroid.app.data.repository.ProjectsRepository
 import com.ninedroid.app.domain.github.GitHubApi
 import com.ninedroid.app.domain.github.GitHubApi.Companion.str
 import com.ninedroid.app.domain.github.GitHubFiles
@@ -19,7 +20,10 @@ import kotlinx.serialization.json.putJsonObject
 import java.io.IOException
 
 /** Membuat repo GitHub baru milik pemilik token. */
-class GitHubCreateRepoTool(private val files: GitHubFiles) : AgentTool {
+class GitHubCreateRepoTool(
+    private val files: GitHubFiles,
+    private val projects: ProjectsRepository? = null
+) : AgentTool {
     override val name = "github_create_repo"
     override val displayName = "Buat Repo GitHub"
     override val description =
@@ -41,6 +45,7 @@ class GitHubCreateRepoTool(private val files: GitHubFiles) : AgentTool {
         val isPrivate = (args["private"] as? JsonPrimitive)?.booleanOrNull == true
         val repo = files.createRepo(token, name, args.string("description").orEmpty(), isPrivate)
         val branch = files.defaultBranch(token, repo)
+        projects?.record(repo.toString())
         return "Repo siap: $repo (branch $branch, ${if (isPrivate) "private" else "publik"}) · https://github.com/$repo"
     }
 }
@@ -80,7 +85,15 @@ class GitHubWriteFilesTool(private val files: GitHubFiles) : AgentTool {
         }
     }
 
-    override fun risk(args: JsonObject) = ToolRisk(true, "Commit ${parseFiles(args).size} file ke ${args.string("repo") ?: "?"}")
+    override fun risk(args: JsonObject): ToolRisk {
+        val fs = parseFiles(args)
+        return ToolRisk(
+            needsConfirm = true,
+            summary = "Commit ${fs.size} file ke ${args.string("repo") ?: "?"}",
+            detail = fs.entries.joinToString("\n") { (p, c) -> "+ $p  (${c.lines().size} baris)" }.ifBlank { null },
+            scope = GitHubFiles.scopeOf(args.string("repo"))
+        )
+    }
     override fun targetUrl(args: JsonObject) = GitHubApi.API
 
     override suspend fun execute(args: JsonObject): String {
@@ -112,7 +125,10 @@ class GitHubWriteFilesTool(private val files: GitHubFiles) : AgentTool {
 }
 
 /** Isi repo dengan proyek Android Compose siap build + workflow GitHub Actions. */
-class AndroidScaffoldTool(private val files: GitHubFiles) : AgentTool {
+class AndroidScaffoldTool(
+    private val files: GitHubFiles,
+    private val projects: ProjectsRepository? = null
+) : AgentTool {
     override val name = "android_scaffold"
     override val displayName = "Template Proyek Android"
     override val description =
@@ -129,7 +145,10 @@ class AndroidScaffoldTool(private val files: GitHubFiles) : AgentTool {
         "theme_color" to Schema.string("Opsional. Warna utama hex, mis. #2E7D32")
     )
 
-    override fun risk(args: JsonObject) = ToolRisk(true, "Tulis template Android ke ${args.string("repo") ?: "?"}")
+    override fun risk(args: JsonObject) = ToolRisk(
+        true, "Tulis template Android ke ${args.string("repo") ?: "?"}",
+        scope = GitHubFiles.scopeOf(args.string("repo"))
+    )
     override fun targetUrl(args: JsonObject) = GitHubApi.API
 
     override suspend fun execute(args: JsonObject): String {
@@ -144,6 +163,7 @@ class AndroidScaffoldTool(private val files: GitHubFiles) : AgentTool {
         val branch = files.defaultBranch(token, repo)
         val map = AndroidScaffold.files(appName, pkg, minSdk, args.string("theme_color").orEmpty())
         val sha = files.writeFiles(token, repo, branch, map, "Proyek Android awal: $appName")
+        projects?.record(repo.toString(), appName, pkg)
         val pkgPath = pkg.replace('.', '/')
         return buildString {
             appendLine("Template Android ditulis ke $repo @$branch (commit $sha, ${map.size} file). Build GitHub Actions otomatis berjalan.")

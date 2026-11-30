@@ -14,6 +14,14 @@ class RunArtifacts(val groupId: String?) : AbstractCoroutineContextElement(RunAr
     companion object Key : CoroutineContext.Key<RunArtifacts>
 
     private val items = mutableListOf<Attachment>()
+    private val seen = mutableSetOf<String>()
+
+    /** Gambar acuan dari pengguna (untuk edit gambar). */
+    @Volatile
+    var inputImages: List<Attachment> = emptyList()
+
+    /** true hanya pada kunjungan pertama ke [key] dalam run ini. */
+    fun firstVisit(key: String): Boolean = synchronized(seen) { seen.add(key) }
     fun add(a: Attachment) = synchronized(items) { items += a }
     fun all(): List<Attachment> = synchronized(items) { items.toList() }
 }
