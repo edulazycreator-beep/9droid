@@ -1,4 +1,4 @@
-package com.ninedroid.app.ui.router
+package com.ninedroid.app.ui.screens.router
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope

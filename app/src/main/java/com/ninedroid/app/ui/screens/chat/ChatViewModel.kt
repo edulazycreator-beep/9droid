@@ -1,4 +1,4 @@
-package com.ninedroid.app.ui.chat
+package com.ninedroid.app.ui.screens.chat
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -53,7 +53,8 @@ data class ChatUiState(
     val streaming: StreamingState = StreamingState(),
     val error: String? = null,
     val showRouteBadge: Boolean = true,
-    val hasKeys: Boolean = true
+    val hasKeys: Boolean = true,
+    val routerGroupName: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -74,8 +75,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         messagesFlow,
         agentRepo.agents,
         local,
-        combine(container.settingsRepository.settings, container.providerRepository.keys) { s, k -> s to k.isNotEmpty() }
-    ) { sessions, messages, agents, st, settingsAndKeys ->
+        combine(
+            container.settingsRepository.settings,
+            container.providerRepository.keys,
+            container.providerRepository.groups
+        ) { s, k, g -> Triple(s, k.isNotEmpty(), g) }
+    ) { sessions, messages, agents, st, extra ->
         val selected = agents.firstOrNull { it.id == st.selectedAgentId }
             ?: agents.firstOrNull { it.isDefault }
             ?: agents.firstOrNull()
@@ -87,8 +92,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             selectedAgent = selected,
             streaming = st.streaming,
             error = st.error,
-            showRouteBadge = settingsAndKeys.first.showRouteBadge,
-            hasKeys = settingsAndKeys.second
+            showRouteBadge = extra.first.showRouteBadge,
+            hasKeys = extra.second,
+            routerGroupName = selected?.routerGroupId?.let { gid -> extra.third.firstOrNull { it.id == gid }?.name }
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatUiState())
 

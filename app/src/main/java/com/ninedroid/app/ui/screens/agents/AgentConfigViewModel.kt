@@ -1,4 +1,4 @@
-package com.ninedroid.app.ui.agent
+package com.ninedroid.app.ui.screens.agents
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope

@@ -111,7 +111,7 @@ class AppContainer(context: Context) {
         )
     }
 
-    val agentOrchestrator: AgentOrchestrator by lazy { AgentOrchestrator(routerEngine, toolRegistry) }
+    val agentOrchestrator: AgentOrchestrator by lazy { AgentOrchestrator(routerEngine, toolRegistry, settingsRepository) }
 
     /** Inisialisasi ringan: seed data default & mulai health monitor cooldown. */
     fun start() {

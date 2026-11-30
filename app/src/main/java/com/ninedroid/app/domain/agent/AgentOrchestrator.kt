@@ -3,6 +3,7 @@ package com.ninedroid.app.domain.agent
 import com.ninedroid.app.data.local.entity.AgentProfileEntity
 import com.ninedroid.app.data.local.entity.MessageEntity
 import com.ninedroid.app.data.model.MessageRole
+import com.ninedroid.app.data.repository.SettingsRepository
 import com.ninedroid.app.domain.agent.tools.ToolRegistry
 import com.ninedroid.app.domain.llm.LlmMessage
 import com.ninedroid.app.domain.llm.LlmRequest
@@ -70,7 +71,8 @@ interface AgentListener {
  */
 class AgentOrchestrator(
     private val router: ApiRouterEngine,
-    private val tools: ToolRegistry
+    private val tools: ToolRegistry,
+    private val settings: SettingsRepository
 ) {
 
     suspend fun run(
@@ -100,7 +102,8 @@ class AgentOrchestrator(
         var promptTokens = 0
         var completionTokens = 0
         var finalText = ""
-        val maxIter = profile.maxIterations.coerceIn(1, 25)
+        val globalCap = settings.current.maxAgentIterations.coerceIn(1, 25)
+        val maxIter = profile.maxIterations.coerceIn(1, globalCap)
         var iteration = 0
 
         while (iteration < maxIter) {

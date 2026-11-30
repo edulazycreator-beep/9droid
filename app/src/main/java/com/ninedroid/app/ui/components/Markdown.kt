@@ -13,19 +13,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,8 +40,11 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ninedroid.app.ui.theme.LocalStatusColors
-import com.ninedroid.app.ui.theme.MonoStyle
+import com.ninedroid.app.ui.theme.CodeStyle
+import com.ninedroid.app.ui.theme.NineColors
+import com.ninedroid.app.ui.theme.NineIcons
+import com.ninedroid.app.ui.theme.SharpShape
+import com.ninedroid.app.ui.theme.SyntaxColors
 import kotlinx.coroutines.delay
 
 // =====================================================================
@@ -334,12 +328,12 @@ object InlineMarkdown {
 // =====================================================================
 
 object SyntaxHighlighter {
-    private val keywordColor = Color(0xFFFF7B72)
-    private val stringColor = Color(0xFFA5D6FF)
-    private val commentColor = Color(0xFF8B949E)
-    private val numberColor = Color(0xFF79C0FF)
-    private val functionColor = Color(0xFFD2A8FF)
-    private val typeColor = Color(0xFFFFA657)
+    private val keywordColor = SyntaxColors.Keyword
+    private val stringColor = SyntaxColors.String
+    private val commentColor = SyntaxColors.Comment
+    private val numberColor = SyntaxColors.Number
+    private val functionColor = SyntaxColors.Function
+    private val typeColor = SyntaxColors.Type
 
     private val keywords = setOf(
         // umum
@@ -439,29 +433,30 @@ object SyntaxHighlighter {
     }
 }
 
+
 // =====================================================================
-// Composable
+// Composable — Markdown bergaya Architectural Monochrome
 // =====================================================================
 
 @Composable
 fun MarkdownText(
     markdown: String,
     modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.onSurface
+    color: Color = NineColors.PrimaryText
 ) {
     val blocks = remember(markdown) { MarkdownParser.parse(markdown) }
     val inlineStyles = InlineStyles(
-        codeBg = MaterialTheme.colorScheme.surfaceContainerHighest,
-        codeFg = MaterialTheme.colorScheme.tertiary,
-        link = MaterialTheme.colorScheme.primary
+        codeBg = NineColors.Surface,
+        codeFg = NineColors.PrimaryText,
+        link = NineColors.PrimaryText
     )
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         blocks.forEach { block ->
             when (block) {
                 is MdBlock.Heading -> {
                     val style = when (block.level) {
-                        1 -> MaterialTheme.typography.titleLarge
-                        2 -> MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp)
+                        1 -> MaterialTheme.typography.headlineSmall
+                        2 -> MaterialTheme.typography.titleLarge
                         3 -> MaterialTheme.typography.titleMedium
                         else -> MaterialTheme.typography.titleSmall
                     }
@@ -469,7 +464,7 @@ fun MarkdownText(
                         InlineMarkdown.render(block.text, inlineStyles),
                         style = style,
                         color = color,
-                        modifier = Modifier.padding(top = if (block.level <= 2) 4.dp else 0.dp)
+                        modifier = Modifier.padding(top = if (block.level <= 2) 6.dp else 2.dp)
                     )
                 }
                 is MdBlock.Paragraph -> Text(
@@ -479,12 +474,9 @@ fun MarkdownText(
                 )
                 is MdBlock.Code -> CodeBlock(block.lang, block.code)
                 is MdBlock.ListBlock -> MdList(block, inlineStyles, color)
-                is MdBlock.Quote -> MdQuote(block.text, inlineStyles, color)
+                is MdBlock.Quote -> MdQuote(block.text, inlineStyles)
                 is MdBlock.Table -> MdTable(block, inlineStyles, color)
-                MdBlock.Rule -> HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 4.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant
-                )
+                MdBlock.Rule -> Hairline(Modifier.padding(vertical = 6.dp))
             }
         }
     }
@@ -492,23 +484,27 @@ fun MarkdownText(
 
 @Composable
 private fun MdList(block: MdBlock.ListBlock, styles: InlineStyles, color: Color) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         var counter = 0
         block.items.forEach { item ->
             if (item.indent == 0) counter++
-            Row(modifier = Modifier.padding(start = (item.indent * 16).dp)) {
+            Row(modifier = Modifier.padding(start = (item.indent * 18).dp)) {
                 val marker = when {
-                    item.checked == true -> "☑"
-                    item.checked == false -> "☐"
-                    item.marker.first().isDigit() -> item.marker.dropLast(1).toIntOrNull()?.let { "$it." } ?: "$counter."
-                    item.indent > 0 -> "◦"
-                    else -> "•"
+                    item.checked == true -> "[x]"
+                    item.checked == false -> "[ ]"
+                    item.marker.first().isDigit() ->
+                        (item.marker.dropLast(1).toIntOrNull() ?: counter).toString().padStart(2, '0')
+                    item.indent > 0 -> "–"
+                    else -> "■"
                 }
                 Text(
                     marker,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.width(if (block.ordered) 28.dp else 20.dp)
+                    style = if (block.ordered) MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+                    else MaterialTheme.typography.labelSmall.copy(fontSize = 7.sp, lineHeight = 24.sp),
+                    color = NineColors.MutedText,
+                    modifier = Modifier
+                        .width(if (block.ordered || item.checked != null) 30.dp else 18.dp)
+                        .padding(top = if (block.ordered) 3.dp else 0.dp)
                 )
                 Text(
                     InlineMarkdown.render(item.text, styles),
@@ -521,19 +517,19 @@ private fun MdList(block: MdBlock.ListBlock, styles: InlineStyles, color: Color)
 }
 
 @Composable
-private fun MdQuote(text: String, styles: InlineStyles, color: Color) {
+private fun MdQuote(text: String, styles: InlineStyles) {
     Row(modifier = Modifier.height(IntrinsicSize.Min)) {
         Box(
             modifier = Modifier
-                .width(3.dp)
+                .width(2.dp)
                 .fillMaxHeight()
-                .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp))
+                .background(NineColors.SecondaryText)
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(14.dp))
         Text(
             InlineMarkdown.render(text, styles),
-            style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
-            color = color.copy(alpha = 0.85f)
+            style = MaterialTheme.typography.bodyLarge,
+            color = NineColors.SecondaryText
         )
     }
 }
@@ -545,38 +541,42 @@ private fun MdTable(table: MdBlock.Table, styles: InlineStyles, color: Color) {
     val all = listOf(table.header) + table.rows
     val widths = (0 until cols).map { c ->
         val maxLen = all.maxOf { (it.getOrNull(c) ?: "").length }
-        (maxLen * 7.5f + 24f).coerceIn(72f, 260f).dp
+        (maxLen * 7.6f + 28f).coerceIn(76f, 260f).dp
     }
-    val border = MaterialTheme.colorScheme.outlineVariant
+    val totalWidth = widths.fold(0.dp) { a, b -> a + b }
     Box(
         modifier = Modifier
             .horizontalScroll(rememberScrollState())
-            .border(1.dp, border, RoundedCornerShape(10.dp))
+            .border(1.dp, NineColors.Hairline, SharpShape)
     ) {
         Column {
             Row(
                 modifier = Modifier
                     .height(IntrinsicSize.Min)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .background(NineColors.Surface)
             ) {
                 for (c in 0 until cols) {
                     Text(
                         InlineMarkdown.render(table.header.getOrNull(c) ?: "", styles),
-                        modifier = Modifier.width(widths[c]).padding(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .width(widths[c])
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         style = MaterialTheme.typography.labelLarge,
                         color = color
                     )
                 }
             }
             table.rows.forEach { row ->
-                HorizontalDivider(color = border, modifier = Modifier.width(widths.fold(0.dp) { a, b -> a + b }))
+                Hairline(Modifier.width(totalWidth))
                 Row(modifier = Modifier.height(IntrinsicSize.Min)) {
                     for (c in 0 until cols) {
                         Text(
                             InlineMarkdown.render(row.getOrNull(c) ?: "", styles),
-                            modifier = Modifier.width(widths[c]).padding(horizontal = 10.dp, vertical = 7.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = color
+                            modifier = Modifier
+                                .width(widths[c])
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            color = NineColors.SecondaryText
                         )
                     }
                 }
@@ -585,10 +585,10 @@ private fun MdTable(table: MdBlock.Table, styles: InlineStyles, color: Color) {
     }
 }
 
+/** Code block berbingkai tajam dengan header bahasa & tombol Copy persegi. */
 @Composable
 fun CodeBlock(lang: String, code: String, modifier: Modifier = Modifier) {
     val clipboard = LocalClipboardManager.current
-    val status = LocalStatusColors.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
@@ -597,50 +597,48 @@ fun CodeBlock(lang: String, code: String, modifier: Modifier = Modifier) {
         }
     }
     val highlighted = remember(code, lang) { SyntaxHighlighter.highlight(code, lang) }
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = status.codeBackground,
-        modifier = modifier.fillMaxWidth()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(NineColors.CodeGround, SharpShape)
+            .border(1.dp, NineColors.Hairline, SharpShape)
     ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(status.codeHeader)
-                    .padding(start = 12.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    lang.ifBlank { "code" },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFF9DA7B3),
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(onClick = {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(NineColors.Surface)
+                .padding(start = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                lang.ifBlank { "text" }.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = NineColors.MutedText,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                Modifier
+                    .width(1.dp)
+                    .height(36.dp)
+                    .background(NineColors.Hairline)
+            )
+            SquareTextButton(
+                text = if (copied) "COPIED" else "COPY",
+                icon = if (copied) NineIcons.Check else NineIcons.Copy,
+                onClick = {
                     clipboard.setText(AnnotatedString(code))
                     copied = true
-                }) {
-                    Icon(
-                        if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
-                        contentDescription = "Copy",
-                        tint = Color(0xFFC9D1D9),
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (copied) "Tersalin" else "Copy",
-                        color = Color(0xFFC9D1D9),
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(12.dp)
-            ) {
-                Text(highlighted, style = MonoStyle, color = Color(0xFFE6EDF3), softWrap = false)
-            }
+                },
+                color = NineColors.SecondaryText
+            )
+        }
+        Hairline()
+        Box(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(14.dp)
+        ) {
+            Text(highlighted, style = CodeStyle, softWrap = false)
         }
     }
 }

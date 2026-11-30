@@ -1,4 +1,4 @@
-package com.ninedroid.app.ui.settings
+package com.ninedroid.app.ui.screens.settings
 
 import android.net.Uri
 import androidx.lifecycle.ViewModel
@@ -28,6 +28,8 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun setDynamicColor(enabled: Boolean) = container.settingsRepository.update { it.copy(dynamicColor = enabled) }
 
     fun setShowBadge(enabled: Boolean) = container.settingsRepository.update { it.copy(showRouteBadge = enabled) }
+
+    fun setMaxIterations(n: Int) = container.settingsRepository.update { it.copy(maxAgentIterations = n.coerceIn(1, 25)) }
 
     fun setTimeout(sec: Int) = container.settingsRepository.update { it.copy(requestTimeoutSec = sec.coerceIn(15, 600)) }
 

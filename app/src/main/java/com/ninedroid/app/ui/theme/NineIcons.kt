@@ -9,20 +9,16 @@ import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
-private fun PathBuilder.circle(cx: Float, cy: Float, r: Float) {
-    moveTo(cx - r, cy)
-    arcToRelative(r, r, 0f, isMoreThanHalf = true, isPositiveArc = true, dx1 = r * 2, dy1 = 0f)
-    arcToRelative(r, r, 0f, isMoreThanHalf = true, isPositiveArc = true, dx1 = -r * 2, dy1 = 0f)
-    close()
-}
-
-/** Custom vector icons 9droid. Warna diganti oleh `tint` Icon. */
+/**
+ * Set ikon vektor 9droid: grid 24×24, stroke seragam 1.6, cap & join tajam (square/miter),
+ * cap height konsisten 4→20. Warna diatur oleh `tint` pada Icon.
+ */
 object NineIcons {
+    private const val STROKE = 1.6f
 
-    /** Hub router: node tengah dengan 3 satelit. */
-    val RouterHub: ImageVector by lazy {
+    private fun icon(name: String, block: PathBuilder.() -> Unit): ImageVector =
         ImageVector.Builder(
-            name = "RouterHub",
+            name = name,
             defaultWidth = 24.dp,
             defaultHeight = 24.dp,
             viewportWidth = 24f,
@@ -30,73 +26,190 @@ object NineIcons {
         ).apply {
             path(
                 stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(12f, 9f); lineTo(12f, 5f)
-                moveTo(9.4f, 13.5f); lineTo(5.8f, 15.6f)
-                moveTo(14.6f, 13.5f); lineTo(18.2f, 15.6f)
-            }
-            path(fill = SolidColor(Color.Black)) {
-                // Node tengah
-                circle(12.0f, 12.0f, 3.5f)
-                // Satelit atas
-                circle(12.0f, 3.5f, 2.0f)
-                // Satelit kiri bawah
-                circle(4.5f, 16.5f, 2.0f)
-                // Satelit kanan bawah
-                circle(19.5f, 16.5f, 2.0f)
-            }
+                strokeLineWidth = STROKE,
+                strokeLineCap = StrokeCap.Square,
+                strokeLineJoin = StrokeJoin.Miter,
+                pathBuilder = block
+            )
         }.build()
+
+    private fun PathBuilder.rect(l: Float, t: Float, r: Float, b: Float) {
+        moveTo(l, t); lineTo(r, t); lineTo(r, b); lineTo(l, b); close()
     }
 
-    /** Spark agent: bintang 4 titik. */
-    val AgentSpark: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "AgentSpark",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f
-        ).apply {
-            path(fill = SolidColor(Color.Black)) {
-                moveTo(12f, 2f)
-                curveTo(12.6f, 7.2f, 14.8f, 9.4f, 20f, 10f)
-                curveTo(14.8f, 10.6f, 12.6f, 12.8f, 12f, 18f)
-                curveTo(11.4f, 12.8f, 9.2f, 10.6f, 4f, 10f)
-                curveTo(9.2f, 9.4f, 11.4f, 7.2f, 12f, 2f)
-                close()
-                moveTo(18.5f, 15f)
-                curveTo(18.8f, 17.2f, 19.8f, 18.2f, 22f, 18.5f)
-                curveTo(19.8f, 18.8f, 18.8f, 19.8f, 18.5f, 22f)
-                curveTo(18.2f, 19.8f, 17.2f, 18.8f, 15f, 18.5f)
-                curveTo(17.2f, 18.2f, 18.2f, 17.2f, 18.5f, 15f)
-                close()
-            }
-        }.build()
+    private fun PathBuilder.line(x1: Float, y1: Float, x2: Float, y2: Float) {
+        moveTo(x1, y1); lineTo(x2, y2)
     }
 
-    /** Kunci dengan gerigi. */
-    val KeyPool: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "KeyPool",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f
-        ).apply {
-            path(
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.8f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                circle(7.5f, 12.8f, 3.7f)
-                moveTo(11.2f, 12.8f); lineTo(21f, 12.8f)
-                moveTo(17.5f, 12.8f); lineTo(17.5f, 16f)
-                moveTo(20.5f, 12.8f); lineTo(20.5f, 15f)
-            }
-        }.build()
+    val Chat: ImageVector by lazy {
+        icon("Chat") {
+            moveTo(4f, 4.5f); lineTo(20f, 4.5f); lineTo(20f, 16f); lineTo(10f, 16f)
+            lineTo(6f, 19.5f); lineTo(6f, 16f); lineTo(4f, 16f); close()
+            line(8f, 9f, 16f, 9f)
+            line(8f, 12f, 13f, 12f)
+        }
+    }
+
+    val Router: ImageVector by lazy {
+        icon("Router") {
+            rect(9.5f, 9.5f, 14.5f, 14.5f)
+            rect(10.5f, 3f, 13.5f, 6f)
+            rect(3f, 17f, 6f, 20f)
+            rect(18f, 17f, 21f, 20f)
+            line(12f, 6f, 12f, 9.5f)
+            line(9.5f, 14.5f, 6f, 17f)
+            line(14.5f, 14.5f, 18f, 17f)
+        }
+    }
+
+    val Agents: ImageVector by lazy {
+        icon("Agents") {
+            moveTo(12f, 4f); lineTo(14f, 10f); lineTo(20f, 12f); lineTo(14f, 14f)
+            lineTo(12f, 20f); lineTo(10f, 14f); lineTo(4f, 12f); lineTo(10f, 10f); close()
+        }
+    }
+
+    val Settings: ImageVector by lazy {
+        icon("Settings") {
+            line(4f, 7f, 8f, 7f); line(11f, 7f, 20f, 7f)
+            rect(8f, 5f, 11f, 9f)
+            line(4f, 17f, 13f, 17f); line(16f, 17f, 20f, 17f)
+            rect(13f, 15f, 16f, 19f)
+            line(4f, 12f, 15f, 12f)
+        }
+    }
+
+    val Key: ImageVector by lazy {
+        icon("Key") {
+            rect(3.5f, 8.5f, 9.5f, 15.5f)
+            line(9.5f, 12f, 20.5f, 12f)
+            line(17f, 12f, 17f, 15f)
+            line(20.5f, 12f, 20.5f, 14.5f)
+        }
+    }
+
+    val Send: ImageVector by lazy {
+        icon("Send") {
+            line(4f, 12f, 19f, 12f)
+            moveTo(13f, 6f); lineTo(19f, 12f); lineTo(13f, 18f)
+        }
+    }
+
+    val Plus: ImageVector by lazy { icon("Plus") { line(12f, 5f, 12f, 19f); line(5f, 12f, 19f, 12f) } }
+
+    val Close: ImageVector by lazy { icon("Close") { line(6f, 6f, 18f, 18f); line(18f, 6f, 6f, 18f) } }
+
+    val Copy: ImageVector by lazy {
+        icon("Copy") {
+            rect(8.5f, 8.5f, 19.5f, 19.5f)
+            moveTo(5f, 15.5f); lineTo(4.5f, 15.5f); lineTo(4.5f, 4.5f); lineTo(15.5f, 4.5f); lineTo(15.5f, 5f)
+        }
+    }
+
+    val Check: ImageVector by lazy { icon("Check") { moveTo(5f, 12.5f); lineTo(10f, 17.5f); lineTo(19f, 7f) } }
+
+    val ChevronDown: ImageVector by lazy { icon("ChevronDown") { moveTo(6f, 9f); lineTo(12f, 15f); lineTo(18f, 9f) } }
+
+    val ChevronUp: ImageVector by lazy { icon("ChevronUp") { moveTo(6f, 15f); lineTo(12f, 9f); lineTo(18f, 15f) } }
+
+    val ChevronRight: ImageVector by lazy { icon("ChevronRight") { moveTo(9f, 6f); lineTo(15f, 12f); lineTo(9f, 18f) } }
+
+    val Back: ImageVector by lazy {
+        icon("Back") {
+            line(20f, 12f, 5f, 12f)
+            moveTo(11f, 6f); lineTo(5f, 12f); lineTo(11f, 18f)
+        }
+    }
+
+    val Trash: ImageVector by lazy {
+        icon("Trash") {
+            line(4f, 7f, 20f, 7f)
+            moveTo(9f, 7f); lineTo(9f, 4f); lineTo(15f, 4f); lineTo(15f, 7f)
+            moveTo(6f, 7f); lineTo(7f, 20f); lineTo(17f, 20f); lineTo(18f, 7f)
+            line(10.5f, 11f, 10.5f, 16f); line(13.5f, 11f, 13.5f, 16f)
+        }
+    }
+
+    val Refresh: ImageVector by lazy {
+        icon("Refresh") {
+            moveTo(19f, 12f)
+            arcTo(7f, 7f, 0f, isMoreThanHalf = true, isPositiveArc = true, x1 = 16.5f, y1 = 6.6f)
+            moveTo(19.5f, 4f); lineTo(19.5f, 8f); lineTo(15.5f, 8f)
+        }
+    }
+
+    val Stop: ImageVector by lazy { icon("Stop") { rect(7f, 7f, 17f, 17f) } }
+
+    val Menu: ImageVector by lazy {
+        icon("Menu") { line(4f, 7f, 20f, 7f); line(4f, 12f, 20f, 12f); line(4f, 17f, 14f, 17f) }
+    }
+
+    val Pulse: ImageVector by lazy {
+        icon("Pulse") {
+            moveTo(3f, 12f); lineTo(7f, 12f); lineTo(10f, 5f); lineTo(14f, 19f); lineTo(17f, 12f); lineTo(21f, 12f)
+        }
+    }
+
+    val Download: ImageVector by lazy {
+        icon("Download") {
+            line(12f, 4f, 12f, 15f)
+            moveTo(7f, 10f); lineTo(12f, 15f); lineTo(17f, 10f)
+            line(5f, 20f, 19f, 20f)
+        }
+    }
+
+    val Upload: ImageVector by lazy {
+        icon("Upload") {
+            line(12f, 20f, 12f, 9f)
+            moveTo(7f, 14f); lineTo(12f, 9f); lineTo(17f, 14f)
+            line(5f, 4f, 19f, 4f)
+        }
+    }
+
+    val Lock: ImageVector by lazy {
+        icon("Lock") {
+            rect(5.5f, 11f, 18.5f, 20f)
+            moveTo(8.5f, 11f); lineTo(8.5f, 7.5f); lineTo(15.5f, 7.5f); lineTo(15.5f, 11f)
+            line(12f, 14.5f, 12f, 16.5f)
+        }
+    }
+
+    val Edit: ImageVector by lazy {
+        icon("Edit") {
+            moveTo(4f, 20f); lineTo(8f, 20f); lineTo(19f, 9f); lineTo(15f, 5f); lineTo(4f, 16f); close()
+            line(13f, 7f, 17f, 11f)
+        }
+    }
+
+    val Bolt: ImageVector by lazy {
+        icon("Bolt") {
+            moveTo(13f, 3.5f); lineTo(5.5f, 13f); lineTo(11f, 13f); lineTo(10f, 20.5f)
+            lineTo(18.5f, 10.5f); lineTo(13f, 10.5f); close()
+        }
+    }
+
+    val Swap: ImageVector by lazy {
+        icon("Swap") {
+            line(4f, 8f, 18f, 8f); moveTo(14f, 4f); lineTo(18f, 8f); lineTo(14f, 12f)
+            line(20f, 16f, 6f, 16f); moveTo(10f, 12f); lineTo(6f, 16f); lineTo(10f, 20f)
+        }
+    }
+
+    val Minus: ImageVector by lazy { icon("Minus") { line(5f, 12f, 19f, 12f) } }
+
+    val Alert: ImageVector by lazy {
+        icon("Alert") {
+            moveTo(12f, 4f); lineTo(21f, 20f); lineTo(3f, 20f); close()
+            line(12f, 10f, 12f, 14f)
+            line(12f, 16.8f, 12f, 17.2f)
+        }
+    }
+
+    val Star: ImageVector by lazy {
+        icon("Star") {
+            moveTo(12f, 4f); lineTo(14.3f, 9.2f); lineTo(20f, 9.6f); lineTo(15.6f, 13.3f)
+            lineTo(17f, 19f); lineTo(12f, 16f); lineTo(7f, 19f); lineTo(8.4f, 13.3f)
+            lineTo(4f, 9.6f); lineTo(9.7f, 9.2f); close()
+        }
     }
 }

@@ -1,4 +1,4 @@
-package com.ninedroid.app.ui.keys
+package com.ninedroid.app.ui.screens.keys
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
