@@ -144,6 +144,7 @@ class AgentOrchestrator(
         val globalCap = settings.current.maxAgentIterations.coerceIn(1, 50)
         val maxIter = profile.maxIterations.coerceIn(1, globalCap)
         var iteration = 0
+        var emptyRetries = 0
 
         while (iteration < maxIter) {
             iteration++
@@ -151,7 +152,9 @@ class AgentOrchestrator(
             val text = StringBuilder()
             val reasoning = StringBuilder()
             var calls: List<ToolCall> = emptyList()
+            var finishReason: String? = null
 
+            compactOldToolResults(messages)
             val routed = router.stream(
                 groupId = groupId,
                 request = LlmRequest(
@@ -192,7 +195,7 @@ class AgentOrchestrator(
                             }
                             is StreamEvent.ToolCalls -> { calls = event.calls }
                             is StreamEvent.Usage -> Unit
-                            is StreamEvent.Finished -> Unit
+                            is StreamEvent.Finished -> { finishReason = event.reason }
                         }
                     }
                 }
@@ -213,7 +216,27 @@ class AgentOrchestrator(
             }
 
             if (calls.isEmpty()) {
-                finalText = text.toString()
+                // Respons kosong (model hanya "berpikir", kehabisan token, atau stream terputus):
+                // dorong model untuk melanjutkan alih-alih berhenti tanpa jawaban.
+                if (text.isBlank() && emptyRetries < MAX_EMPTY_RETRIES && iteration < maxIter) {
+                    emptyRetries++
+                    val cutOff = finishReason?.lowercase()?.let { it.contains("length") || it.contains("max") } == true
+                    steps += AgentStep(
+                        type = StepType.ROUTING,
+                        title = "Respons kosong — meminta model melanjutkan ($emptyRetries/$MAX_EMPTY_RETRIES)",
+                        output = if (cutOff) "Model berhenti karena batas token output." else "Model tidak mengirim teks maupun tool call.",
+                        status = StepStatus.ERROR,
+                        iteration = iteration
+                    )
+                    listener.onStepsChanged(steps.toList())
+                    messages += LlmMessage.User(
+                        "[Sistem] Respons terakhirmu kosong. Lanjutkan tugas: panggil tool yang diperlukan, " +
+                            "atau tulis jawaban akhir sekarang secara ringkas" +
+                            (if (cutOff) " (jawabanmu sebelumnya terpotong batas token, jadi buat lebih pendek)." else ".")
+                    )
+                    continue
+                }
+                finalText = text.toString().ifBlank { emptyAnswerFallback(steps, finishReason) }
                 listener.onStepsChanged(steps.toList())
                 break
             }
@@ -358,4 +381,48 @@ private val PARALLEL_SAFE = setOf("delegate_to_agent", "web_fetch", "calculator"
 private class SerialApprover(private val inner: ToolApprover) : ToolApprover {
     private val mutex = Mutex()
     override suspend fun approve(request: ApprovalRequest): Boolean = mutex.withLock { inner.approve(request) }
+}
+
+private const val MAX_EMPTY_RETRIES = 2
+
+/** Penjelasan yang berguna bila model tetap tidak mengirim jawaban. */
+private fun emptyAnswerFallback(steps: List<AgentStep>, finishReason: String?): String {
+    val tools = steps.filter { it.type == StepType.TOOL_CALL }
+    return buildString {
+        append("_Model tidak memberi jawaban akhir")
+        if (finishReason != null) append(" (finish: ").append(finishReason).append(")")
+        append("._")
+        if (tools.isNotEmpty()) {
+            append("\n\nLangkah yang sudah dijalankan: ")
+            append(tools.joinToString { t -> t.title + if (t.status == StepStatus.ERROR) " (gagal)" else "" })
+            append('.')
+        }
+        append("\n\nCoba **Buat ulang**, mulai chat baru agar konteks lebih ringan, atau pakai grup router/model lain.")
+    }
+}
+
+private const val TOOL_CONTEXT_BUDGET = 60_000
+private const val COMPACT_KEEP = 1_500
+
+/**
+ * Hasil tool dari iterasi lama dipangkas bila total konteks tool membengkak,
+ * supaya request tetap ringan (lebih murah & lebih jarang gagal di provider).
+ * Hasil dari pemanggilan terakhir selalu dibiarkan utuh.
+ */
+private fun compactOldToolResults(messages: MutableList<LlmMessage>) {
+    val toolIdx = messages.indices.filter { messages[it] is LlmMessage.ToolResult }
+    if (toolIdx.isEmpty()) return
+    var total = toolIdx.sumOf { (messages[it] as LlmMessage.ToolResult).content.length }
+    if (total <= TOOL_CONTEXT_BUDGET) return
+    val lastAssistant = messages.indexOfLast { it is LlmMessage.Assistant }
+    for (i in toolIdx) {
+        if (total <= TOOL_CONTEXT_BUDGET) break
+        if (i > lastAssistant) continue
+        val r = messages[i] as LlmMessage.ToolResult
+        if (r.content.length <= COMPACT_KEEP + 200) continue
+        val cut = r.content.take(COMPACT_KEEP) +
+            "\n…[hasil lama dipangkas ${r.content.length - COMPACT_KEEP} karakter untuk menghemat konteks; panggil tool lagi bila butuh detailnya]"
+        total -= r.content.length - cut.length
+        messages[i] = r.copy(content = cut)
+    }
 }
