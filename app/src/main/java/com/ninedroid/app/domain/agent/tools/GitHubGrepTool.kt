@@ -62,12 +62,12 @@ class GitHubGrepTool(private val files: GitHubFiles) : AgentTool {
             }
         }
 
-        val matcher: (String) -> Boolean = if (isRegex) {
-            val re = runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }
+        val regex: Regex? = if (isRegex) {
+            runCatching { Regex(pattern, RegexOption.IGNORE_CASE) }
                 .getOrElse { throw IllegalArgumentException("Regex tidak valid: ${it.message}") }
-            { line -> re.containsMatchIn(line) }
-        } else {
-            { line -> line.contains(pattern, ignoreCase = true) }
+        } else null
+        val matcher: (String) -> Boolean = { line ->
+            regex?.containsMatchIn(line) ?: line.contains(pattern, ignoreCase = true)
         }
 
         val candidates = inScope
