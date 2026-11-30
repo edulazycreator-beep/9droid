@@ -1,6 +1,14 @@
 package com.ninedroid.app.ui.navigation
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
@@ -35,6 +43,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -45,7 +55,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.ninedroid.app.di.LocalAppContainer
-import com.ninedroid.app.ui.components.Hairline
+import com.ninedroid.app.ui.components.pressable
+import com.ninedroid.app.ui.theme.Radius
 import com.ninedroid.app.ui.screens.agents.AgentConfigRoute
 import com.ninedroid.app.ui.screens.agents.AgentConfigViewModel
 import com.ninedroid.app.ui.screens.chat.ChatRoute
@@ -75,7 +86,7 @@ enum class TopLevelTab(val route: String, val label: String, val icon: ImageVect
     SETTINGS(Routes.SETTINGS, "Settings", NineIcons.Settings)
 }
 
-/** Navigation shell edge-to-edge: konten + bottom bar minimalis. */
+/** Navigation shell edge-to-edge dengan bar navigasi pill mengambang. */
 @Composable
 fun NineDroidNavHost() {
     val container = LocalAppContainer.current
@@ -88,12 +99,17 @@ fun NineDroidNavHost() {
         else -> TopLevelTab.entries.firstOrNull { it.route == route } ?: TopLevelTab.CHAT
     }
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val showBar = !imeVisible && route != Routes.KEY_POOL
 
     Scaffold(
         containerColor = NineColors.PageGround,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            AnimatedVisibility(visible = !imeVisible, enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(
+                visible = showBar,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut()
+            ) {
                 NineBottomBar(active = activeTab, onSelect = { navController.navigateTab(it.route) })
             }
         }
@@ -104,10 +120,10 @@ fun NineDroidNavHost() {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            enterTransition = { fadeIn() },
-            exitTransition = { fadeOut() },
-            popEnterTransition = { EnterTransition.None },
-            popExitTransition = { ExitTransition.None }
+            enterTransition = { fadeIn(tween(220)) },
+            exitTransition = { fadeOut(tween(160)) },
+            popEnterTransition = { fadeIn(tween(220)) },
+            popExitTransition = { fadeOut(tween(160)) }
         ) {
             composable(Routes.CHAT) {
                 val vm: ChatViewModel = viewModel { ChatViewModel(container) }
@@ -117,7 +133,11 @@ fun NineDroidNavHost() {
                 val vm: RouterDashboardViewModel = viewModel { RouterDashboardViewModel(container) }
                 RouterDashboardRoute(vm, onOpenKeyPool = { navController.navigate(Routes.KEY_POOL) })
             }
-            composable(Routes.KEY_POOL) {
+            composable(
+                Routes.KEY_POOL,
+                enterTransition = { slideInHorizontally(tween(260)) { it / 4 } + fadeIn(tween(260)) },
+                popExitTransition = { slideOutHorizontally(tween(220)) { it / 4 } + fadeOut(tween(220)) }
+            ) {
                 val vm: KeyPoolViewModel = viewModel { KeyPoolViewModel(container) }
                 KeyPoolEditorRoute(vm, onBack = { navController.popBackStack() })
             }
@@ -134,59 +154,46 @@ fun NineDroidNavHost() {
 }
 
 /**
- * Bottom bar minimalis: #121315, top border 1.dp #222325, indikator aktif berupa
- * garis tajam tipis di tepi atas item — bukan pil bulat.
+ * Bar navigasi pill mengambang. Tab aktif melebar menjadi pill terang berisi ikon + label;
+ * tab lain cukup ikon. Transisi berpegas dan haptic ringan.
  */
 @Composable
 fun NineBottomBar(active: TopLevelTab, onSelect: (TopLevelTab) -> Unit, modifier: Modifier = Modifier) {
-    Column(
+    val haptics = LocalHapticFeedback.current
+    Box(
         modifier
             .fillMaxWidth()
-            .background(NineColors.Surface)
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Hairline()
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .height(64.dp)
+                .background(NineColors.Elevated, Radius.Pill)
+                .padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             TopLevelTab.entries.forEach { tab ->
                 val selected = tab == active
-                Box(
+                val bg by animateColorAsState(if (selected) NineColors.InverseGround else Color.Transparent, label = "tabBg")
+                val fg by animateColorAsState(if (selected) NineColors.InverseText else NineColors.TertiaryText, label = "tabFg")
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            role = Role.Tab
-                        ) { onSelect(tab) }
+                        .height(48.dp)
+                        .background(bg, Radius.Pill)
+                        .pressable(role = Role.Tab, scaleTo = 0.92f) {
+                            if (!selected) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelect(tab)
+                        }
+                        .animateContentSize(spring(dampingRatio = 0.75f, stiffness = 500f))
+                        .padding(horizontal = if (selected) 18.dp else 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        Modifier
-                            .align(Alignment.TopCenter)
-                            .width(28.dp)
-                            .height(2.dp)
-                            .background(if (selected) NineColors.PrimaryText else Color.Transparent)
-                    )
-                    Column(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            tab.icon,
-                            contentDescription = tab.label,
-                            tint = if (selected) NineColors.PrimaryText else NineColors.MutedText.copy(alpha = 0.62f),
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.height(5.dp))
-                        Text(
-                            tab.label.uppercase(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (selected) NineColors.PrimaryText else NineColors.MutedText.copy(alpha = 0.62f)
-                        )
+                    Icon(tab.icon, contentDescription = tab.label, tint = fg, modifier = Modifier.size(21.dp))
+                    if (selected) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(tab.label, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1)
                     }
                 }
             }

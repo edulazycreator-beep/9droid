@@ -1,7 +1,6 @@
 package com.ninedroid.app.ui.screens.keys
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,35 +39,35 @@ import com.ninedroid.app.data.model.KeyStatus
 import com.ninedroid.app.data.model.ProviderType
 import com.ninedroid.app.data.model.RoutingStrategy
 import com.ninedroid.app.data.repository.ProviderRepository
-import com.ninedroid.app.ui.components.FullScreenSheet
-import com.ninedroid.app.ui.components.Hairline
-import com.ninedroid.app.ui.components.InverseBannerButton
-import com.ninedroid.app.ui.components.KeyBadge
-import com.ninedroid.app.ui.components.NumberStepper
+import com.ninedroid.app.ui.components.ChoiceRow
+import com.ninedroid.app.ui.components.ConfirmDialog
+import com.ninedroid.app.ui.components.Divider
+import com.ninedroid.app.ui.components.GhostButton
+import com.ninedroid.app.ui.components.IconCircleButton
+import com.ninedroid.app.ui.components.ListRow
+import com.ninedroid.app.ui.components.PillSegmented
+import com.ninedroid.app.ui.components.PrimaryButton
 import com.ninedroid.app.ui.components.ProviderGlyph
-import com.ninedroid.app.ui.components.ScreenTopBar
-import com.ninedroid.app.ui.components.SectionLabel
-import com.ninedroid.app.ui.components.SharpCard
-import com.ninedroid.app.ui.components.SharpConfirmDialog
-import com.ninedroid.app.ui.components.SharpSnackbarHost
-import com.ninedroid.app.ui.components.SharpTextField
-import com.ninedroid.app.ui.components.SharpToggle
-import com.ninedroid.app.ui.components.SquareButton
-import com.ninedroid.app.ui.components.SquareChoiceRow
-import com.ninedroid.app.ui.components.SquareIconButton
-import com.ninedroid.app.ui.components.SquareSegmented
-import com.ninedroid.app.ui.components.SquareTextButton
+import com.ninedroid.app.ui.components.ScreenHeader
+import com.ninedroid.app.ui.components.SecondaryButton
+import com.ninedroid.app.ui.components.SectionHeader
+import com.ninedroid.app.ui.components.Sheet
+import com.ninedroid.app.ui.components.SoftSnackbarHost
+import com.ninedroid.app.ui.components.SoftSwitch
+import com.ninedroid.app.ui.components.SoftTextField
 import com.ninedroid.app.ui.components.StatusDot
+import com.ninedroid.app.ui.components.StatusLabel
+import com.ninedroid.app.ui.components.StepperRow
+import com.ninedroid.app.ui.components.pressable
 import com.ninedroid.app.ui.screens.PreviewData
-import com.ninedroid.app.ui.theme.CodeStyle
 import com.ninedroid.app.ui.theme.NineColors
 import com.ninedroid.app.ui.theme.NineDroidTheme
 import com.ninedroid.app.ui.theme.NineIcons
 import com.ninedroid.app.ui.theme.NineSpacing
-import com.ninedroid.app.ui.theme.SharpShape
+import com.ninedroid.app.ui.theme.Radius
 import com.ninedroid.app.ui.theme.tabular
 
-/** Aksi yang dikirim layar Key Pool ke ViewModel. */
+/** Aksi layar Key Pool. */
 interface KeyPoolActions {
     fun saveProvider(id: String?, name: String, type: ProviderType, url: String, model: String, headers: String, enabled: Boolean)
     fun toggleProvider(p: ProviderEntity)
@@ -145,107 +144,104 @@ fun KeyPoolEditorScreen(
             .fillMaxSize()
             .background(NineColors.PageGround)
     ) {
-        Column(Modifier.fillMaxSize()) {
-            ScreenTopBar(
-                title = "Key Pool",
-                subtitle = "${state.providers.size} PROVIDER · ${state.allKeys.size} KEY · ${state.groups.size} GROUP",
-                navigation = { SquareIconButton(NineIcons.Back, "Kembali", onBack) },
-                actions = {
-                    SquareIconButton(
-                        icon = NineIcons.Plus,
-                        contentDescription = if (tab == 0) "Tambah provider" else "Tambah group",
-                        onClick = { editor = if (tab == 0) Editor.Provider(null) else Editor.Group(null) }
-                    )
-                }
-            )
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = NineSpacing.ScreenH, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                item {
-                    SquareSegmented(
-                        options = listOf(0, 1),
-                        selected = tab,
-                        onSelect = { tab = it },
-                        label = { if (it == 0) "Provider & Key" else "Router Group" }
-                    )
-                }
-                item { Spacer(Modifier.height(8.dp)) }
-                if (tab == 0) {
-                    if (state.providers.isEmpty()) {
-                        item {
-                            SharpCard {
-                                Text("Belum ada provider", style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText)
-                                Text(
-                                    "API key dienkripsi AES-256 di Android Keystore. Database hanya menyimpan versi tersamar.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = NineColors.MutedText
-                                )
-                            }
-                        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp)) {
+            item {
+                ScreenHeader(
+                    title = "Key pool",
+                    subtitle = "${state.providers.size} provider · ${state.allKeys.size} key · terenkripsi di Keystore",
+                    leading = { IconCircleButton(NineIcons.Back, "Kembali", onBack) }
+                )
+            }
+            item {
+                PillSegmented(
+                    options = listOf(0, 1),
+                    selected = tab,
+                    onSelect = { tab = it },
+                    label = { if (it == 0) "Provider" else "Router group" },
+                    modifier = Modifier.padding(horizontal = NineSpacing.ScreenH, vertical = 20.dp)
+                )
+            }
+            if (tab == 0) {
+                if (state.providers.isEmpty()) {
+                    item {
+                        Text(
+                            "Belum ada provider. Mulai dengan OpenAI, Anthropic, Gemini, DeepSeek, Groq, OpenRouter, atau endpoint OpenAI-compatible milikmu.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = NineColors.TertiaryText,
+                            modifier = Modifier.padding(horizontal = NineSpacing.ScreenH, vertical = 8.dp)
+                        )
                     }
-                    items(state.providers, key = { it.provider.id }) { pw ->
-                        ProviderCard(
+                }
+                items(state.providers, key = { it.provider.id }) { pw ->
+                    Box(Modifier.animateItem()) {
+                        ProviderSection(
                             pw = pw,
                             onEdit = { editor = Editor.Provider(pw.provider) },
                             onToggle = { actions.toggleProvider(pw.provider) },
-                            onDelete = {
-                                editor = Editor.Confirm(
-                                    "Hapus provider?",
-                                    "${pw.provider.name} dan ${pw.keys.size} key-nya akan dihapus permanen dari vault.",
-                                ) { actions.deleteProvider(pw.provider.id) }
-                            },
                             onAddKey = { editor = Editor.Key(pw.provider.id, null) },
                             onEditKey = { editor = Editor.Key(pw.provider.id, it) },
                             onToggleKey = actions::toggleKey,
                             onTestKey = actions::testKey
                         )
                     }
-                    item {
-                        InverseBannerButton(
-                            text = "Tambah provider",
-                            supportingText = "OpenAI · Anthropic · Gemini · DeepSeek · Groq · OpenRouter · Custom",
-                            icon = NineIcons.Plus,
-                            onClick = { editor = Editor.Provider(null) },
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
-                    }
-                } else {
-                    item {
-                        Text(
-                            "Router Group menggabungkan key lintas provider. Group tanpa anggota otomatis memakai seluruh key aktif berdasarkan prioritas.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = NineColors.MutedText
-                        )
-                    }
-                    items(state.groups, key = { it.group.id }) { g ->
-                        GroupCard(
-                            g = g,
-                            keys = state.allKeys,
-                            providerNames = state.providerNames,
-                            onEdit = { editor = Editor.Group(g) },
-                            onDelete = {
-                                editor = Editor.Confirm("Hapus group?", "Router group ${g.group.name} akan dihapus. Agent yang memakainya beralih ke semua key aktif.") {
-                                    actions.deleteGroup(g.group.id)
+                }
+                item {
+                    PrimaryButton(
+                        "Tambah provider",
+                        onClick = { editor = Editor.Provider(null) },
+                        icon = NineIcons.Plus,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = NineSpacing.ScreenH, vertical = 20.dp)
+                    )
+                }
+            } else {
+                item {
+                    Text(
+                        "Gabungkan key lintas provider dengan strategi routing sendiri. Group kosong memakai seluruh key aktif.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = NineColors.TertiaryText,
+                        modifier = Modifier.padding(horizontal = NineSpacing.ScreenH).padding(bottom = 12.dp)
+                    )
+                }
+                items(state.groups, key = { it.group.id }) { g ->
+                    Box(Modifier.animateItem()) {
+                        ListRow(
+                            title = g.group.name,
+                            subtitle = "${g.group.strategy.displayName} · " +
+                                (if (g.keyIds.isEmpty()) "semua key aktif" else "${g.keyIds.size} key") +
+                                " · retry ${g.group.maxRetries}",
+                            leading = {
+                                Box(
+                                    Modifier
+                                        .width(36.dp)
+                                        .height(36.dp)
+                                        .background(NineColors.Elevated, Radius.Pill),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    androidx.compose.material3.Icon(NineIcons.Router, null, tint = NineColors.SecondaryText, modifier = Modifier.width(18.dp).height(18.dp))
                                 }
-                            }
-                        )
-                    }
-                    item {
-                        InverseBannerButton(
-                            text = "Router group baru",
-                            supportingText = "Round-Robin · Priority Fallback · Least-Used",
-                            icon = NineIcons.Plus,
-                            onClick = { editor = Editor.Group(null) },
-                            modifier = Modifier.padding(top = 8.dp)
+                            },
+                            trailing = {
+                                androidx.compose.material3.Icon(NineIcons.ChevronRight, null, tint = NineColors.FaintText, modifier = Modifier.width(16.dp).height(16.dp))
+                            },
+                            onClick = { editor = Editor.Group(g) }
                         )
                     }
                 }
-                item { Spacer(Modifier.height(24.dp)) }
+                item {
+                    PrimaryButton(
+                        "Router group baru",
+                        onClick = { editor = Editor.Group(null) },
+                        icon = NineIcons.Plus,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = NineSpacing.ScreenH, vertical = 20.dp)
+                    )
+                }
             }
         }
-        SharpSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+        SoftSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }
 
     when (val e = editor) {
@@ -255,6 +251,13 @@ fun KeyPoolEditorScreen(
             onSave = { name, type, url, model, headers ->
                 actions.saveProvider(e.existing?.id, name, type, url, model, headers, e.existing?.enabled ?: true)
                 editor = null
+            },
+            onDelete = e.existing?.let { p ->
+                {
+                    editor = Editor.Confirm("Hapus ${p.name}?", "Provider beserta seluruh key-nya dihapus permanen dari vault.") {
+                        actions.deleteProvider(p.id)
+                    }
+                }
             }
         )
         is Editor.Key -> KeyForm(
@@ -267,8 +270,9 @@ fun KeyPoolEditorScreen(
             },
             onDelete = e.existing?.let { k ->
                 {
-                    actions.deleteKey(k.id)
-                    editor = null
+                    editor = Editor.Confirm("Hapus ${k.alias}?", "Key akan dihapus dari vault dan semua router group.") {
+                        actions.deleteKey(k.id)
+                    }
                 }
             }
         )
@@ -280,9 +284,16 @@ fun KeyPoolEditorScreen(
             onSave = { name, strategy, retries, cooldown, keys ->
                 actions.saveGroup(e.existing?.group?.id, name, strategy, retries, cooldown, keys)
                 editor = null
+            },
+            onDelete = e.existing?.let { g ->
+                {
+                    editor = Editor.Confirm("Hapus ${g.group.name}?", "Agent yang memakai group ini beralih ke semua key aktif.") {
+                        actions.deleteGroup(g.group.id)
+                    }
+                }
             }
         )
-        is Editor.Confirm -> SharpConfirmDialog(
+        is Editor.Confirm -> ConfirmDialog(
             title = e.title,
             message = e.message,
             confirmLabel = "Hapus",
@@ -297,141 +308,79 @@ fun KeyPoolEditorScreen(
 }
 
 @Composable
-private fun ProviderCard(
+private fun ProviderSection(
     pw: ProviderWithKeys,
     onEdit: () -> Unit,
     onToggle: () -> Unit,
-    onDelete: () -> Unit,
     onAddKey: () -> Unit,
     onEditKey: (ApiKeyEntity) -> Unit,
     onToggleKey: (ApiKeyEntity) -> Unit,
     onTestKey: (ApiKeyEntity) -> Unit
 ) {
     val p = pw.provider
-    SharpCard(contentPadding = PaddingValues(0.dp), verticalArrangement = Arrangement.Top) {
-        Row(
-            modifier = Modifier.padding(start = 18.dp, end = 10.dp, top = 16.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ProviderGlyph(p.type, size = 32.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(p.name, style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText)
-                Text(
-                    p.baseUrl,
-                    style = CodeStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize, color = NineColors.MutedText),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            SharpToggle(checked = p.enabled, onCheckedChange = { onToggle() })
-        }
-        Row(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
-            SquareTextButton("Key", onClick = onAddKey, icon = NineIcons.Plus)
-            SquareTextButton("Edit", onClick = onEdit, icon = NineIcons.Edit)
-            Spacer(Modifier.weight(1f))
-            SquareTextButton("Hapus", onClick = onDelete, icon = NineIcons.Trash, color = NineColors.MutedText)
-        }
-        if (pw.keys.isEmpty()) {
-            Hairline()
-            Text(
-                "Belum ada key. Model default: ${p.defaultModel}",
-                style = MaterialTheme.typography.bodySmall,
-                color = NineColors.MutedText,
-                modifier = Modifier.padding(18.dp)
-            )
-        }
-        pw.keys.forEach { k ->
-            Hairline()
-            KeyLine(k, p.defaultModel, onEdit = { onEditKey(k) }, onToggle = { onToggleKey(k) }, onTest = { onTestKey(k) })
-        }
-    }
-}
-
-@Composable
-private fun KeyLine(k: ApiKeyEntity, defaultModel: String, onEdit: () -> Unit, onToggle: () -> Unit, onTest: () -> Unit) {
-    Row(
-        modifier = Modifier
+    Column(
+        Modifier
             .fillMaxWidth()
-            .padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .background(NineColors.Surface, Radius.Panel)
+            .padding(vertical = 6.dp)
     ) {
-        StatusDot(k.status)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(k.alias, style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText, maxLines = 1)
-            Text(
-                "${k.maskedKey} · P${k.priority} · ${k.modelOverride ?: defaultModel}",
-                style = CodeStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize, color = NineColors.MutedText),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        SquareIconButton(NineIcons.Pulse, "Test key", onTest, size = 40.dp, iconSize = 18.dp)
-        SquareIconButton(NineIcons.Edit, "Edit key", onEdit, size = 40.dp, iconSize = 18.dp)
-        Spacer(Modifier.width(4.dp))
-        SharpToggle(checked = k.status != KeyStatus.DISABLED, onCheckedChange = { onToggle() })
-    }
-}
-
-@Composable
-private fun GroupCard(
-    g: GroupWithMembers,
-    keys: List<ApiKeyEntity>,
-    providerNames: Map<String, String>,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val keyMap = keys.associateBy { it.id }
-    SharpCard(onClick = onEdit) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(g.group.name, style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText)
-                Text(
-                    "${g.group.strategy.displayName.uppercase()} · RETRY ${g.group.maxRetries} · COOLDOWN ${g.group.cooldownSeconds}S",
-                    style = MaterialTheme.typography.labelSmall.tabular(),
-                    color = NineColors.MutedText
-                )
-            }
-            SquareIconButton(NineIcons.Trash, "Hapus group", onDelete, tint = NineColors.MutedText)
-        }
-        Hairline()
-        if (g.keyIds.isEmpty()) {
-            Text("Semua key aktif (otomatis, urut prioritas)", style = MaterialTheme.typography.bodySmall, color = NineColors.SecondaryText)
-        } else {
-            g.keyIds.forEachIndexed { i, id ->
-                val k = keyMap[id] ?: return@forEachIndexed
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        (i + 1).toString().padStart(2, '0'),
-                        style = MaterialTheme.typography.labelSmall.tabular(),
-                        color = NineColors.MutedText,
-                        modifier = Modifier.width(28.dp)
-                    )
-                    Text(
-                        "${k.alias} · ${providerNames[k.providerId] ?: "?"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NineColors.SecondaryText,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    StatusDot(k.status)
+        ListRow(
+            title = p.name,
+            subtitle = "${p.defaultModel} · ${p.baseUrl.removePrefix("https://")}",
+            leading = { ProviderGlyph(p.type) },
+            trailing = { SoftSwitch(checked = p.enabled, onCheckedChange = { onToggle() }) },
+            onClick = onEdit,
+            horizontalPadding = 14.dp
+        )
+        pw.keys.forEach { k ->
+            Divider(inset = 64.dp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .pressable(scaleTo = 0.985f) { onEditKey(k) }
+                    .padding(start = 64.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(k.alias, style = MaterialTheme.typography.bodyMedium, color = if (k.status == KeyStatus.DISABLED) NineColors.TertiaryText else NineColors.PrimaryText, maxLines = 1)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StatusLabel(k.status)
+                        Text(
+                            "  ·  ${k.maskedKey}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NineColors.FaintText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
+                IconCircleButton(NineIcons.Pulse, "Test key", { onTestKey(k) }, size = 38.dp, iconSize = 17.dp, tint = NineColors.TertiaryText)
+                Spacer(Modifier.width(4.dp))
+                SoftSwitch(checked = k.status != KeyStatus.DISABLED, onCheckedChange = { onToggleKey(k) })
             }
         }
+        Divider(inset = 64.dp)
+        GhostButton(
+            "Tambah key",
+            onClick = onAddKey,
+            icon = NineIcons.Plus,
+            color = NineColors.TertiaryText,
+            modifier = Modifier.padding(start = 56.dp, top = 4.dp)
+        )
     }
 }
 
 // =====================================================================
-// Forms (FullScreenSheet)
+// Forms
 // =====================================================================
 
 @Composable
 private fun ProviderForm(
     existing: ProviderEntity?,
     onDismiss: () -> Unit,
-    onSave: (String, ProviderType, String, String, String) -> Unit
+    onSave: (String, ProviderType, String, String, String) -> Unit,
+    onDelete: (() -> Unit)?
 ) {
     var type by remember { mutableStateOf(existing?.type ?: ProviderType.OPENAI) }
     var name by remember { mutableStateOf(existing?.name ?: type.displayName) }
@@ -440,53 +389,49 @@ private fun ProviderForm(
     var headers by remember {
         mutableStateOf(ProviderRepository.headersToLines(ProviderRepository.decodeHeaders(existing?.customHeadersJson)))
     }
-    FullScreenSheet(
-        title = if (existing == null) "Provider baru" else "Edit provider",
-        subtitle = type.displayName.uppercase(),
+    Sheet(
+        title = if (existing == null) "Provider baru" else name,
+        subtitle = if (existing == null) "Pilih preset lalu sesuaikan endpoint" else type.displayName,
         onDismiss = onDismiss,
         footer = {
-            InverseBannerButton(
-                text = "Simpan provider",
-                supportingText = if (type == ProviderType.CUSTOM) "Endpoint harus OpenAI-compatible (SSE)" else null,
-                icon = NineIcons.Check,
+            PrimaryButton(
+                "Simpan provider",
+                onClick = { onSave(name, type, url, model, headers) },
                 enabled = url.isNotBlank() && model.isNotBlank(),
-                onClick = { onSave(name, type, url, model, headers) }
+                modifier = Modifier.fillMaxWidth()
             )
         }
     ) {
-        SectionLabel("Preset")
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ProviderType.entries.forEach { t ->
-                SquareChoiceRow(
-                    title = t.displayName,
-                    subtitle = t.defaultBaseUrl.ifBlank { "Base URL, header & model kustom" },
-                    selected = type == t,
-                    leading = { ProviderGlyph(t, size = 24.dp) },
-                    onClick = {
-                        val old = type
-                        type = t
-                        if (name.isBlank() || name == old.displayName) name = t.displayName
-                        if (url.isBlank() || url == old.defaultBaseUrl) url = t.defaultBaseUrl
-                        if (model.isBlank() || model == old.defaultModel) model = t.defaultModel
-                    }
-                )
+        if (existing == null) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                ProviderType.entries.forEach { t ->
+                    ChoiceRow(
+                        title = t.displayName,
+                        subtitle = t.defaultModel.ifBlank { "Base URL & model kustom" },
+                        selected = type == t,
+                        leading = { ProviderGlyph(t, size = 32.dp) },
+                        onClick = {
+                            val old = type
+                            type = t
+                            if (name.isBlank() || name == old.displayName) name = t.displayName
+                            if (url.isBlank() || url == old.defaultBaseUrl) url = t.defaultBaseUrl
+                            if (model.isBlank() || model == old.defaultModel) model = t.defaultModel
+                        }
+                    )
+                }
             }
         }
-        SectionLabel("Endpoint")
-        SharpTextField(value = name, onValueChange = { name = it }, label = "Nama tampilan")
-        SharpTextField(
-            value = url, onValueChange = { url = it }, label = "Base URL",
-            placeholder = "https://host/v1", keyboardType = KeyboardType.Uri, monospace = true
+        SoftTextField(value = name, onValueChange = { name = it }, label = "Nama")
+        SoftTextField(value = url, onValueChange = { url = it }, label = "Base URL", placeholder = "https://host/v1", keyboardType = KeyboardType.Uri, monospace = true)
+        SoftTextField(value = model, onValueChange = { model = it }, label = "Model default", placeholder = "gpt-4o-mini", monospace = true)
+        SoftTextField(
+            value = headers, onValueChange = { headers = it }, label = "Header tambahan",
+            placeholder = "X-Org-Id: abc123", singleLine = false, minLines = 2, monospace = true,
+            supportingText = "Opsional. Satu header per baris."
         )
-        SharpTextField(
-            value = model, onValueChange = { model = it }, label = "Model ID default",
-            placeholder = "gpt-4o-mini", monospace = true
-        )
-        SharpTextField(
-            value = headers, onValueChange = { headers = it }, label = "Custom headers",
-            placeholder = "X-Org-Id: abc123", singleLine = false, minLines = 3, monospace = true,
-            supportingText = "Satu header per baris, format `Nama: nilai`."
-        )
+        if (onDelete != null) {
+            GhostButton("Hapus provider", onClick = onDelete, icon = NineIcons.Trash, color = NineColors.TertiaryText)
+        }
     }
 }
 
@@ -502,52 +447,51 @@ private fun KeyForm(
     var secret by remember { mutableStateOf("") }
     var model by remember { mutableStateOf(existing?.modelOverride ?: "") }
     var priority by remember { mutableFloatStateOf((existing?.priority ?: 0).toFloat()) }
-    FullScreenSheet(
-        title = if (existing == null) "API key baru" else "Edit API key",
-        subtitle = providerName.uppercase(),
+    Sheet(
+        title = if (existing == null) "API key baru" else existing.alias,
+        subtitle = providerName,
         onDismiss = onDismiss,
         footer = {
-            InverseBannerButton(
-                text = "Simpan & enkripsi",
-                supportingText = "AES-256-GCM · Android Keystore",
+            PrimaryButton(
+                "Simpan & enkripsi",
+                onClick = { onSave(alias, secret, model, priority.toInt()) },
                 icon = NineIcons.Lock,
                 enabled = existing != null || secret.isNotBlank(),
-                onClick = { onSave(alias, secret, model, priority.toInt()) }
+                modifier = Modifier.fillMaxWidth()
             )
         }
     ) {
-        SharpTextField(value = alias, onValueChange = { alias = it }, label = "Alias", placeholder = "personal-1")
-        SharpTextField(
-            value = secret, onValueChange = { secret = it },
-            label = if (existing == null) "API key" else "API key baru",
-            placeholder = if (existing == null) "sk-…" else "Kosongkan untuk mempertahankan",
-            isSecret = true, monospace = true,
-            supportingText = existing?.let { "Tersimpan: ${it.maskedKey}" }
-        )
-        SharpTextField(
-            value = model, onValueChange = { model = it }, label = "Model override",
-            placeholder = "Opsional — pakai default provider", monospace = true
-        )
-        NumberStepper(
-            label = "Prioritas",
-            value = priority,
-            onValueChange = { priority = it },
-            range = 0f..99f,
-            step = 1f,
-            format = { "P" + it.toInt() },
-            supportingText = "0 = tertinggi. Dipakai strategi Priority & group otomatis."
-        )
         if (existing != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("STATUS", style = MaterialTheme.typography.labelSmall, color = NineColors.MutedText, modifier = Modifier.weight(1f))
-                KeyBadge(existing.status)
+                StatusLabel(existing.status)
+                Spacer(Modifier.width(10.dp))
+                Text(existing.maskedKey, style = MaterialTheme.typography.labelSmall.tabular(), color = NineColors.FaintText)
             }
             existing.lastError?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = NineColors.SecondaryText)
+                Text(it, style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
             }
-            if (onDelete != null) {
-                SquareButton("Hapus key ini", onClick = onDelete, icon = NineIcons.Trash, modifier = Modifier.fillMaxWidth())
-            }
+        }
+        SoftTextField(value = alias, onValueChange = { alias = it }, label = "Alias", placeholder = "personal-1")
+        SoftTextField(
+            value = secret, onValueChange = { secret = it },
+            label = if (existing == null) "API key" else "Ganti API key",
+            placeholder = if (existing == null) "sk-…" else "Kosongkan untuk mempertahankan",
+            isSecret = true, monospace = true
+        )
+        SoftTextField(value = model, onValueChange = { model = it }, label = "Model khusus key ini", placeholder = "Opsional", monospace = true)
+        Column(Modifier.background(NineColors.Surface, Radius.Panel)) {
+            StepperRow(
+                title = "Prioritas",
+                subtitle = "0 paling utama",
+                value = priority,
+                onValueChange = { priority = it },
+                range = 0f..99f,
+                step = 1f,
+                horizontalPadding = 18.dp
+            )
+        }
+        if (onDelete != null) {
+            GhostButton("Hapus key", onClick = onDelete, icon = NineIcons.Trash, color = NineColors.TertiaryText)
         }
     }
 }
@@ -558,7 +502,8 @@ private fun GroupForm(
     allKeys: List<ApiKeyEntity>,
     providers: List<ProviderEntity>,
     onDismiss: () -> Unit,
-    onSave: (String, RoutingStrategy, Int, Int, List<String>) -> Unit
+    onSave: (String, RoutingStrategy, Int, Int, List<String>) -> Unit,
+    onDelete: (() -> Unit)?
 ) {
     var name by remember { mutableStateOf(existing?.group?.name ?: "") }
     var strategy by remember { mutableStateOf(existing?.group?.strategy ?: RoutingStrategy.PRIORITY) }
@@ -568,108 +513,100 @@ private fun GroupForm(
     val keyMap = allKeys.associateBy { it.id }
     val providerMap = providers.associateBy { it.id }
 
-    FullScreenSheet(
-        title = if (existing == null) "Router group baru" else "Edit router group",
-        subtitle = strategy.displayName.uppercase(),
+    Sheet(
+        title = if (existing == null) "Router group baru" else existing.group.name,
+        subtitle = strategy.description,
         onDismiss = onDismiss,
         footer = {
-            InverseBannerButton(
-                text = "Simpan konfigurasi",
-                supportingText = if (selected.isEmpty()) "Tanpa anggota → semua key aktif" else "${selected.size} key dalam urutan prioritas",
-                icon = NineIcons.Check,
-                onClick = { onSave(name, strategy, retries.toInt(), cooldown.toInt(), selected.toList()) }
+            PrimaryButton(
+                "Simpan group",
+                onClick = { onSave(name, strategy, retries.toInt(), cooldown.toInt(), selected.toList()) },
+                modifier = Modifier.fillMaxWidth()
             )
         }
     ) {
-        SharpTextField(value = name, onValueChange = { name = it }, label = "Nama group", placeholder = "Production Mix")
-        SectionLabel("Strategi routing")
-        SquareSegmented(
-            options = RoutingStrategy.entries,
-            selected = strategy,
-            onSelect = { strategy = it },
-            label = {
-                when (it) {
-                    RoutingStrategy.ROUND_ROBIN -> "Round-Robin"
-                    RoutingStrategy.PRIORITY -> "Priority Fallback"
-                    RoutingStrategy.LEAST_USED -> "Least-Used"
-                }
-            }
-        )
-        Text(strategy.description, style = MaterialTheme.typography.bodySmall, color = NineColors.MutedText)
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            NumberStepper(
-                label = "Max retry",
-                value = retries, onValueChange = { retries = it },
-                range = 0f..10f, step = 1f,
-                modifier = Modifier.weight(1f)
-            )
-            NumberStepper(
-                label = "Cooldown 429",
-                value = cooldown, onValueChange = { cooldown = it },
-                range = 5f..600f, step = 15f,
-                format = { "${it.toInt()}s" },
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        SectionLabel("Urutan anggota")
-        if (selected.isEmpty()) {
-            Text("Belum ada anggota — group memakai semua key aktif.", style = MaterialTheme.typography.bodySmall, color = NineColors.MutedText)
-        } else {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, NineColors.Hairline, SharpShape)
-            ) {
-                selected.toList().forEachIndexed { index, id ->
-                    val k = keyMap[id] ?: return@forEachIndexed
-                    if (index > 0) Hairline()
-                    Row(
-                        Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            (index + 1).toString().padStart(2, '0'),
-                            style = MaterialTheme.typography.labelLarge.tabular(),
-                            color = NineColors.MutedText,
-                            modifier = Modifier.width(32.dp)
-                        )
-                        Column(Modifier.weight(1f)) {
-                            Text(k.alias, style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText)
-                            Text(providerMap[k.providerId]?.name ?: "?", style = MaterialTheme.typography.labelSmall, color = NineColors.MutedText)
-                        }
-                        SquareIconButton(NineIcons.ChevronUp, "Naik", {
-                            if (index > 0) {
-                                selected.removeAt(index); selected.add(index - 1, id)
-                            }
-                        }, enabled = index > 0, size = 40.dp, iconSize = 18.dp)
-                        SquareIconButton(NineIcons.ChevronDown, "Turun", {
-                            if (index < selected.lastIndex) {
-                                selected.removeAt(index); selected.add(index + 1, id)
-                            }
-                        }, enabled = index < selected.lastIndex, size = 40.dp, iconSize = 18.dp)
+        SoftTextField(value = name, onValueChange = { name = it }, label = "Nama", placeholder = "Production mix")
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Strategi", style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText)
+            PillSegmented(
+                options = RoutingStrategy.entries,
+                selected = strategy,
+                onSelect = { strategy = it },
+                label = {
+                    when (it) {
+                        RoutingStrategy.ROUND_ROBIN -> "Round-robin"
+                        RoutingStrategy.PRIORITY -> "Prioritas"
+                        RoutingStrategy.LEAST_USED -> "Least-used"
                     }
                 }
-            }
+            )
+        }
+        Column(Modifier.background(NineColors.Surface, Radius.Panel)) {
+            StepperRow("Maks retry", "Percobaan fallback per request", retries, { retries = it }, 0f..10f, 1f, horizontalPadding = 18.dp)
+            Divider(inset = 18.dp)
+            StepperRow(
+                "Cooldown 429", "Jeda key setelah rate-limit", cooldown, { cooldown = it }, 5f..600f, 15f,
+                format = { "${it.toInt()}s" }, horizontalPadding = 18.dp
+            )
         }
 
-        SectionLabel("Pilih key")
-        if (allKeys.isEmpty()) {
-            Text("Belum ada API key.", style = MaterialTheme.typography.bodySmall, color = NineColors.MutedText)
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                if (selected.isEmpty()) "Anggota — kosong berarti semua key aktif" else "Anggota · urutan = prioritas",
+                style = MaterialTheme.typography.labelMedium,
+                color = NineColors.TertiaryText,
+                modifier = Modifier.padding(bottom = 6.dp)
+            )
+            selected.toList().forEachIndexed { index, id ->
+                val k = keyMap[id] ?: return@forEachIndexed
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(NineColors.Surface, Radius.Field)
+                        .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${index + 1}",
+                        style = MaterialTheme.typography.labelLarge.tabular(),
+                        color = NineColors.TertiaryText,
+                        modifier = Modifier.width(24.dp)
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(k.alias, style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText)
+                        Text(providerMap[k.providerId]?.name ?: "?", style = MaterialTheme.typography.labelSmall, color = NineColors.TertiaryText)
+                    }
+                    IconCircleButton(NineIcons.ChevronUp, "Naik", {
+                        if (index > 0) {
+                            selected.removeAt(index); selected.add(index - 1, id)
+                        }
+                    }, enabled = index > 0, size = 38.dp, iconSize = 16.dp)
+                    IconCircleButton(NineIcons.ChevronDown, "Turun", {
+                        if (index < selected.lastIndex) {
+                            selected.removeAt(index); selected.add(index + 1, id)
+                        }
+                    }, enabled = index < selected.lastIndex, size = 38.dp, iconSize = 16.dp)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             allKeys.forEach { k ->
                 val checked = k.id in selected
                 val p = providerMap[k.providerId]
-                SquareChoiceRow(
+                ChoiceRow(
                     title = k.alias,
-                    subtitle = "${p?.name ?: "?"} · ${k.modelOverride ?: p?.defaultModel ?: "-"}",
+                    subtitle = p?.name ?: "?",
                     selected = checked,
-                    leading = { ProviderGlyph(p?.type ?: ProviderType.CUSTOM, size = 24.dp) },
+                    leading = { ProviderGlyph(p?.type ?: ProviderType.CUSTOM, size = 30.dp) },
                     trailing = { StatusDot(k.status) },
                     onClick = { if (checked) selected.remove(k.id) else selected.add(k.id) }
                 )
             }
+            if (allKeys.isEmpty()) {
+                Text("Belum ada API key.", style = MaterialTheme.typography.bodySmall, color = NineColors.FaintText)
+            }
+        }
+        if (onDelete != null) {
+            GhostButton("Hapus group", onClick = onDelete, icon = NineIcons.Trash, color = NineColors.TertiaryText)
         }
     }
 }
@@ -678,23 +615,19 @@ private fun GroupForm(
 // Previews
 // ---------------------------------------------------------------------
 
-@Preview(name = "Key Pool · Providers", widthDp = 390, heightDp = 1400, showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Preview(name = "Key pool", widthDp = 390, heightDp = 1500, showBackground = true, backgroundColor = 0xFF0A0A0C)
 @Composable
-private fun KeyPoolProvidersPreview() {
-    NineDroidTheme {
-        KeyPoolEditorScreen(state = PreviewData.keyPoolState, actions = KeyPoolActions.Noop, onBack = {})
-    }
+private fun KeyPoolPreview() {
+    NineDroidTheme { KeyPoolEditorScreen(state = PreviewData.keyPoolState, actions = KeyPoolActions.Noop, onBack = {}) }
 }
 
-@Preview(name = "Key Pool · Groups", widthDp = 390, heightDp = 1000, showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Preview(name = "Key pool · Groups", widthDp = 390, heightDp = 844, showBackground = true, backgroundColor = 0xFF0A0A0C)
 @Composable
 private fun KeyPoolGroupsPreview() {
-    NineDroidTheme {
-        KeyPoolEditorScreen(state = PreviewData.keyPoolState, actions = KeyPoolActions.Noop, onBack = {}, initialTab = 1)
-    }
+    NineDroidTheme { KeyPoolEditorScreen(state = PreviewData.keyPoolState, actions = KeyPoolActions.Noop, onBack = {}, initialTab = 1) }
 }
 
-@Preview(name = "Key Pool · Group form", widthDp = 390, heightDp = 1400, showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Preview(name = "Group form", widthDp = 390, heightDp = 1400, showBackground = true, backgroundColor = 0xFF0A0A0C)
 @Composable
 private fun GroupFormPreview() {
     NineDroidTheme {
@@ -703,7 +636,8 @@ private fun GroupFormPreview() {
             allKeys = PreviewData.keys,
             providers = PreviewData.providers,
             onDismiss = {},
-            onSave = { _, _, _, _, _ -> }
+            onSave = { _, _, _, _, _ -> },
+            onDelete = {}
         )
     }
 }

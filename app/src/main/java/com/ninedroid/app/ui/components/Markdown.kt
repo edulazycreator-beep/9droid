@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.ninedroid.app.ui.theme.CodeStyle
 import com.ninedroid.app.ui.theme.NineColors
 import com.ninedroid.app.ui.theme.NineIcons
-import com.ninedroid.app.ui.theme.SharpShape
+import com.ninedroid.app.ui.theme.Radius
 import com.ninedroid.app.ui.theme.SyntaxColors
 import kotlinx.coroutines.delay
 
@@ -446,8 +446,8 @@ fun MarkdownText(
 ) {
     val blocks = remember(markdown) { MarkdownParser.parse(markdown) }
     val inlineStyles = InlineStyles(
-        codeBg = NineColors.Surface,
-        codeFg = NineColors.PrimaryText,
+        codeBg = NineColors.Elevated,
+        codeFg = NineColors.SecondaryText,
         link = NineColors.PrimaryText
     )
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -476,7 +476,7 @@ fun MarkdownText(
                 is MdBlock.ListBlock -> MdList(block, inlineStyles, color)
                 is MdBlock.Quote -> MdQuote(block.text, inlineStyles)
                 is MdBlock.Table -> MdTable(block, inlineStyles, color)
-                MdBlock.Rule -> Hairline(Modifier.padding(vertical = 6.dp))
+                MdBlock.Rule -> Divider(Modifier.padding(vertical = 6.dp))
             }
         }
     }
@@ -494,14 +494,14 @@ private fun MdList(block: MdBlock.ListBlock, styles: InlineStyles, color: Color)
                     item.checked == false -> "[ ]"
                     item.marker.first().isDigit() ->
                         (item.marker.dropLast(1).toIntOrNull() ?: counter).toString().padStart(2, '0')
-                    item.indent > 0 -> "–"
-                    else -> "■"
+                    item.indent > 0 -> "◦"
+                    else -> "•"
                 }
                 Text(
                     marker,
                     style = if (block.ordered) MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
-                    else MaterialTheme.typography.labelSmall.copy(fontSize = 7.sp, lineHeight = 24.sp),
-                    color = NineColors.MutedText,
+                    else MaterialTheme.typography.bodyLarge,
+                    color = NineColors.TertiaryText,
                     modifier = Modifier
                         .width(if (block.ordered || item.checked != null) 30.dp else 18.dp)
                         .padding(top = if (block.ordered) 3.dp else 0.dp)
@@ -523,13 +523,13 @@ private fun MdQuote(text: String, styles: InlineStyles) {
             modifier = Modifier
                 .width(2.dp)
                 .fillMaxHeight()
-                .background(NineColors.SecondaryText)
+                .background(NineColors.FaintText, Radius.Pill)
         )
         Spacer(Modifier.width(14.dp))
         Text(
             InlineMarkdown.render(text, styles),
             style = MaterialTheme.typography.bodyLarge,
-            color = NineColors.SecondaryText
+            color = NineColors.TertiaryText
         )
     }
 }
@@ -546,28 +546,25 @@ private fun MdTable(table: MdBlock.Table, styles: InlineStyles, color: Color) {
     val totalWidth = widths.fold(0.dp) { a, b -> a + b }
     Box(
         modifier = Modifier
+            .background(NineColors.Surface, Radius.Field)
             .horizontalScroll(rememberScrollState())
-            .border(1.dp, NineColors.Hairline, SharpShape)
+            .padding(vertical = 4.dp)
     ) {
         Column {
-            Row(
-                modifier = Modifier
-                    .height(IntrinsicSize.Min)
-                    .background(NineColors.Surface)
-            ) {
+            Row(modifier = Modifier.height(IntrinsicSize.Min)) {
                 for (c in 0 until cols) {
                     Text(
                         InlineMarkdown.render(table.header.getOrNull(c) ?: "", styles),
                         modifier = Modifier
                             .width(widths[c])
                             .padding(horizontal = 12.dp, vertical = 10.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = color
+                        style = MaterialTheme.typography.labelMedium,
+                        color = NineColors.TertiaryText
                     )
                 }
             }
             table.rows.forEach { row ->
-                Hairline(Modifier.width(totalWidth))
+                Divider(Modifier.width(totalWidth))
                 Row(modifier = Modifier.height(IntrinsicSize.Min)) {
                     for (c in 0 until cols) {
                         Text(
@@ -600,43 +597,36 @@ fun CodeBlock(lang: String, code: String, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(NineColors.CodeGround, SharpShape)
-            .border(1.dp, NineColors.Hairline, SharpShape)
+            .background(NineColors.CodeGround, Radius.Field)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(NineColors.Surface)
-                .padding(start = 14.dp),
+                .padding(start = 16.dp, end = 4.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                lang.ifBlank { "text" }.uppercase(),
+                lang.ifBlank { "text" },
                 style = MaterialTheme.typography.labelSmall,
-                color = NineColors.MutedText,
+                color = NineColors.FaintText,
                 modifier = Modifier.weight(1f)
             )
-            Box(
-                Modifier
-                    .width(1.dp)
-                    .height(36.dp)
-                    .background(NineColors.Hairline)
-            )
-            SquareTextButton(
-                text = if (copied) "COPIED" else "COPY",
+            IconCircleButton(
                 icon = if (copied) NineIcons.Check else NineIcons.Copy,
+                contentDescription = "Salin kode",
                 onClick = {
                     clipboard.setText(AnnotatedString(code))
                     copied = true
                 },
-                color = NineColors.SecondaryText
+                size = 36.dp,
+                iconSize = 15.dp,
+                tint = if (copied) NineColors.PrimaryText else NineColors.TertiaryText
             )
         }
-        Hairline()
         Box(
             modifier = Modifier
                 .horizontalScroll(rememberScrollState())
-                .padding(14.dp)
+                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 2.dp)
         ) {
             Text(highlighted, style = CodeStyle, softWrap = false)
         }

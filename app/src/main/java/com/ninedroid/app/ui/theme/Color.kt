@@ -24,6 +24,15 @@ object NineColors {
     /** DILARANG untuk fill/teks/header. Hanya untuk [com.ninedroid.app.ui.components.AmbientGlowBox]. */
     val BrandAccentGlow = Color(0xFFC8303A)
 
+    // Tier teks tambahan untuk hierarki yang lebih tenang (kontras ≥ 4.5:1 di atas PageGround).
+    val TertiaryText = Color(0xFF8C8C91)
+    val FaintText = Color(0xFF5E5E63)
+
+    // Lapisan permukaan lembut.
+    val Elevated = Color(0xFF18191C)
+    val FieldGround = Color(0xFF141518)
+    val Divider = Color(0xFF1A1B1E)
+
     // Turunan netral untuk state interaksi (tetap dalam keluarga monokrom).
     val SurfacePressed = Color(0xFF1B1C1F)
     val ActionPressed = Color(0xFF1F1F24)

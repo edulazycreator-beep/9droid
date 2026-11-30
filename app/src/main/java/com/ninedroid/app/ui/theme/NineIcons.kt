@@ -10,11 +10,11 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 /**
- * Set ikon vektor 9droid: grid 24×24, stroke seragam 1.6, cap & join tajam (square/miter),
+ * Set ikon vektor 9droid: grid 24×24, stroke seragam 1.7, cap & join membulat,
  * cap height konsisten 4→20. Warna diatur oleh `tint` pada Icon.
  */
 object NineIcons {
-    private const val STROKE = 1.6f
+    private const val STROKE = 1.7f
 
     private fun icon(name: String, block: PathBuilder.() -> Unit): ImageVector =
         ImageVector.Builder(
@@ -27,8 +27,8 @@ object NineIcons {
             path(
                 stroke = SolidColor(Color.Black),
                 strokeLineWidth = STROKE,
-                strokeLineCap = StrokeCap.Square,
-                strokeLineJoin = StrokeJoin.Miter,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
                 pathBuilder = block
             )
         }.build()
@@ -210,6 +210,23 @@ object NineIcons {
             moveTo(12f, 4f); lineTo(14.3f, 9.2f); lineTo(20f, 9.6f); lineTo(15.6f, 13.3f)
             lineTo(17f, 19f); lineTo(12f, 16f); lineTo(7f, 19f); lineTo(8.4f, 13.3f)
             lineTo(4f, 9.6f); lineTo(9.7f, 9.2f); close()
+        }
+    }
+
+    val History: ImageVector by lazy {
+        icon("History") {
+            moveTo(4f, 12f)
+            arcTo(8f, 8f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 20f, y1 = 12f)
+            arcTo(8f, 8f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 4f, y1 = 12f)
+            moveTo(12f, 8f); lineTo(12f, 12f); lineTo(14.8f, 13.8f)
+        }
+    }
+
+    val More: ImageVector by lazy {
+        icon("More") {
+            moveTo(5.5f, 12f); lineTo(5.6f, 12f)
+            moveTo(12f, 12f); lineTo(12.1f, 12f)
+            moveTo(18.5f, 12f); lineTo(18.6f, 12f)
         }
     }
 }
