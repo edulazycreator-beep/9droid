@@ -1,0 +1,306 @@
+package com.ninedroid.app.domain.router
+
+import com.ninedroid.app.data.local.dao.ApiKeyDao
+import com.ninedroid.app.data.local.dao.ProviderDao
+import com.ninedroid.app.data.local.dao.RouterGroupDao
+import com.ninedroid.app.data.local.entity.ApiKeyEntity
+import com.ninedroid.app.data.local.entity.ProviderEntity
+import com.ninedroid.app.data.local.entity.RouterGroupEntity
+import com.ninedroid.app.data.model.KeyStatus
+import com.ninedroid.app.data.model.RoutingEvent
+import com.ninedroid.app.data.model.RoutingStrategy
+import com.ninedroid.app.data.repository.ProviderRepository
+import com.ninedroid.app.data.repository.RoutingLogRepository
+import com.ninedroid.app.core.security.KeyVault
+import com.ninedroid.app.domain.llm.KeyTestResult
+import com.ninedroid.app.domain.llm.LlmMessage
+import com.ninedroid.app.domain.llm.LlmRequest
+import com.ninedroid.app.domain.llm.ResolvedEndpoint
+import com.ninedroid.app.domain.llm.StreamEvent
+import com.ninedroid.app.domain.llm.StreamingLlmClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+data class Candidate(val key: ApiKeyEntity, val provider: ProviderEntity)
+
+data class RouteInfo(
+    val keyId: String,
+    val keyAlias: String,
+    val providerName: String,
+    val model: String,
+    val attempt: Int
+)
+
+data class RoutedResult(
+    val route: RouteInfo,
+    val promptTokens: Int,
+    val completionTokens: Int,
+    val latencyMs: Long
+)
+
+class AllRoutesFailedException(message: String, val failures: List<String>) : IOException(message)
+
+/**
+ * 9Router-style engine: memilih key berdasarkan strategi (Round-Robin / Priority / Least-Used),
+ * melakukan auto-fallback saat 429/401/402/5xx/timeout, dan memperbarui status kesehatan key.
+ */
+class ApiRouterEngine(
+    private val providerDao: ProviderDao,
+    private val apiKeyDao: ApiKeyDao,
+    private val groupDao: RouterGroupDao,
+    private val vault: KeyVault,
+    private val client: StreamingLlmClient,
+    private val logs: RoutingLogRepository,
+    private val cooldown: CooldownTracker
+) {
+    private val roundRobin = ConcurrentHashMap<String, AtomicInteger>()
+
+    interface Listener {
+        fun onAttempt(route: RouteInfo) {}
+        fun onFallback(from: RouteInfo, reason: String) {}
+        suspend fun onEvent(event: StreamEvent)
+    }
+
+    /** Menghasilkan daftar kandidat berurutan sesuai strategi group. */
+    suspend fun orderedCandidates(groupId: String?): Pair<RouterGroupEntity?, List<Candidate>> {
+        val group = groupId?.let { groupDao.getById(it) }
+        val providers = providerDao.getAll().filter { it.enabled }.associateBy { it.id }
+        val allKeys = apiKeyDao.getAll()
+        val members = group?.let { groupDao.getMembers(it.id) }.orEmpty()
+
+        val pool: List<ApiKeyEntity> = if (members.isNotEmpty()) {
+            val byId = allKeys.associateBy { it.id }
+            members.sortedBy { it.position }.mapNotNull { byId[it.keyId] }
+        } else {
+            // Group kosong / tidak ada -> pakai seluruh key berdasarkan prioritas.
+            allKeys.sortedWith(compareBy({ it.priority }, { it.createdAt }))
+        }
+
+        val now = System.currentTimeMillis()
+        val usable = pool.filter { k ->
+            providers.containsKey(k.providerId) && k.status != KeyStatus.DISABLED
+        }
+        val healthy = usable.filter {
+            it.status == KeyStatus.ACTIVE || (it.status == KeyStatus.COOLDOWN && it.cooldownUntil <= now)
+        }
+        val errored = usable.filter { it.status == KeyStatus.ERROR }
+
+        val strategy = group?.strategy ?: RoutingStrategy.PRIORITY
+        val ordered = when (strategy) {
+            RoutingStrategy.PRIORITY -> healthy
+            RoutingStrategy.ROUND_ROBIN -> {
+                if (healthy.isEmpty()) healthy else {
+                    val counter = roundRobin.getOrPut(group?.id ?: "__all__") { AtomicInteger(0) }
+                    val start = Math.floorMod(counter.getAndIncrement(), healthy.size)
+                    healthy.drop(start) + healthy.take(start)
+                }
+            }
+            RoutingStrategy.LEAST_USED -> healthy.sortedWith(
+                compareBy({ it.requestCount }, { it.tokenCount }, { it.lastUsedAt })
+            )
+        }
+        // Key berstatus ERROR hanya dipakai sebagai upaya terakhir.
+        val finalList = ordered + errored
+        return group to finalList.mapNotNull { k -> providers[k.providerId]?.let { Candidate(k, it) } }
+    }
+
+    fun resolve(candidate: Candidate): ResolvedEndpoint? {
+        val secret = vault.get(candidate.key.id) ?: return null
+        val p = candidate.provider
+        return ResolvedEndpoint(
+            keyId = candidate.key.id,
+            keyAlias = candidate.key.alias,
+            providerId = p.id,
+            providerName = p.name,
+            providerType = p.type,
+            baseUrl = p.baseUrl.ifBlank { p.type.defaultBaseUrl },
+            apiKey = secret,
+            model = candidate.key.modelOverride?.takeIf { it.isNotBlank() }
+                ?: p.defaultModel.ifBlank { p.type.defaultModel },
+            headers = ProviderRepository.decodeHeaders(p.customHeadersJson)
+        )
+    }
+
+    /**
+     * Menjalankan request streaming dengan routing & fallback otomatis.
+     * Fallback hanya dilakukan bila belum ada konten yang dikirim ke listener.
+     */
+    suspend fun stream(groupId: String?, request: LlmRequest, listener: Listener): RoutedResult {
+        val (group, candidates) = orderedCandidates(groupId)
+        if (candidates.isEmpty()) {
+            val all = apiKeyDao.getAll()
+            val soonest = all.filter { it.status == KeyStatus.COOLDOWN }.minOfOrNull { it.cooldownUntil }
+            val msg = when {
+                all.isEmpty() -> "Belum ada API Key. Tambahkan provider & key di tab Keys."
+                soonest != null -> {
+                    val sec = ((soonest - System.currentTimeMillis()) / 1000).coerceAtLeast(1)
+                    "Semua key sedang COOLDOWN. Coba lagi dalam ${sec} detik."
+                }
+                else -> "Tidak ada key aktif di Router Group ini."
+            }
+            throw AllRoutesFailedException(msg, emptyList())
+        }
+
+        val maxAttempts = ((group?.maxRetries ?: 3) + 1).coerceIn(1, candidates.size)
+        val cooldownSec = group?.cooldownSeconds ?: 60
+        val failures = mutableListOf<String>()
+        var previous: RouteInfo? = null
+
+        for ((index, candidate) in candidates.take(maxAttempts).withIndex()) {
+            val endpoint = resolve(candidate)
+            if (endpoint == null) {
+                apiKeyDao.setHealth(candidate.key.id, KeyStatus.ERROR, 0L, "Secret tidak ditemukan di vault", null, 0)
+                failures += "${candidate.key.alias}: secret hilang"
+                continue
+            }
+            val route = RouteInfo(endpoint.keyId, endpoint.keyAlias, endpoint.providerName, endpoint.model, index + 1)
+            previous?.let { listener.onFallback(it, failures.lastOrNull() ?: "gagal") }
+            listener.onAttempt(route)
+
+            val started = System.currentTimeMillis()
+            var emittedContent = false
+            var prompt = 0
+            var completion = 0
+            var outChars = 0
+            try {
+                client.stream(endpoint, request).collect { ev ->
+                    when (ev) {
+                        is StreamEvent.TextDelta -> { emittedContent = true; outChars += ev.text.length }
+                        is StreamEvent.ReasoningDelta -> { emittedContent = true; outChars += ev.text.length }
+                        is StreamEvent.ToolCalls -> { emittedContent = true; outChars += ev.calls.sumOf { it.arguments.length } }
+                        is StreamEvent.Usage -> { prompt = ev.promptTokens; completion = ev.completionTokens }
+                        is StreamEvent.Finished -> Unit
+                    }
+                    listener.onEvent(ev)
+                }
+                val latency = System.currentTimeMillis() - started
+                if (prompt == 0 && completion == 0) {
+                    prompt = estimatePromptTokens(request)
+                    completion = (outChars / 4).coerceAtLeast(1)
+                }
+                apiKeyDao.markSuccess(endpoint.keyId, (prompt + completion).toLong(), System.currentTimeMillis(), latency)
+                logs.log(
+                    event = RoutingEvent.SUCCESS,
+                    message = "${endpoint.model} · ${prompt + completion} token",
+                    groupId = group?.id,
+                    keyId = endpoint.keyId,
+                    keyAlias = endpoint.keyAlias,
+                    providerName = endpoint.providerName,
+                    httpCode = 200,
+                    latencyMs = latency
+                )
+                return RoutedResult(route, prompt, completion, latency)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val latency = System.currentTimeMillis() - started
+                val failure = FailureClassifier.classify(e)
+                val (status, until) = cooldown.decide(failure, candidate.key.failureCount, cooldownSec)
+                if (failure.penalizesKey) {
+                    apiKeyDao.markFailure(endpoint.keyId, status, until, failure.message, failure.httpCode)
+                } else {
+                    apiKeyDao.setHealth(endpoint.keyId, candidate.key.status.let {
+                        if (it == KeyStatus.ERROR) KeyStatus.ERROR else KeyStatus.ACTIVE
+                    }, 0L, failure.message, failure.httpCode, latency)
+                }
+                if (status == KeyStatus.COOLDOWN) {
+                    logs.log(
+                        RoutingEvent.COOLDOWN,
+                        "${failure.kind.label}: cooldown ${((until - System.currentTimeMillis()) / 1000).coerceAtLeast(1)}s",
+                        group?.id, endpoint.keyId, endpoint.keyAlias, endpoint.providerName, failure.httpCode, latency
+                    )
+                }
+                val reason = "${failure.kind.label}: ${failure.message}"
+                failures += "${endpoint.keyAlias}: $reason"
+
+                // Jika konten sudah tampil ke user, tidak bisa fallback secara transparan.
+                if (emittedContent) {
+                    logs.log(RoutingEvent.ERROR, "Stream terputus: $reason", group?.id, endpoint.keyId,
+                        endpoint.keyAlias, endpoint.providerName, failure.httpCode, latency)
+                    throw e
+                }
+                val hasNext = index + 1 < maxAttempts
+                logs.log(
+                    if (hasNext) RoutingEvent.FALLBACK else RoutingEvent.ERROR,
+                    if (hasNext) "Fallback dari ${endpoint.keyAlias} → $reason" else reason,
+                    group?.id, endpoint.keyId, endpoint.keyAlias, endpoint.providerName, failure.httpCode, latency
+                )
+                previous = route
+            }
+        }
+        throw AllRoutesFailedException(
+            "Semua rute gagal (${failures.size} percobaan):\n" + failures.joinToString("\n") { "• $it" },
+            failures
+        )
+    }
+
+    private fun estimatePromptTokens(request: LlmRequest): Int {
+        val chars = request.messages.sumOf {
+            when (it) {
+                is LlmMessage.System -> it.content.length
+                is LlmMessage.User -> it.content.length
+                is LlmMessage.Assistant -> it.content.length + it.toolCalls.sumOf { tc -> tc.arguments.length }
+                is LlmMessage.ToolResult -> it.content.length
+            }
+        }
+        return (chars / 4).coerceAtLeast(1)
+    }
+
+    // ---------------- Health Check ----------------
+
+    suspend fun testKey(key: ApiKeyEntity): KeyTestResult {
+        val provider = providerDao.getById(key.providerId)
+            ?: return KeyTestResult(key.id, key.alias, "?", null, false, 0, "Provider tidak ditemukan")
+        val endpoint = resolve(Candidate(key, provider))
+        if (endpoint == null) {
+            apiKeyDao.setHealth(key.id, KeyStatus.ERROR, 0L, "Secret tidak ditemukan", null, 0)
+            return KeyTestResult(key.id, key.alias, provider.name, null, false, 0, "Secret tidak ditemukan")
+        }
+        val started = System.currentTimeMillis()
+        val result = try {
+            val (code, msg) = client.testKey(endpoint)
+            val latency = System.currentTimeMillis() - started
+            val ok = code in 200..299
+            val (status, until) = when {
+                ok -> KeyStatus.ACTIVE to 0L
+                code == 429 -> KeyStatus.COOLDOWN to System.currentTimeMillis() + 60_000
+                code == 401 || code == 402 || code == 403 -> KeyStatus.ERROR to 0L
+                else -> KeyStatus.ERROR to 0L
+            }
+            if (key.status != KeyStatus.DISABLED) {
+                apiKeyDao.setHealth(key.id, status, until, if (ok) null else msg, code, latency)
+            }
+            KeyTestResult(key.id, key.alias, provider.name, code, ok, latency, if (ok) "OK" else msg)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val latency = System.currentTimeMillis() - started
+            val msg = e.message ?: e.javaClass.simpleName
+            if (key.status != KeyStatus.DISABLED) {
+                apiKeyDao.setHealth(key.id, KeyStatus.ERROR, 0L, msg, null, latency)
+            }
+            KeyTestResult(key.id, key.alias, provider.name, null, false, latency, msg)
+        }
+        logs.log(
+            RoutingEvent.TEST,
+            if (result.ok) "Health check OK (${result.latencyMs} ms)" else "Health check gagal: ${result.message}",
+            null, key.id, key.alias, provider.name, result.httpCode, result.latencyMs
+        )
+        return result
+    }
+
+    suspend fun testAllKeys(): List<KeyTestResult> = coroutineScope {
+        val semaphore = Semaphore(4)
+        apiKeyDao.getAll()
+            .filter { it.status != KeyStatus.DISABLED }
+            .map { key -> async { semaphore.withPermit { testKey(key) } } }
+            .awaitAll()
+    }
+}

@@ -1,0 +1,159 @@
+package com.ninedroid.app.ui.keys
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.ninedroid.app.data.local.entity.ApiKeyEntity
+import com.ninedroid.app.data.local.entity.ProviderEntity
+import com.ninedroid.app.data.local.entity.RouterGroupEntity
+import com.ninedroid.app.data.local.entity.RouterGroupMemberEntity
+import com.ninedroid.app.data.model.KeyStatus
+import com.ninedroid.app.data.model.ProviderType
+import com.ninedroid.app.data.model.RoutingStrategy
+import com.ninedroid.app.data.repository.ProviderRepository
+import com.ninedroid.app.di.AppContainer
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+data class ProviderWithKeys(val provider: ProviderEntity, val keys: List<ApiKeyEntity>)
+
+data class GroupWithMembers(val group: RouterGroupEntity, val keyIds: List<String>)
+
+data class KeyPoolState(
+    val providers: List<ProviderWithKeys> = emptyList(),
+    val groups: List<GroupWithMembers> = emptyList(),
+    val allKeys: List<ApiKeyEntity> = emptyList(),
+    val providerNames: Map<String, String> = emptyMap(),
+    val message: String? = null
+)
+
+class KeyPoolViewModel(private val container: AppContainer) : ViewModel() {
+
+    private val repo = container.providerRepository
+    private val message = MutableStateFlow<String?>(null)
+
+    val state: StateFlow<KeyPoolState> = combine(
+        repo.providers,
+        repo.keys,
+        repo.groups,
+        repo.members,
+        message
+    ) { providers: List<ProviderEntity>, keys: List<ApiKeyEntity>, groups: List<RouterGroupEntity>,
+        members: List<RouterGroupMemberEntity>, msg: String? ->
+        KeyPoolState(
+            providers = providers.map { p -> ProviderWithKeys(p, keys.filter { it.providerId == p.id }) },
+            groups = groups.map { g ->
+                GroupWithMembers(g, members.filter { it.groupId == g.id }.sortedBy { it.position }.map { it.keyId })
+            },
+            allKeys = keys,
+            providerNames = providers.associate { it.id to it.name },
+            message = msg
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), KeyPoolState())
+
+    fun consumeMessage() = message.update { null }
+
+    fun saveProvider(
+        id: String?,
+        name: String,
+        type: ProviderType,
+        baseUrl: String,
+        model: String,
+        headersText: String,
+        enabled: Boolean
+    ) {
+        viewModelScope.launch {
+            if (type == ProviderType.CUSTOM && baseUrl.isBlank()) {
+                message.value = "Base URL wajib diisi untuk provider Custom"
+                return@launch
+            }
+            if (type == ProviderType.CUSTOM && model.isBlank()) {
+                message.value = "Model ID wajib diisi untuk provider Custom"
+                return@launch
+            }
+            repo.saveProvider(id, name, type, baseUrl, model, ProviderRepository.parseHeaderLines(headersText), enabled)
+            message.value = "Provider disimpan"
+        }
+    }
+
+    fun toggleProvider(p: ProviderEntity) {
+        viewModelScope.launch { repo.setProviderEnabled(p.id, !p.enabled) }
+    }
+
+    fun deleteProvider(id: String) {
+        viewModelScope.launch {
+            repo.deleteProvider(id)
+            message.value = "Provider & seluruh key-nya dihapus"
+        }
+    }
+
+    fun saveKey(providerId: String, keyId: String?, alias: String, secret: String, modelOverride: String, priority: Int) {
+        viewModelScope.launch {
+            if (keyId == null) {
+                if (secret.isBlank()) {
+                    message.value = "API key tidak boleh kosong"
+                    return@launch
+                }
+                val newId = repo.addKey(providerId, alias, secret, modelOverride, priority)
+                // Otomatis masukkan ke Default Router agar langsung bisa dipakai.
+                val defaultGroup = repo.getGroups().firstOrNull { it.id == com.ninedroid.app.data.repository.AgentRepository.DEFAULT_GROUP_ID }
+                if (defaultGroup != null) {
+                    val members = repo.getAllMembers().filter { it.groupId == defaultGroup.id }
+                        .sortedBy { it.position }.map { it.keyId }
+                    if (members.isNotEmpty()) repo.saveGroup(defaultGroup, members + newId)
+                }
+                message.value = "API key ditambahkan & dienkripsi"
+            } else {
+                repo.updateKey(keyId, alias, secret.ifBlank { null }, modelOverride, priority)
+                message.value = "API key diperbarui"
+            }
+        }
+    }
+
+    fun toggleKey(key: ApiKeyEntity) {
+        viewModelScope.launch { repo.setKeyEnabled(key.id, key.status == KeyStatus.DISABLED) }
+    }
+
+    fun deleteKey(id: String) {
+        viewModelScope.launch { repo.deleteKey(id) }
+    }
+
+    fun testKey(key: ApiKeyEntity) {
+        viewModelScope.launch {
+            val r = container.routerEngine.testKey(key)
+            message.value = "${r.keyAlias}: ${if (r.ok) "OK · ${r.latencyMs} ms" else "Gagal · ${r.message}"}"
+        }
+    }
+
+    fun saveGroup(
+        id: String?,
+        name: String,
+        strategy: RoutingStrategy,
+        maxRetries: Int,
+        cooldownSec: Int,
+        keyIds: List<String>
+    ) {
+        viewModelScope.launch {
+            val existing = id?.let { gid -> repo.getGroups().firstOrNull { it.id == gid } }
+            val group = RouterGroupEntity(
+                id = existing?.id ?: UUID.randomUUID().toString(),
+                name = name.ifBlank { "Router Group" },
+                strategy = strategy,
+                maxRetries = maxRetries.coerceIn(0, 20),
+                cooldownSeconds = cooldownSec.coerceIn(5, 3600),
+                createdAt = existing?.createdAt ?: System.currentTimeMillis()
+            )
+            repo.saveGroup(group, keyIds)
+            message.value = "Router group disimpan"
+        }
+    }
+
+    fun deleteGroup(id: String) {
+        viewModelScope.launch { repo.deleteGroup(id) }
+    }
+}

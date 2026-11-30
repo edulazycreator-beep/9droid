@@ -1,0 +1,93 @@
+package com.ninedroid.app.ui.settings
+
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.ninedroid.app.data.model.ThemeMode
+import com.ninedroid.app.data.repository.AppSettings
+import com.ninedroid.app.di.AppContainer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class SettingsViewModel(private val container: AppContainer) : ViewModel() {
+
+    val settings: StateFlow<AppSettings> = container.settingsRepository.settings
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    fun setTheme(mode: ThemeMode) = container.settingsRepository.update { it.copy(themeMode = mode) }
+
+    fun setDynamicColor(enabled: Boolean) = container.settingsRepository.update { it.copy(dynamicColor = enabled) }
+
+    fun setShowBadge(enabled: Boolean) = container.settingsRepository.update { it.copy(showRouteBadge = enabled) }
+
+    fun setTimeout(sec: Int) = container.settingsRepository.update { it.copy(requestTimeoutSec = sec.coerceIn(15, 600)) }
+
+    fun consumeMessage() {
+        _message.value = null
+    }
+
+    fun exportTo(uri: Uri, includeSecrets: Boolean) {
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                val json = container.configTransferRepository.export(includeSecrets)
+                withContext(Dispatchers.IO) {
+                    container.appContext.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    } ?: error("Tidak bisa membuka file tujuan")
+                }
+                _message.value = if (includeSecrets)
+                    "Konfigurasi diekspor (TERMASUK API key — simpan file dengan aman)"
+                else "Konfigurasi diekspor tanpa API key"
+            } catch (e: Exception) {
+                _message.value = "Ekspor gagal: ${e.message}"
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    fun importFrom(uri: Uri) {
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                val raw = withContext(Dispatchers.IO) {
+                    container.appContext.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                        ?: error("Tidak bisa membaca file")
+                }
+                val r = container.configTransferRepository.import(raw)
+                _message.value = buildString {
+                    append("Impor selesai: ${r.providers} provider, ${r.keys} key, ${r.groups} group, ${r.agents} agent.")
+                    if (r.keysWithoutSecret > 0) append(" ${r.keysWithoutSecret} key tanpa secret dinonaktifkan — isi ulang di tab Keys.")
+                }
+            } catch (e: Exception) {
+                _message.value = "Impor gagal: ${e.message}"
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    fun clearChats() {
+        viewModelScope.launch {
+            container.chatRepository.clearAll()
+            _message.value = "Seluruh riwayat chat dihapus"
+        }
+    }
+
+    fun clearLogs() {
+        viewModelScope.launch {
+            container.routingLogRepository.clear()
+            _message.value = "Log routing dihapus"
+        }
+    }
+}

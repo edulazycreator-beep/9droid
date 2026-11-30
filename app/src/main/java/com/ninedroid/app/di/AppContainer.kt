@@ -1,0 +1,127 @@
+package com.ninedroid.app.di
+
+import android.content.Context
+import androidx.compose.runtime.staticCompositionLocalOf
+import com.ninedroid.app.BuildConfig
+import com.ninedroid.app.core.security.KeyVault
+import com.ninedroid.app.data.local.NineDroidDatabase
+import com.ninedroid.app.data.repository.AgentRepository
+import com.ninedroid.app.data.repository.ChatRepository
+import com.ninedroid.app.data.repository.ConfigTransferRepository
+import com.ninedroid.app.data.repository.NotesRepository
+import com.ninedroid.app.data.repository.ProviderRepository
+import com.ninedroid.app.data.repository.RoutingLogRepository
+import com.ninedroid.app.data.repository.SettingsRepository
+import com.ninedroid.app.domain.agent.AgentOrchestrator
+import com.ninedroid.app.domain.agent.tools.CalculatorTool
+import com.ninedroid.app.domain.agent.tools.HttpRequestTool
+import com.ninedroid.app.domain.agent.tools.LocalNotesTool
+import com.ninedroid.app.domain.agent.tools.ToolRegistry
+import com.ninedroid.app.domain.agent.tools.WebFetchTool
+import com.ninedroid.app.domain.llm.RetryInterceptor
+import com.ninedroid.app.domain.llm.StreamingLlmClient
+import com.ninedroid.app.domain.router.ApiRouterEngine
+import com.ninedroid.app.domain.router.CooldownTracker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.logging.HttpLoggingInterceptor
+import java.util.concurrent.TimeUnit
+
+/**
+ * Manual Dependency Injection container (tanpa Hilt/Kapt) — dibuat sekali di Application.
+ */
+class AppContainer(context: Context) {
+
+    val appContext: Context = context.applicationContext
+
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    // ---------- Core ----------
+    val keyVault: KeyVault by lazy { KeyVault(appContext) }
+    val database: NineDroidDatabase by lazy { NineDroidDatabase.build(appContext) }
+    val settingsRepository: SettingsRepository by lazy { SettingsRepository(appContext) }
+
+    val okHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .addInterceptor(RetryInterceptor(maxRetries = 2))
+            .apply {
+                if (BuildConfig.DEBUG) {
+                    addInterceptor(
+                        HttpLoggingInterceptor().apply {
+                            // HEADERS saja agar body stream tidak ter-buffer; header auth disamarkan.
+                            level = HttpLoggingInterceptor.Level.HEADERS
+                            redactHeader("Authorization")
+                            redactHeader("x-api-key")
+                            redactHeader("x-goog-api-key")
+                        }
+                    )
+                }
+            }
+            .build()
+    }
+
+    // ---------- Repositories ----------
+    val providerRepository: ProviderRepository by lazy {
+        ProviderRepository(database.providerDao(), database.apiKeyDao(), database.routerGroupDao(), keyVault)
+    }
+    val agentRepository: AgentRepository by lazy {
+        AgentRepository(database.agentProfileDao(), database.routerGroupDao())
+    }
+    val chatRepository: ChatRepository by lazy { ChatRepository(database.chatDao()) }
+    val routingLogRepository: RoutingLogRepository by lazy { RoutingLogRepository(database.routingLogDao()) }
+    val notesRepository: NotesRepository by lazy { NotesRepository(database.noteDao()) }
+    val configTransferRepository: ConfigTransferRepository by lazy {
+        ConfigTransferRepository(providerRepository, agentRepository)
+    }
+
+    // ---------- Domain ----------
+    val llmClient: StreamingLlmClient by lazy { StreamingLlmClient(okHttpClient, settingsRepository) }
+
+    val cooldownTracker: CooldownTracker by lazy {
+        CooldownTracker(database.apiKeyDao(), routingLogRepository, appScope)
+    }
+
+    val routerEngine: ApiRouterEngine by lazy {
+        ApiRouterEngine(
+            providerDao = database.providerDao(),
+            apiKeyDao = database.apiKeyDao(),
+            groupDao = database.routerGroupDao(),
+            vault = keyVault,
+            client = llmClient,
+            logs = routingLogRepository,
+            cooldown = cooldownTracker
+        )
+    }
+
+    val toolRegistry: ToolRegistry by lazy {
+        ToolRegistry(
+            listOf(
+                HttpRequestTool(okHttpClient),
+                WebFetchTool(okHttpClient),
+                CalculatorTool(),
+                LocalNotesTool(notesRepository)
+            )
+        )
+    }
+
+    val agentOrchestrator: AgentOrchestrator by lazy { AgentOrchestrator(routerEngine, toolRegistry) }
+
+    /** Inisialisasi ringan: seed data default & mulai health monitor cooldown. */
+    fun start() {
+        appScope.launch {
+            runCatching { agentRepository.seedIfEmpty() }
+            cooldownTracker.start()
+        }
+    }
+}
+
+val LocalAppContainer = staticCompositionLocalOf<AppContainer> {
+    error("AppContainer belum disediakan")
+}
