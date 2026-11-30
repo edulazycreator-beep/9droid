@@ -13,6 +13,11 @@ data class AppSettings(
     val requestTimeoutSec: Int = 120,
     /** Batas atas global iterasi tool-calling untuk semua agent. */
     val maxAgentIterations: Int = 12,
+    /** Interval health check latar belakang (menit). 0 = mati. */
+    val healthIntervalMin: Int = 0,
+    val notifyKeyErrors: Boolean = true,
+    val ttsAutoRead: Boolean = false,
+    val onboardingDone: Boolean = false,
     val lastAgentId: String? = null
 )
 
@@ -31,6 +36,10 @@ class SettingsRepository(context: Context) {
         showRouteBadge = prefs.getBoolean(K_BADGE, true),
         requestTimeoutSec = prefs.getInt(K_TIMEOUT, 120),
         maxAgentIterations = prefs.getInt(K_MAX_ITER, 12),
+        healthIntervalMin = prefs.getInt(K_HEALTH, 0),
+        notifyKeyErrors = prefs.getBoolean(K_NOTIFY, true),
+        ttsAutoRead = prefs.getBoolean(K_TTS, false),
+        onboardingDone = prefs.getBoolean(K_ONBOARD, false),
         lastAgentId = prefs.getString(K_LAST_AGENT, null)
     )
 
@@ -42,6 +51,10 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_BADGE, next.showRouteBadge)
             .putInt(K_TIMEOUT, next.requestTimeoutSec)
             .putInt(K_MAX_ITER, next.maxAgentIterations)
+            .putInt(K_HEALTH, next.healthIntervalMin)
+            .putBoolean(K_NOTIFY, next.notifyKeyErrors)
+            .putBoolean(K_TTS, next.ttsAutoRead)
+            .putBoolean(K_ONBOARD, next.onboardingDone)
             .putString(K_LAST_AGENT, next.lastAgentId)
             .apply()
         _settings.value = next
@@ -53,6 +66,10 @@ class SettingsRepository(context: Context) {
         private const val K_BADGE = "show_route_badge"
         private const val K_TIMEOUT = "request_timeout"
         private const val K_MAX_ITER = "max_agent_iterations"
+        private const val K_HEALTH = "health_interval_min"
+        private const val K_NOTIFY = "notify_key_errors"
+        private const val K_TTS = "tts_auto_read"
+        private const val K_ONBOARD = "onboarding_done"
         private const val K_LAST_AGENT = "last_agent"
     }
 }

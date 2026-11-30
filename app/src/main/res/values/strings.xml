@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">9droid</string>
+    <string name="tile_label">Chat 9droid</string>
+    <string name="widget_hint">Tanya 9droid…</string>
+    <string name="widget_description">Mulai chat atau bicara ke agent 9droid dari layar utama</string>
+    <string name="mic_description">Bicara ke agent</string>
 </resources>

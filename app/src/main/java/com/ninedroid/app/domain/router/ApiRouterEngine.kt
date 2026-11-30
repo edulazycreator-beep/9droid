@@ -18,6 +18,7 @@ import com.ninedroid.app.domain.llm.LlmRequest
 import com.ninedroid.app.domain.llm.ResolvedEndpoint
 import com.ninedroid.app.domain.llm.StreamEvent
 import com.ninedroid.app.domain.llm.StreamingLlmClient
+import com.ninedroid.app.domain.pricing.PricingCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -42,8 +43,14 @@ data class RoutedResult(
     val route: RouteInfo,
     val promptTokens: Int,
     val completionTokens: Int,
-    val latencyMs: Long
+    val latencyMs: Long,
+    val costMicros: Long = 0L
 )
+
+/** Penerima peringatan saat key berubah menjadi ERROR (notifikasi). */
+fun interface KeyAlertSink {
+    fun onKeyError(keyAlias: String, providerName: String, reason: String)
+}
 
 class AllRoutesFailedException(message: String, val failures: List<String>) : IOException(message)
 
@@ -61,6 +68,10 @@ class ApiRouterEngine(
     private val cooldown: CooldownTracker
 ) {
     private val roundRobin = ConcurrentHashMap<String, AtomicInteger>()
+
+    /** Diset oleh AppContainer untuk notifikasi key ERROR. */
+    @Volatile
+    var alertSink: KeyAlertSink? = null
 
     interface Listener {
         fun onAttempt(route: RouteInfo) {}
@@ -84,8 +95,9 @@ class ApiRouterEngine(
         }
 
         val now = System.currentTimeMillis()
+        val month = PricingCatalog.currentMonth(now)
         val usable = pool.filter { k ->
-            providers.containsKey(k.providerId) && k.status != KeyStatus.DISABLED
+            providers.containsKey(k.providerId) && k.status != KeyStatus.DISABLED && !k.budgetExceeded(month)
         }
         val healthy = usable.filter {
             it.status == KeyStatus.ACTIVE || (it.status == KeyStatus.COOLDOWN && it.cooldownUntil <= now)
@@ -104,6 +116,10 @@ class ApiRouterEngine(
             }
             RoutingStrategy.LEAST_USED -> healthy.sortedWith(
                 compareBy({ it.requestCount }, { it.tokenCount }, { it.lastUsedAt })
+            )
+            // Latensi belum diketahui (0) ditaruh setelah yang terukur agar tetap dicoba.
+            RoutingStrategy.FASTEST -> healthy.sortedWith(
+                compareBy({ if (it.avgLatencyMs <= 0) Long.MAX_VALUE else it.avgLatencyMs }, { it.priority })
             )
         }
         // Key berstatus ERROR hanya dipakai sebagai upaya terakhir.
@@ -185,7 +201,15 @@ class ApiRouterEngine(
                     prompt = estimatePromptTokens(request)
                     completion = (outChars / 4).coerceAtLeast(1)
                 }
-                apiKeyDao.markSuccess(endpoint.keyId, (prompt + completion).toLong(), System.currentTimeMillis(), latency)
+                val cost = PricingCatalog.costMicros(endpoint.model, candidate.provider, prompt, completion)
+                apiKeyDao.recordSuccess(
+                    id = endpoint.keyId,
+                    tokens = (prompt + completion).toLong(),
+                    costMicros = cost,
+                    month = PricingCatalog.currentMonth(),
+                    now = System.currentTimeMillis(),
+                    latency = latency
+                )
                 logs.log(
                     event = RoutingEvent.SUCCESS,
                     message = "${endpoint.model} · ${prompt + completion} token",
@@ -196,7 +220,7 @@ class ApiRouterEngine(
                     httpCode = 200,
                     latencyMs = latency
                 )
-                return RoutedResult(route, prompt, completion, latency)
+                return RoutedResult(route, prompt, completion, latency, cost)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -205,6 +229,9 @@ class ApiRouterEngine(
                 val (status, until) = cooldown.decide(failure, candidate.key.failureCount, cooldownSec)
                 if (failure.penalizesKey) {
                     apiKeyDao.markFailure(endpoint.keyId, status, until, failure.message, failure.httpCode)
+                    if (status == KeyStatus.ERROR && candidate.key.status != KeyStatus.ERROR) {
+                        alertSink?.onKeyError(endpoint.keyAlias, endpoint.providerName, failure.message)
+                    }
                 } else {
                     apiKeyDao.setHealth(endpoint.keyId, candidate.key.status.let {
                         if (it == KeyStatus.ERROR) KeyStatus.ERROR else KeyStatus.ACTIVE
@@ -251,6 +278,26 @@ class ApiRouterEngine(
             }
         }
         return (chars / 4).coerceAtLeast(1)
+    }
+
+    /** Ambil daftar model dari API memakai key pertama yang punya secret. */
+    suspend fun listModels(providerId: String, overrideSecret: String? = null): List<String> {
+        val provider = providerDao.getById(providerId) ?: throw IOException("Provider tidak ditemukan")
+        val key = apiKeyDao.getByProvider(providerId).firstOrNull { vault.has(it.id) }
+        val secret = overrideSecret?.takeIf { it.isNotBlank() } ?: key?.let { vault.get(it.id) }
+            ?: throw IOException("Tambahkan API key dulu untuk mengambil daftar model")
+        val endpoint = ResolvedEndpoint(
+            keyId = key?.id ?: "probe",
+            keyAlias = key?.alias ?: "probe",
+            providerId = provider.id,
+            providerName = provider.name,
+            providerType = provider.type,
+            baseUrl = provider.baseUrl.ifBlank { provider.type.defaultBaseUrl },
+            apiKey = secret,
+            model = provider.defaultModel,
+            headers = ProviderRepository.decodeHeaders(provider.customHeadersJson)
+        )
+        return client.listModels(endpoint)
     }
 
     // ---------------- Health Check ----------------

@@ -110,6 +110,20 @@ class StreamingLlmClient(
         }
     }
 
+    /** Daftar model yang tersedia untuk key ini. */
+    suspend fun listModels(endpoint: ResolvedEndpoint): List<String> = withContext(Dispatchers.IO) {
+        val adapter = WireAdapter.forFormat(endpoint.providerType.wireFormat)
+        val testClient = baseClient.newBuilder()
+            .readTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(40, TimeUnit.SECONDS)
+            .build()
+        testClient.newCall(adapter.buildModelsRequest(endpoint)).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw LlmHttpException(resp.code, body)
+            adapter.parseModels(body).distinct()
+        }
+    }
+
     private fun parseResetHeader(value: String): Long? {
         // Format OpenAI: "1s", "6m0s", "20ms"
         val v = value.trim()

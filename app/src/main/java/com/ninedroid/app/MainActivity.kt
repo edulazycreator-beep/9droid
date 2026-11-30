@@ -1,6 +1,9 @@
 package com.ninedroid.app
 
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import com.ninedroid.app.di.LocalAppContainer
+import com.ninedroid.app.system.SharedInbox
 import com.ninedroid.app.ui.navigation.NineDroidNavHost
 import com.ninedroid.app.ui.theme.NineColors
 import com.ninedroid.app.ui.theme.NineDroidTheme
@@ -19,13 +23,13 @@ import com.ninedroid.app.ui.theme.NineDroidTheme
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Edge-to-edge: status & navigation bar transparan di atas PageGround #0A0A0C, ikon terang.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
         val container = (application as NineDroidApplication).container
+        if (savedInstanceState == null) handleIntent(intent)
 
         setContent {
             CompositionLocalProvider(LocalAppContainer provides container) {
@@ -40,5 +44,57 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** Terjemahkan intent share / tile / widget / notifikasi ke [SharedInbox]. */
+    private fun handleIntent(intent: Intent?) {
+        intent ?: return
+        val inbox = (application as NineDroidApplication).container.sharedInbox
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val text = listOfNotNull(
+                    intent.getStringExtra(Intent.EXTRA_SUBJECT),
+                    intent.getStringExtra(Intent.EXTRA_TEXT)
+                ).joinToString("\n").ifBlank { null }
+                val uri = streamExtra(intent)
+                inbox.post(SharedInbox.Payload(text = text, uris = listOfNotNull(uri), newChat = true))
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                inbox.post(
+                    SharedInbox.Payload(
+                        text = intent.getStringExtra(Intent.EXTRA_TEXT),
+                        uris = streamListExtra(intent),
+                        newChat = true
+                    )
+                )
+            }
+            ACTION_NEW_CHAT -> inbox.post(SharedInbox.Payload(newChat = true))
+            ACTION_VOICE -> inbox.post(SharedInbox.Payload(newChat = true, startVoice = true))
+            ACTION_OPEN_ROUTER -> inbox.post(SharedInbox.Payload(openRouter = true))
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun streamExtra(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else intent.getParcelableExtra(Intent.EXTRA_STREAM)
+
+    @Suppress("DEPRECATION")
+    private fun streamListExtra(intent: Intent): List<Uri> =
+        (
+            if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            else intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+            )?.toList().orEmpty()
+
+    companion object {
+        const val ACTION_NEW_CHAT = "com.ninedroid.app.action.NEW_CHAT"
+        const val ACTION_VOICE = "com.ninedroid.app.action.VOICE"
+        const val ACTION_OPEN_ROUTER = "com.ninedroid.app.action.OPEN_ROUTER"
     }
 }

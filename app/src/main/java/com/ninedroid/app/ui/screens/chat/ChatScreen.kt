@@ -1,12 +1,24 @@
 package com.ninedroid.app.ui.screens.chat
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,20 +53,29 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.ninedroid.app.data.local.entity.AgentProfileEntity
@@ -62,9 +83,19 @@ import com.ninedroid.app.data.local.entity.ChatSessionEntity
 import com.ninedroid.app.data.local.entity.MessageEntity
 import com.ninedroid.app.data.model.KeyStatus
 import com.ninedroid.app.data.model.MessageRole
+import com.ninedroid.app.di.LocalAppContainer
 import com.ninedroid.app.domain.agent.AgentSteps
+import com.ninedroid.app.domain.agent.ConversationSummarizer
+import com.ninedroid.app.domain.agent.TokenEstimator
+import com.ninedroid.app.domain.agent.tools.ApprovalRequest
+import com.ninedroid.app.domain.attachments.Attachment
+import com.ninedroid.app.domain.attachments.AttachmentJson
+import com.ninedroid.app.domain.attachments.AttachmentKind
+import com.ninedroid.app.domain.pricing.PricingCatalog
 import com.ninedroid.app.ui.components.AmbientGlowBox
 import com.ninedroid.app.ui.components.ChoiceRow
+import com.ninedroid.app.ui.components.ConfirmDialog
+import com.ninedroid.app.ui.components.GhostButton
 import com.ninedroid.app.ui.components.IconCircleButton
 import com.ninedroid.app.ui.components.ListRow
 import com.ninedroid.app.ui.components.MarkdownText
@@ -74,48 +105,145 @@ import com.ninedroid.app.ui.components.ReasoningCard
 import com.ninedroid.app.ui.components.SecondaryButton
 import com.ninedroid.app.ui.components.Sheet
 import com.ninedroid.app.ui.components.SoftSnackbarHost
+import com.ninedroid.app.ui.components.SoftTextField
 import com.ninedroid.app.ui.components.StatusDot
 import com.ninedroid.app.ui.components.formatTokens
 import com.ninedroid.app.ui.components.pressable
 import com.ninedroid.app.ui.screens.PreviewData
+import com.ninedroid.app.ui.theme.CodeStyle
 import com.ninedroid.app.ui.theme.NineColors
 import com.ninedroid.app.ui.theme.NineDroidTheme
 import com.ninedroid.app.ui.theme.NineIcons
 import com.ninedroid.app.ui.theme.NineSpacing
 import com.ninedroid.app.ui.theme.Radius
 import com.ninedroid.app.ui.theme.tabular
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** Callback layar chat — dipisah agar ChatScreen tetap stateless & bisa di-preview. */
+data class ChatActions(
+    val onInputChange: (String) -> Unit = {},
+    val onSend: () -> Unit = {},
+    val onStop: () -> Unit = {},
+    val onRetry: () -> Unit = {},
+    val onDeleteMessage: (String) -> Unit = {},
+    val onNewChat: () -> Unit = {},
+    val onOpenSession: (String) -> Unit = {},
+    val onDeleteSession: (String) -> Unit = {},
+    val onRenameSession: (String, String) -> Unit = { _, _ -> },
+    val onTogglePin: (String) -> Unit = {},
+    val onExportSession: (String) -> Unit = {},
+    val onSearch: (String) -> Unit = {},
+    val onSelectAgent: (String) -> Unit = {},
+    val onOpenKeys: () -> Unit = {},
+    val onAttach: () -> Unit = {},
+    val onRemoveAttachment: (String) -> Unit = {},
+    val onVoice: () -> Unit = {},
+    val onSpeak: (MessageEntity) -> Unit = {},
+    val onApproval: (ApprovalChoice) -> Unit = {}
+)
+
 @Composable
 fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
+    val container = LocalAppContainer.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val state by viewModel.state.collectAsState()
+    val inbox by container.sharedInbox.payload.collectAsState()
     var input by rememberSaveable { mutableStateOf("") }
+    var exportTarget by remember { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
+
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        viewModel.addAttachments(uris)
+    }
+    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+            if (text.isNotBlank()) input = if (input.isBlank()) text else "$input $text"
+        }
+    }
+    val exportDoc = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        val id = exportTarget
+        if (uri != null && id != null) {
+            scope.launch {
+                val ok = runCatching {
+                    val md = viewModel.exportMarkdown(id)
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(md.toByteArray()) }
+                    }
+                }.isSuccess
+                snackbar.showSnackbar(if (ok) "Percakapan diekspor ke Markdown" else "Ekspor gagal")
+            }
+        }
+        exportTarget = null
+    }
+
+    val startVoice: () -> Unit = {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Bicara ke agent")
+        }
+        try {
+            voice.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            scope.launch { snackbar.showSnackbar("Pengenalan suara tidak tersedia di perangkat ini") }
+        }
+    }
+
     LaunchedEffect(state.error) {
         state.error?.let {
             snackbar.showSnackbar(it)
             viewModel.dismissError()
         }
     }
+    LaunchedEffect(inbox) {
+        val p = inbox ?: return@LaunchedEffect
+        if (p.openRouter) return@LaunchedEffect
+        if (p.newChat) viewModel.newChat()
+        p.text?.takeIf { it.isNotBlank() }?.let { input = if (input.isBlank()) it else "$input\n$it" }
+        if (p.uris.isNotEmpty()) viewModel.addAttachments(p.uris)
+        container.sharedInbox.consume()
+        if (p.startVoice) startVoice()
+    }
+
     ChatScreen(
         state = state,
         input = input,
-        onInputChange = { input = it },
-        onSend = {
-            viewModel.send(input)
-            input = ""
-        },
-        onStop = viewModel::stop,
-        onRetry = viewModel::retryLast,
-        onDeleteMessage = viewModel::deleteMessage,
-        onNewChat = viewModel::newChat,
-        onOpenSession = viewModel::openSession,
-        onDeleteSession = viewModel::deleteSession,
-        onSelectAgent = viewModel::selectAgent,
-        onOpenKeys = onOpenKeys,
-        snackbar = snackbar
+        snackbar = snackbar,
+        actions = ChatActions(
+            onInputChange = { input = it },
+            onSend = {
+                viewModel.send(input)
+                input = ""
+            },
+            onStop = viewModel::stop,
+            onRetry = viewModel::retryLast,
+            onDeleteMessage = viewModel::deleteMessage,
+            onNewChat = viewModel::newChat,
+            onOpenSession = viewModel::openSession,
+            onDeleteSession = viewModel::deleteSession,
+            onRenameSession = viewModel::renameSession,
+            onTogglePin = viewModel::togglePin,
+            onExportSession = { id ->
+                exportTarget = id
+                val title = state.sessions.firstOrNull { it.id == id }?.title ?: "chat"
+                exportDoc.launch(title.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifBlank { "chat" } + ".md")
+            },
+            onSearch = viewModel::search,
+            onSelectAgent = viewModel::selectAgent,
+            onOpenKeys = onOpenKeys,
+            onAttach = { pickFiles.launch(arrayOf("image/*", "application/pdf", "text/*", "application/json")) },
+            onRemoveAttachment = viewModel::removeAttachment,
+            onVoice = startVoice,
+            onSpeak = viewModel::toggleSpeak,
+            onApproval = viewModel::respondApproval
+        )
     )
 }
 
@@ -123,20 +251,12 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
 fun ChatScreen(
     state: ChatUiState,
     input: String,
-    onInputChange: (String) -> Unit,
-    onSend: () -> Unit,
-    onStop: () -> Unit,
-    onRetry: () -> Unit,
-    onDeleteMessage: (String) -> Unit,
-    onNewChat: () -> Unit,
-    onOpenSession: (String) -> Unit,
-    onDeleteSession: (String) -> Unit,
-    onSelectAgent: (String) -> Unit,
-    onOpenKeys: () -> Unit,
+    actions: ChatActions,
     snackbar: SnackbarHostState = remember { SnackbarHostState() }
 ) {
     var showHistory by remember { mutableStateOf(false) }
     var showAgents by remember { mutableStateOf(false) }
+    var showSessionMenu by remember { mutableStateOf(false) }
 
     Box(
         Modifier
@@ -152,45 +272,36 @@ fun ChatScreen(
                 agent = state.selectedAgent,
                 groupName = state.routerGroupName,
                 canSwitch = state.agents.size > 1,
+                hasSession = state.currentSession != null,
                 onHistory = { showHistory = true },
                 onAgent = { showAgents = true },
-                onNewChat = onNewChat
+                onMore = { showSessionMenu = true },
+                onNewChat = actions.onNewChat
             )
             Box(Modifier.weight(1f)) {
-                MessageList(
-                    state = state,
-                    onRetry = onRetry,
-                    onDelete = onDeleteMessage,
-                    onOpenKeys = onOpenKeys,
-                    onSuggestion = onInputChange
-                )
+                MessageList(state = state, actions = actions)
             }
-            Composer(
-                value = input,
-                onValueChange = onInputChange,
-                streaming = state.streaming.active,
-                onSend = onSend,
-                onStop = onStop
-            )
+            Composer(value = input, state = state, actions = actions)
         }
-        SoftSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp))
+        SoftSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
     }
 
     if (showHistory) {
         HistorySheet(
-            sessions = state.sessions,
-            agents = state.agents,
-            currentId = state.currentSession?.id,
-            onDismiss = { showHistory = false },
+            state = state,
+            onDismiss = {
+                showHistory = false
+                actions.onSearch("")
+            },
             onNewChat = {
-                onNewChat()
+                actions.onNewChat()
                 showHistory = false
             },
             onOpen = {
-                onOpenSession(it)
+                actions.onOpenSession(it)
                 showHistory = false
             },
-            onDelete = onDeleteSession
+            actions = actions
         )
     }
     if (showAgents) {
@@ -198,12 +309,17 @@ fun ChatScreen(
             agents = state.agents,
             selectedId = state.selectedAgent?.id,
             onSelect = {
-                onSelectAgent(it)
+                actions.onSelectAgent(it)
                 showAgents = false
             },
             onDismiss = { showAgents = false }
         )
     }
+    val session = state.currentSession
+    if (showSessionMenu && session != null) {
+        SessionMenu(session = session, actions = actions, onDismiss = { showSessionMenu = false })
+    }
+    state.approval?.let { ApprovalDialog(it, actions.onApproval) }
 }
 
 @Composable
@@ -211,8 +327,10 @@ private fun ChatTopBar(
     agent: AgentProfileEntity?,
     groupName: String?,
     canSwitch: Boolean,
+    hasSession: Boolean,
     onHistory: () -> Unit,
     onAgent: () -> Unit,
+    onMore: () -> Unit,
     onNewChat: () -> Unit
 ) {
     Row(
@@ -243,38 +361,51 @@ private fun ChatTopBar(
                     Icon(NineIcons.ChevronDown, null, tint = NineColors.TertiaryText, modifier = Modifier.size(14.dp))
                 }
             }
-            Text(
-                groupName ?: "Semua key aktif",
-                style = MaterialTheme.typography.labelSmall,
-                color = NineColors.TertiaryText,
-                maxLines = 1
-            )
+            Text(groupName ?: "Semua key aktif", style = MaterialTheme.typography.labelSmall, color = NineColors.TertiaryText, maxLines = 1)
         }
+        if (hasSession) IconCircleButton(NineIcons.More, "Opsi percakapan", onMore)
         IconCircleButton(NineIcons.Plus, "Chat baru", onNewChat)
     }
 }
 
+// ---------------------------------------------------------------------
+// Riwayat & menu sesi
+// ---------------------------------------------------------------------
+
 @Composable
 private fun HistorySheet(
-    sessions: List<ChatSessionEntity>,
-    agents: List<AgentProfileEntity>,
-    currentId: String?,
+    state: ChatUiState,
     onDismiss: () -> Unit,
     onNewChat: () -> Unit,
     onOpen: (String) -> Unit,
-    onDelete: (String) -> Unit
+    actions: ChatActions
 ) {
     val fmt = remember { SimpleDateFormat("d MMM, HH.mm", Locale("id", "ID")) }
+    var query by remember { mutableStateOf(state.searchQuery) }
     Sheet(
         title = "Riwayat",
-        subtitle = if (sessions.isEmpty()) "Belum ada percakapan" else "${sessions.size} percakapan",
+        subtitle = if (state.sessions.isEmpty()) "Belum ada percakapan" else "${state.sessions.size} percakapan",
         onDismiss = onDismiss,
         footer = { PrimaryButton("Chat baru", onClick = onNewChat, icon = NineIcons.Plus, modifier = Modifier.fillMaxWidth()) }
     ) {
-        Column(Modifier.padding(horizontal = 0.dp)) {
-            sessions.forEach { s ->
-                val agent = agents.firstOrNull { it.id == s.agentProfileId }
-                val selected = s.id == currentId
+        if (state.sessions.isNotEmpty()) {
+            SoftTextField(
+                value = query,
+                onValueChange = {
+                    query = it
+                    actions.onSearch(it)
+                },
+                label = "Cari judul atau isi pesan",
+                placeholder = "mis. latensi, invoice, kotlin"
+            )
+        }
+        Column {
+            if (state.filteredSessions.isEmpty() && query.isNotBlank()) {
+                Text("Tidak ada yang cocok dengan \"$query\".", style = MaterialTheme.typography.bodyMedium, color = NineColors.TertiaryText)
+            }
+            state.filteredSessions.forEach { s ->
+                val agent = state.agents.firstOrNull { it.id == s.agentProfileId }
+                val selected = s.id == state.currentSession?.id
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -292,7 +423,13 @@ private fun HistorySheet(
                             ) { Text(agent?.emoji ?: "💬") }
                         },
                         trailing = {
-                            IconCircleButton(NineIcons.Trash, "Hapus", { onDelete(s.id) }, size = 36.dp, iconSize = 16.dp, tint = NineColors.FaintText)
+                            IconCircleButton(
+                                NineIcons.Pin, if (s.pinned) "Lepas sematan" else "Sematkan",
+                                { actions.onTogglePin(s.id) },
+                                size = 36.dp, iconSize = 16.dp,
+                                tint = if (s.pinned) NineColors.PrimaryText else NineColors.FaintText,
+                                tonal = s.pinned
+                            )
                         },
                         onClick = { onOpen(s.id) },
                         horizontalPadding = 12.dp
@@ -300,6 +437,79 @@ private fun HistorySheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SessionMenu(session: ChatSessionEntity, actions: ChatActions, onDismiss: () -> Unit) {
+    var renaming by remember { mutableStateOf(false) }
+    var title by remember(session.id) { mutableStateOf(session.title) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete) {
+        ConfirmDialog(
+            title = "Hapus percakapan?",
+            message = "\"${session.title}\" beserta lampirannya dihapus permanen.",
+            confirmLabel = "Hapus",
+            onConfirm = {
+                actions.onDeleteSession(session.id)
+                confirmDelete = false
+                onDismiss()
+            },
+            onDismiss = { confirmDelete = false }
+        )
+        return
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .widthIn(max = 400.dp)
+                .background(NineColors.Elevated, Radius.Panel)
+                .padding(vertical = 14.dp)
+        ) {
+            Text(
+                session.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = NineColors.PrimaryText,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)
+            )
+            if (renaming) {
+                Column(Modifier.padding(horizontal = 22.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SoftTextField(value = title, onValueChange = { title = it }, label = "Judul")
+                    PrimaryButton("Simpan judul", onClick = {
+                        actions.onRenameSession(session.id, title)
+                        onDismiss()
+                    }, modifier = Modifier.fillMaxWidth())
+                }
+            } else {
+                MenuRow(NineIcons.Pin, if (session.pinned) "Lepas sematan" else "Sematkan di atas") {
+                    actions.onTogglePin(session.id)
+                    onDismiss()
+                }
+                MenuRow(NineIcons.Edit, "Ganti judul") { renaming = true }
+                MenuRow(NineIcons.Share, "Ekspor ke Markdown") {
+                    actions.onExportSession(session.id)
+                    onDismiss()
+                }
+                MenuRow(NineIcons.Trash, "Hapus percakapan") { confirmDelete = true }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuRow(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressable(scaleTo = 0.98f, onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = NineColors.SecondaryText, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.width(16.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
     }
 }
 
@@ -318,12 +528,7 @@ private fun AgentPicker(
                 .padding(vertical = 20.dp, horizontal = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(
-                "Pilih agent",
-                style = MaterialTheme.typography.titleLarge,
-                color = NineColors.PrimaryText,
-                modifier = Modifier.padding(start = 12.dp, bottom = 10.dp)
-            )
+            Text("Pilih agent", style = MaterialTheme.typography.titleLarge, color = NineColors.PrimaryText, modifier = Modifier.padding(start = 12.dp, bottom = 10.dp))
             Column(
                 Modifier
                     .heightIn(max = 440.dp)
@@ -345,32 +550,83 @@ private fun AgentPicker(
 }
 
 @Composable
-private fun MessageList(
-    state: ChatUiState,
-    onRetry: () -> Unit,
-    onDelete: (String) -> Unit,
-    onOpenKeys: () -> Unit,
-    onSuggestion: (String) -> Unit
-) {
+private fun ApprovalDialog(pending: PendingApproval, onChoice: (ApprovalChoice) -> Unit) {
+    Dialog(onDismissRequest = { onChoice(ApprovalChoice.DENY) }) {
+        Column(
+            Modifier
+                .widthIn(max = 420.dp)
+                .background(NineColors.Elevated, Radius.Panel)
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(NineIcons.Shield, null, tint = NineColors.PrimaryText, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Izinkan aksi ini?", style = MaterialTheme.typography.titleLarge, color = NineColors.PrimaryText)
+            }
+            Text(
+                "Agent ingin menjalankan tool yang dapat mengubah data di luar aplikasi.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = NineColors.TertiaryText
+            )
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(NineColors.CodeGround, Radius.Field)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(pending.request.summary, style = MaterialTheme.typography.labelLarge, color = NineColors.PrimaryText)
+                Text(
+                    pending.request.detail,
+                    style = CodeStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
+                    maxLines = 10,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            PrimaryButton("Izinkan sekali", onClick = { onChoice(ApprovalChoice.ALLOW_ONCE) }, modifier = Modifier.fillMaxWidth())
+            SecondaryButton("Izinkan selama sesi ini", onClick = { onChoice(ApprovalChoice.ALLOW_SESSION) }, modifier = Modifier.fillMaxWidth())
+            GhostButton("Tolak", onClick = { onChoice(ApprovalChoice.DENY) }, color = NineColors.TertiaryText, modifier = Modifier.align(Alignment.CenterHorizontally))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Pesan
+// ---------------------------------------------------------------------
+
+@Composable
+private fun MessageList(state: ChatUiState, actions: ChatActions) {
     val listState = rememberLazyListState()
     val streaming = state.streaming
     val itemCount = state.messages.size + if (streaming.active) 1 else 0
 
     LaunchedEffect(itemCount, streaming.text.length / 80, streaming.steps.size) {
-        if (itemCount > 0) listState.animateScrollToItem(itemCount - 1, scrollOffset = Int.MAX_VALUE / 2)
+        if (itemCount > 0) listState.animateScrollToItem(itemCount, scrollOffset = Int.MAX_VALUE / 2)
     }
 
     if (itemCount == 0) {
-        EmptyChat(state, onOpenKeys, onSuggestion)
+        EmptyChat(state, actions)
         return
     }
 
+    val summarized = state.currentSession?.summarizedCount ?: 0
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = NineSpacing.ScreenH, end = NineSpacing.ScreenH, top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(28.dp)
     ) {
+        item(key = "summary-note") {
+            if (summarized > 0) {
+                Text(
+                    "$summarized pesan awal telah diringkas otomatis agar konteks tetap ringan.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NineColors.FaintText,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
         items(state.messages, key = { it.id }) { msg ->
             Box(Modifier.animateItem()) {
                 when (msg.role) {
@@ -379,8 +635,8 @@ private fun MessageList(
                         message = msg,
                         showMeta = state.showRouteBadge,
                         isLast = msg.id == state.messages.lastOrNull()?.id && !streaming.active,
-                        onRetry = onRetry,
-                        onDelete = { onDelete(msg.id) }
+                        speaking = state.speakingMessageId == msg.id,
+                        actions = actions
                     )
                 }
             }
@@ -394,7 +650,7 @@ private fun MessageList(
 }
 
 @Composable
-private fun EmptyChat(state: ChatUiState, onOpenKeys: () -> Unit, onSuggestion: (String) -> Unit) {
+private fun EmptyChat(state: ChatUiState, actions: ChatActions) {
     Column(
         Modifier
             .fillMaxSize()
@@ -430,7 +686,7 @@ private fun EmptyChat(state: ChatUiState, onOpenKeys: () -> Unit, onSuggestion: 
                     color = NineColors.TertiaryText
                 )
                 Spacer(Modifier.height(8.dp))
-                PrimaryButton("Tambah API key", onClick = onOpenKeys, icon = NineIcons.Key, modifier = Modifier.fillMaxWidth())
+                PrimaryButton("Tambah API key", onClick = actions.onOpenKeys, icon = NineIcons.Key, modifier = Modifier.fillMaxWidth())
             } else {
                 listOf(
                     "Hitung (1.5^10 + sqrt(2)) / 3",
@@ -441,7 +697,7 @@ private fun EmptyChat(state: ChatUiState, onOpenKeys: () -> Unit, onSuggestion: 
                         Modifier
                             .fillMaxWidth()
                             .background(NineColors.Surface, Radius.Field)
-                            .pressable(scaleTo = 0.98f) { onSuggestion(s) }
+                            .pressable(scaleTo = 0.98f) { actions.onInputChange(s) }
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -456,19 +712,85 @@ private fun EmptyChat(state: ChatUiState, onOpenKeys: () -> Unit, onSuggestion: 
 }
 
 @Composable
+private fun AttachmentThumb(a: Attachment, size: Dp, onRemove: (() -> Unit)? = null) {
+    val imagePath = if (a.kind == AttachmentKind.IMAGE) a.path else null
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, imagePath) {
+        value = imagePath?.let { path ->
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = 4 })?.asImageBitmap()
+                }.getOrNull()
+            }
+        }
+    }
+    Box {
+        val bmp = bitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = a.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(size)
+                    .clip(Radius.Field)
+            )
+        } else {
+            Row(
+                Modifier
+                    .height(size)
+                    .widthIn(max = 220.dp)
+                    .background(NineColors.Elevated, Radius.Field)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(NineIcons.File, null, tint = NineColors.SecondaryText, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Column {
+                    Text(a.name, style = MaterialTheme.typography.labelMedium, color = NineColors.PrimaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        when (a.kind) {
+                            AttachmentKind.PDF -> "PDF · ${a.pageCount} hlm"
+                            AttachmentKind.TEXT -> "Teks · ${(a.sizeBytes / 1024).coerceAtLeast(1)} KB"
+                            AttachmentKind.IMAGE -> "Gambar"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NineColors.TertiaryText
+                    )
+                }
+            }
+        }
+        if (onRemove != null) {
+            IconCircleButton(
+                NineIcons.Close, "Hapus lampiran", onRemove,
+                filled = true, size = 22.dp, iconSize = 12.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(3.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun UserBubble(message: MessageEntity) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        Box(
-            Modifier
-                .widthIn(max = 300.dp)
-                .background(
-                    NineColors.Elevated,
-                    RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp)
-                )
-                .padding(horizontal = 16.dp, vertical = 11.dp)
-        ) {
-            SelectionContainer {
-                Text(message.content, style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
+    val atts = remember(message.attachmentsJson) { AttachmentJson.decode(message.attachmentsJson) }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (atts.isNotEmpty()) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) { atts.forEach { AttachmentThumb(it, 96.dp) } }
+        }
+        if (message.content.isNotBlank()) {
+            Box(
+                Modifier
+                    .widthIn(max = 300.dp)
+                    .background(NineColors.Elevated, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp))
+                    .padding(horizontal = 16.dp, vertical = 11.dp)
+            ) {
+                SelectionContainer {
+                    Text(message.content, style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
+                }
             }
         }
     }
@@ -479,8 +801,8 @@ private fun AssistantMessage(
     message: MessageEntity,
     showMeta: Boolean,
     isLast: Boolean,
-    onRetry: () -> Unit,
-    onDelete: () -> Unit
+    speaking: Boolean,
+    actions: ChatActions
 ) {
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
@@ -503,7 +825,7 @@ private fun AssistantMessage(
                 SelectionContainer {
                     Text(message.content, style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
                 }
-                if (isLast) SecondaryButton("Coba lagi", onClick = onRetry, icon = NineIcons.Refresh)
+                if (isLast) SecondaryButton("Coba lagi", onClick = actions.onRetry, icon = NineIcons.Refresh)
             }
         } else {
             SelectionContainer { MarkdownText(message.content) }
@@ -515,12 +837,23 @@ private fun AssistantMessage(
                         append(listOfNotNull(message.providerName, message.keyAlias).joinToString(" · "))
                         val tokens = message.promptTokens + message.completionTokens
                         if (tokens > 0) append(" · ").append(formatTokens(tokens.toLong())).append(" tok")
+                        if (message.costMicros > 0) append(" · ").append(PricingCatalog.formatUsd(message.costMicros))
                     },
                     icon = NineIcons.Router,
                     modifier = Modifier.weight(1f)
                 )
             } else {
                 Spacer(Modifier.weight(1f))
+            }
+            if (!message.isError) {
+                IconCircleButton(
+                    if (speaking) NineIcons.Stop else NineIcons.Speaker,
+                    if (speaking) "Hentikan" else "Dengarkan",
+                    { actions.onSpeak(message) },
+                    size = 34.dp, iconSize = 15.dp,
+                    tint = if (speaking) NineColors.PrimaryText else NineColors.FaintText,
+                    tonal = speaking
+                )
             }
             IconCircleButton(
                 NineIcons.Copy, "Salin",
@@ -531,9 +864,9 @@ private fun AssistantMessage(
                 size = 34.dp, iconSize = 15.dp, tint = NineColors.FaintText
             )
             if (isLast && !message.isError) {
-                IconCircleButton(NineIcons.Refresh, "Ulangi", onRetry, size = 34.dp, iconSize = 15.dp, tint = NineColors.FaintText)
+                IconCircleButton(NineIcons.Refresh, "Ulangi", actions.onRetry, size = 34.dp, iconSize = 15.dp, tint = NineColors.FaintText)
             }
-            IconCircleButton(NineIcons.Trash, "Hapus", onDelete, size = 34.dp, iconSize = 15.dp, tint = NineColors.FaintText)
+            IconCircleButton(NineIcons.Trash, "Hapus", { actions.onDeleteMessage(message.id) }, size = 34.dp, iconSize = 15.dp, tint = NineColors.FaintText)
         }
     }
 }
@@ -556,7 +889,7 @@ private fun StreamingMessage(streaming: StreamingState) {
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    streaming.route?.let { "${it.providerName} · ${it.keyAlias}" } ?: "Memilih rute…",
+                    streaming.status ?: streaming.route?.let { "${it.providerName} · ${it.keyAlias}" } ?: "Memilih rute…",
                     style = MaterialTheme.typography.labelMedium.tabular(),
                     color = NineColors.TertiaryText
                 )
@@ -565,51 +898,95 @@ private fun StreamingMessage(streaming: StreamingState) {
     }
 }
 
+// ---------------------------------------------------------------------
+// Composer
+// ---------------------------------------------------------------------
+
 @Composable
-private fun Composer(
-    value: String,
-    onValueChange: (String) -> Unit,
-    streaming: Boolean,
-    onSend: () -> Unit,
-    onStop: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp)
-            .background(NineColors.Surface, RoundedCornerShape(26.dp))
-            .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.Bottom
-    ) {
-        Box(
-            Modifier
-                .weight(1f)
-                .heightIn(min = 44.dp)
-                .padding(vertical = 11.dp)
+private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
+    val streaming = state.streaming.active
+    val canSend = value.isNotBlank() || state.attachments.isNotEmpty()
+    val tokens = state.contextTokens + TokenEstimator.estimate(value)
+    Column(Modifier.fillMaxWidth()) {
+        AnimatedVisibility(
+            visible = state.attachments.isNotEmpty() || state.importingAttachment,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
         ) {
-            if (value.isEmpty()) {
-                Text("Tanyakan apa saja", style = MaterialTheme.typography.bodyLarge, color = NineColors.FaintText)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                state.attachments.forEach { a -> AttachmentThumb(a, 64.dp) { actions.onRemoveAttachment(a.id) } }
+                if (state.importingAttachment) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = NineColors.SecondaryText,
+                        trackColor = Color.Transparent,
+                        strokeWidth = 1.6.dp
+                    )
+                }
             }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                maxLines = 6,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = NineColors.PrimaryText),
-                cursorBrush = SolidColor(NineColors.PrimaryText),
-                modifier = Modifier.fillMaxWidth()
-            )
         }
-        Spacer(Modifier.width(8.dp))
-        AnimatedContent(
-            targetState = streaming,
-            transitionSpec = { (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut()) },
-            label = "sendStop"
-        ) { isStreaming ->
-            if (isStreaming) {
-                IconCircleButton(NineIcons.Stop, "Hentikan", onStop, tonal = true, tint = NineColors.PrimaryText)
-            } else {
-                IconCircleButton(NineIcons.Send, "Kirim", onSend, filled = true, enabled = value.isNotBlank())
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 14.dp, top = 6.dp)
+                .background(NineColors.Surface, RoundedCornerShape(26.dp))
+                .padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            IconCircleButton(NineIcons.Paperclip, "Lampirkan file", actions.onAttach, enabled = !streaming, tint = NineColors.TertiaryText)
+            Box(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .padding(start = 2.dp, top = 11.dp, bottom = 11.dp)
+            ) {
+                if (value.isEmpty()) {
+                    Text("Tanyakan apa saja", style = MaterialTheme.typography.bodyLarge, color = NineColors.FaintText)
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = actions.onInputChange,
+                    maxLines = 6,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = NineColors.PrimaryText),
+                    cursorBrush = SolidColor(NineColors.PrimaryText),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
+            Spacer(Modifier.width(4.dp))
+            AnimatedContent(
+                targetState = when {
+                    streaming -> 2
+                    canSend -> 1
+                    else -> 0
+                },
+                transitionSpec = { (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut()) },
+                label = "composerAction"
+            ) { mode ->
+                when (mode) {
+                    2 -> IconCircleButton(NineIcons.Stop, "Hentikan", actions.onStop, tonal = true, tint = NineColors.PrimaryText)
+                    1 -> IconCircleButton(NineIcons.Send, "Kirim", actions.onSend, filled = true)
+                    else -> IconCircleButton(NineIcons.Mic, "Bicara", actions.onVoice, tonal = true, tint = NineColors.SecondaryText)
+                }
+            }
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 30.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.End
+        ) {
+            val label = if (tokens > 40) {
+                "~${TokenEstimator.format(tokens)} token konteks" +
+                    if (tokens > ConversationSummarizer.THRESHOLD_TOKENS) " · akan diringkas" else ""
+            } else " "
+            Text(label, style = MaterialTheme.typography.labelSmall.tabular(), color = NineColors.FaintText)
         }
     }
 }
@@ -620,18 +997,12 @@ private fun Composer(
 
 @Composable
 private fun ChatPreviewHost(state: ChatUiState, input: String = "") {
-    NineDroidTheme {
-        ChatScreen(
-            state = state, input = input, onInputChange = {}, onSend = {}, onStop = {}, onRetry = {},
-            onDeleteMessage = {}, onNewChat = {}, onOpenSession = {}, onDeleteSession = {},
-            onSelectAgent = {}, onOpenKeys = {}
-        )
-    }
+    NineDroidTheme { ChatScreen(state = state, input = input, actions = ChatActions()) }
 }
 
 @Preview(name = "Chat · Conversation", widthDp = 390, heightDp = 844, showBackground = true, backgroundColor = 0xFF0A0A0C)
 @Composable
-private fun ChatConversationPreview() = ChatPreviewHost(PreviewData.chatState)
+private fun ChatConversationPreview() = ChatPreviewHost(PreviewData.chatState.copy(contextTokens = 3400))
 
 @Preview(name = "Chat · Streaming", widthDp = 390, heightDp = 844, showBackground = true, backgroundColor = 0xFF0A0A0C)
 @Composable
@@ -644,3 +1015,13 @@ private fun ChatEmptyPreview() = ChatPreviewHost(PreviewData.chatEmptyState, inp
 @Preview(name = "Chat · No keys", widthDp = 390, heightDp = 844, showBackground = true, backgroundColor = 0xFF0A0A0C)
 @Composable
 private fun ChatNoKeysPreview() = ChatPreviewHost(PreviewData.chatEmptyState.copy(hasKeys = false))
+
+@Preview(name = "Chat · Approval", widthDp = 390, heightDp = 844, showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Composable
+private fun ChatApprovalPreview() = ChatPreviewHost(
+    PreviewData.chatStreamingState.copy(
+        approval = PendingApproval(
+            ApprovalRequest("http_request", "POST https://api.example.com/orders", "{\n  \"method\": \"POST\"\n}")
+        )
+    )
+)

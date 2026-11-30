@@ -1,5 +1,6 @@
 package com.ninedroid.app.ui.screens.chat
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ninedroid.app.data.local.entity.AgentProfileEntity
@@ -10,8 +11,15 @@ import com.ninedroid.app.di.AppContainer
 import com.ninedroid.app.domain.agent.AgentListener
 import com.ninedroid.app.domain.agent.AgentStep
 import com.ninedroid.app.domain.agent.AgentSteps
+import com.ninedroid.app.domain.agent.ConversationSummarizer
+import com.ninedroid.app.domain.agent.TokenEstimator
+import com.ninedroid.app.domain.agent.tools.ApprovalRequest
+import com.ninedroid.app.domain.agent.tools.ToolApprover
+import com.ninedroid.app.domain.attachments.Attachment
+import com.ninedroid.app.domain.attachments.AttachmentJson
 import com.ninedroid.app.domain.router.RouteInfo
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -20,13 +28,16 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class StreamingState(
     val active: Boolean = false,
@@ -34,14 +45,26 @@ data class StreamingState(
     val reasoning: String = "",
     val steps: List<AgentStep> = emptyList(),
     val route: RouteInfo? = null,
-    val iteration: Int = 0
+    val iteration: Int = 0,
+    /** Status tambahan, mis. "Meringkas riwayat…". */
+    val status: String? = null
 )
+
+/** Permintaan persetujuan tool yang sedang menunggu jawaban pengguna. */
+data class PendingApproval(val request: ApprovalRequest)
+
+enum class ApprovalChoice { ALLOW_ONCE, ALLOW_SESSION, DENY }
 
 private data class LocalState(
     val sessionId: String? = null,
     val selectedAgentId: String? = null,
     val streaming: StreamingState = StreamingState(),
-    val error: String? = null
+    val error: String? = null,
+    val attachments: List<Attachment> = emptyList(),
+    val importing: Boolean = false,
+    val approval: PendingApproval? = null,
+    val searchQuery: String = "",
+    val searchHits: Set<String>? = null
 )
 
 data class ChatUiState(
@@ -54,7 +77,16 @@ data class ChatUiState(
     val error: String? = null,
     val showRouteBadge: Boolean = true,
     val hasKeys: Boolean = true,
-    val routerGroupName: String? = null
+    val routerGroupName: String? = null,
+    val attachments: List<Attachment> = emptyList(),
+    val importingAttachment: Boolean = false,
+    val approval: PendingApproval? = null,
+    /** Estimasi token konteks yang akan dikirim (riwayat + ringkasan). */
+    val contextTokens: Int = 0,
+    val searchQuery: String = "",
+    /** Sesi yang cocok dengan pencarian (judul atau isi pesan). */
+    val filteredSessions: List<ChatSessionEntity> = emptyList(),
+    val speakingMessageId: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -64,44 +96,73 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private val agentRepo = container.agentRepository
     private val local = MutableStateFlow(LocalState(selectedAgentId = container.settingsRepository.current.lastAgentId))
     private var job: Job? = null
+    private var approvalDeferred: CompletableDeferred<ApprovalChoice>? = null
+    private val sessionAllowedTools = mutableSetOf<String>()
 
     private val messagesFlow = local
         .map { it.sessionId }
         .distinctUntilChanged()
         .flatMapLatest { id -> id?.let { chatRepo.messages(it) } ?: flowOf(emptyList()) }
 
+    private val extras = combine(
+        container.settingsRepository.settings,
+        container.providerRepository.keys,
+        container.providerRepository.groups,
+        container.tts.speakingId
+    ) { s, k, g, speaking -> Extras(s.showRouteBadge, k.isNotEmpty(), g.associate { it.id to it.name }, speaking) }
+
+    private data class Extras(
+        val showBadge: Boolean,
+        val hasKeys: Boolean,
+        val groupNames: Map<String, String>,
+        val speakingId: String?
+    )
+
     val state: StateFlow<ChatUiState> = combine(
         chatRepo.sessions,
         messagesFlow,
         agentRepo.agents,
         local,
-        combine(
-            container.settingsRepository.settings,
-            container.providerRepository.keys,
-            container.providerRepository.groups
-        ) { s, k, g -> Triple(s, k.isNotEmpty(), g) }
+        extras
     ) { sessions, messages, agents, st, extra ->
         val selected = agents.firstOrNull { it.id == st.selectedAgentId }
             ?: agents.firstOrNull { it.isDefault }
             ?: agents.firstOrNull()
+        val session = sessions.firstOrNull { it.id == st.sessionId }
+        val pending = messages.drop(session?.summarizedCount ?: 0)
+        val q = st.searchQuery.trim().lowercase()
         ChatUiState(
             sessions = sessions,
-            currentSession = sessions.firstOrNull { it.id == st.sessionId },
+            currentSession = session,
             messages = messages,
             agents = agents,
             selectedAgent = selected,
             streaming = st.streaming,
             error = st.error,
-            showRouteBadge = extra.first.showRouteBadge,
-            hasKeys = extra.second,
-            routerGroupName = selected?.routerGroupId?.let { gid -> extra.third.firstOrNull { it.id == gid }?.name }
+            showRouteBadge = extra.showBadge,
+            hasKeys = extra.hasKeys,
+            routerGroupName = selected?.routerGroupId?.let { extra.groupNames[it] },
+            attachments = st.attachments,
+            importingAttachment = st.importing,
+            approval = st.approval,
+            contextTokens = TokenEstimator.estimate(pending) + TokenEstimator.estimate(session?.summary),
+            searchQuery = st.searchQuery,
+            filteredSessions = if (q.isEmpty()) sessions else sessions.filter {
+                it.title.lowercase().contains(q) || st.searchHits?.contains(it.id) == true
+            },
+            speakingMessageId = extra.speakingId
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatUiState())
+
+    // -----------------------------------------------------------------
+    // Sesi
+    // -----------------------------------------------------------------
 
     fun openSession(id: String?) {
         if (local.value.streaming.active) return
         viewModelScope.launch {
             val session = id?.let { chatRepo.getSession(it) }
+            sessionAllowedTools.clear()
             local.update {
                 it.copy(
                     sessionId = session?.id,
@@ -125,6 +186,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun deleteSession(id: String) {
         viewModelScope.launch {
+            chatRepo.getMessages(id).forEach { m ->
+                AttachmentJson.decode(m.attachmentsJson).forEach { container.attachmentStore.delete(it) }
+            }
             chatRepo.deleteSession(id)
             if (local.value.sessionId == id) local.update { it.copy(sessionId = null) }
         }
@@ -136,23 +200,131 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun togglePin(id: String) {
+        viewModelScope.launch {
+            chatRepo.getSession(id)?.let { chatRepo.setPinned(id, !it.pinned) }
+        }
+    }
+
+    fun search(query: String) {
+        local.update { it.copy(searchQuery = query) }
+        viewModelScope.launch {
+            val hits = chatRepo.searchSessionIds(query)
+            if (local.value.searchQuery == query) local.update { it.copy(searchHits = hits) }
+        }
+    }
+
+    /** Markdown seluruh percakapan untuk diekspor. */
+    suspend fun exportMarkdown(sessionId: String): String {
+        val session = chatRepo.getSession(sessionId)
+        val messages = chatRepo.getMessages(sessionId)
+        val agent = session?.agentProfileId?.let { agentRepo.get(it) }
+        val fmt = SimpleDateFormat("d MMM yyyy, HH.mm", Locale("id", "ID"))
+        return buildString {
+            append("# ").append(session?.title ?: "Percakapan 9droid").append("\n\n")
+            append("_Agent: ").append(agent?.name ?: "-").append(" · Diekspor ").append(fmt.format(Date())).append("_\n\n")
+            if (!session?.summary.isNullOrBlank()) {
+                append("> **Ringkasan awal:** ").append(session?.summary?.replace("\n", " ")).append("\n\n")
+            }
+            messages.filter { !it.isError }.forEach { m ->
+                val who = if (m.role == MessageRole.USER) "Kamu" else (agent?.name ?: "Agent")
+                append("## ").append(who).append(" · ").append(fmt.format(Date(m.createdAt))).append("\n\n")
+                val atts = AttachmentJson.decode(m.attachmentsJson)
+                if (atts.isNotEmpty()) append("📎 ").append(atts.joinToString { it.name }).append("\n\n")
+                append(m.content.trim()).append("\n\n")
+                if (m.role == MessageRole.ASSISTANT && m.providerName != null) {
+                    append("<sub>").append(listOfNotNull(m.providerName, m.keyAlias, m.model).joinToString(" · ")).append("</sub>\n\n")
+                }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Lampiran
+    // -----------------------------------------------------------------
+
+    fun addAttachments(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            local.update { it.copy(importing = true) }
+            val added = mutableListOf<Attachment>()
+            uris.take(MAX_ATTACHMENTS).forEach { uri ->
+                try {
+                    added += container.attachmentStore.import(uri)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    local.update { it.copy(error = e.message ?: "Lampiran gagal dibaca") }
+                }
+            }
+            local.update { st ->
+                st.copy(importing = false, attachments = (st.attachments + added).take(MAX_ATTACHMENTS))
+            }
+        }
+    }
+
+    fun removeAttachment(id: String) {
+        val a = local.value.attachments.firstOrNull { it.id == id } ?: return
+        container.attachmentStore.delete(a)
+        local.update { st -> st.copy(attachments = st.attachments.filterNot { it.id == id }) }
+    }
+
+    // -----------------------------------------------------------------
+    // Persetujuan tool
+    // -----------------------------------------------------------------
+
+    private val approver = object : ToolApprover {
+        override suspend fun approve(request: ApprovalRequest): Boolean {
+            if (request.toolName in sessionAllowedTools) return true
+            val deferred = CompletableDeferred<ApprovalChoice>()
+            approvalDeferred = deferred
+            local.update { it.copy(approval = PendingApproval(request)) }
+            val choice = try {
+                deferred.await()
+            } finally {
+                local.update { it.copy(approval = null) }
+                approvalDeferred = null
+            }
+            if (choice == ApprovalChoice.ALLOW_SESSION) sessionAllowedTools += request.toolName
+            return choice != ApprovalChoice.DENY
+        }
+    }
+
+    fun respondApproval(choice: ApprovalChoice) {
+        approvalDeferred?.complete(choice)
+    }
+
+    // -----------------------------------------------------------------
+    // TTS
+    // -----------------------------------------------------------------
+
+    fun toggleSpeak(message: MessageEntity) = container.tts.toggle(message.id, message.content)
+
+    // -----------------------------------------------------------------
+    // Kirim
+    // -----------------------------------------------------------------
+
     fun dismissError() = local.update { it.copy(error = null) }
 
     fun stop() {
+        approvalDeferred?.complete(ApprovalChoice.DENY)
         job?.cancel()
     }
 
     fun send(text: String) {
         val input = text.trim()
-        if (input.isEmpty() || local.value.streaming.active) return
+        val atts = local.value.attachments
+        if ((input.isEmpty() && atts.isEmpty()) || local.value.streaming.active) return
+        container.tts.stop()
         job = viewModelScope.launch {
             val agent = state.value.selectedAgent ?: agentRepo.getDefault()
             if (agent == null) {
                 local.update { it.copy(error = "Belum ada profil agent. Buat di tab Agents.") }
                 return@launch
             }
+            val title = input.lineSequence().firstOrNull()?.take(48)?.ifBlank { null } ?: atts.firstOrNull()?.name ?: "Chat baru"
             val session = local.value.sessionId?.let { chatRepo.getSession(it) }
-                ?: chatRepo.createSession(input.lineSequence().first().take(48), agent.id).also { s ->
+                ?: chatRepo.createSession(title, agent.id).also { s ->
                     local.update { it.copy(sessionId = s.id) }
                 }
             val history = chatRepo.getMessages(session.id)
@@ -161,10 +333,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     id = chatRepo.newId(),
                     sessionId = session.id,
                     role = MessageRole.USER,
-                    content = input
+                    content = input,
+                    attachmentsJson = AttachmentJson.encode(atts)
                 )
             )
-            runAgent(session.id, agent, history, input)
+            local.update { it.copy(attachments = emptyList()) }
+            runAgent(session, agent, history, input, atts)
         }
     }
 
@@ -178,7 +352,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             if (lastUserIdx < 0) return@launch
             all.drop(lastUserIdx + 1).forEach { chatRepo.deleteMessage(it.id) }
             val agent = state.value.selectedAgent ?: agentRepo.getDefault() ?: return@launch
-            runAgent(sessionId, agent, all.take(lastUserIdx), all[lastUserIdx].content)
+            val session = chatRepo.getSession(sessionId) ?: return@launch
+            val last = all[lastUserIdx]
+            runAgent(session, agent, all.take(lastUserIdx), last.content, AttachmentJson.decode(last.attachmentsJson))
         }
     }
 
@@ -186,12 +362,43 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch { chatRepo.deleteMessage(id) }
     }
 
+    /** Ringkas pesan lama bila riwayat terlalu panjang. Mengembalikan sesi terbaru. */
+    private suspend fun maybeSummarize(
+        session: ChatSessionEntity,
+        agent: AgentProfileEntity,
+        history: List<MessageEntity>
+    ): ChatSessionEntity {
+        if (!agent.autoSummarize) return session
+        val usable = history.filter { !it.isError }
+        val pending = usable.drop(session.summarizedCount)
+        if (pending.size <= ConversationSummarizer.KEEP_RECENT) return session
+        val tokens = TokenEstimator.estimate(pending) + TokenEstimator.estimate(session.summary)
+        if (tokens < ConversationSummarizer.THRESHOLD_TOKENS) return session
+        val toSummarize = pending.dropLast(ConversationSummarizer.KEEP_RECENT)
+        local.update { it.copy(streaming = it.streaming.copy(status = "Meringkas riwayat percakapan…")) }
+        return try {
+            val summary = container.summarizer.summarize(agent.routerGroupId, session.summary, toSummarize)
+            if (summary.isBlank()) return session
+            val count = session.summarizedCount + toSummarize.size
+            chatRepo.setSummary(session.id, summary, count)
+            session.copy(summary = summary, summarizedCount = count)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            session
+        } finally {
+            local.update { it.copy(streaming = it.streaming.copy(status = null)) }
+        }
+    }
+
     private suspend fun runAgent(
-        sessionId: String,
+        initialSession: ChatSessionEntity,
         agent: AgentProfileEntity,
         history: List<MessageEntity>,
-        input: String
+        input: String,
+        attachments: List<Attachment>
     ) {
+        val sessionId = initialSession.id
         local.update { it.copy(streaming = StreamingState(active = true), error = null) }
         val listener = object : AgentListener {
             override fun onRoute(route: RouteInfo) =
@@ -210,21 +417,36 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 local.update { it.copy(streaming = it.streaming.copy(iteration = iteration)) }
         }
         try {
-            val result = container.agentOrchestrator.run(agent, history, input, listener)
+            val session = maybeSummarize(initialSession, agent, history)
+            val usable = history.filter { !it.isError }
+            val recent = usable.drop(session.summarizedCount.coerceAtMost(usable.size))
+            val result = container.agentOrchestrator.run(
+                profile = agent,
+                history = recent,
+                userInput = input,
+                listener = listener,
+                userAttachments = attachments,
+                summary = session.summary,
+                approver = approver
+            )
+            val messageId = chatRepo.newId()
+            val content = result.text.ifBlank { "_(Model tidak mengembalikan teks)_" }
             chatRepo.saveMessage(
                 MessageEntity(
-                    id = chatRepo.newId(),
+                    id = messageId,
                     sessionId = sessionId,
                     role = MessageRole.ASSISTANT,
-                    content = result.text.ifBlank { "_(Model tidak mengembalikan teks)_" },
+                    content = content,
                     stepsJson = AgentSteps.encode(result.steps),
                     providerName = result.route?.providerName,
                     keyAlias = result.route?.keyAlias,
                     model = result.route?.model,
                     promptTokens = result.promptTokens,
-                    completionTokens = result.completionTokens
+                    completionTokens = result.completionTokens,
+                    costMicros = result.costMicros
                 )
             )
+            if (container.settingsRepository.current.ttsAutoRead) container.tts.speak(messageId, content)
         } catch (e: CancellationException) {
             val snapshot = local.value.streaming
             withContext(NonCancellable) {
@@ -258,7 +480,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 )
             )
         } finally {
-            local.update { it.copy(streaming = StreamingState()) }
+            local.update { it.copy(streaming = StreamingState(), approval = null) }
         }
+    }
+
+    companion object {
+        const val MAX_ATTACHMENTS = 6
     }
 }

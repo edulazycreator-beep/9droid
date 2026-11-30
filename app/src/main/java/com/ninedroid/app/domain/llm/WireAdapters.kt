@@ -37,6 +37,8 @@ private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 interface WireAdapter {
     fun buildStreamRequest(endpoint: ResolvedEndpoint, request: LlmRequest): Request
     fun buildTestRequest(endpoint: ResolvedEndpoint): Request
+    fun buildModelsRequest(endpoint: ResolvedEndpoint): Request
+    fun parseModels(body: String): List<String>
     fun newParser(): StreamParser
 
     companion object {
@@ -141,7 +143,37 @@ object OpenAiAdapter : WireAdapter {
                             put("role", "system"); put("content", m.content)
                         }
                         is LlmMessage.User -> addJsonObject {
-                            put("role", "user"); put("content", m.content)
+                            put("role", "user")
+                            if (m.attachments.isEmpty()) {
+                                put("content", m.content)
+                            } else {
+                                val nativePdf = endpoint.providerType == ProviderType.OPENAI ||
+                                    endpoint.providerType == ProviderType.OPENROUTER
+                                putJsonArray("content") {
+                                    m.attachments.forEach { a ->
+                                        when {
+                                            a.kind == LlmAttachmentKind.IMAGE -> addJsonObject {
+                                                put("type", "image_url")
+                                                putJsonObject("image_url") { put("url", "data:${a.mime};base64,${a.base64}") }
+                                            }
+                                            nativePdf -> addJsonObject {
+                                                put("type", "file")
+                                                putJsonObject("file") {
+                                                    put("filename", a.name)
+                                                    put("file_data", "data:application/pdf;base64,${a.base64}")
+                                                }
+                                            }
+                                            else -> a.pageImages.forEach { page ->
+                                                addJsonObject {
+                                                    put("type", "image_url")
+                                                    putJsonObject("image_url") { put("url", "data:image/jpeg;base64,$page") }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    addJsonObject { put("type", "text"); put("text", m.content.ifBlank { " " }) }
+                                }
+                            }
                         }
                         is LlmMessage.Assistant -> addJsonObject {
                             put("role", "assistant")
@@ -197,6 +229,13 @@ object OpenAiAdapter : WireAdapter {
 
     override fun buildTestRequest(endpoint: ResolvedEndpoint): Request =
         Request.Builder().url(modelsUrl(endpoint.baseUrl)).auth(endpoint).get().build()
+
+    override fun buildModelsRequest(endpoint: ResolvedEndpoint): Request = buildTestRequest(endpoint)
+
+    override fun parseModels(body: String): List<String> =
+        (LlmJson.parseToJsonElement(body).obj()?.get("data").arr() ?: JsonArray(emptyList()))
+            .mapNotNull { it.obj()?.get("id").str() }
+            .sorted()
 
     override fun newParser(): StreamParser = Parser()
 
@@ -314,9 +353,21 @@ object AnthropicAdapter : WireAdapter {
         request.messages.forEach { m ->
             when (m) {
                 is LlmMessage.System -> Unit
-                is LlmMessage.User -> push("user", buildJsonObject {
-                    put("type", "text"); put("text", m.content.ifBlank { " " })
-                })
+                is LlmMessage.User -> {
+                    m.attachments.forEach { a ->
+                        push("user", buildJsonObject {
+                            put("type", if (a.kind == LlmAttachmentKind.IMAGE) "image" else "document")
+                            putJsonObject("source") {
+                                put("type", "base64")
+                                put("media_type", if (a.kind == LlmAttachmentKind.IMAGE) a.mime else "application/pdf")
+                                put("data", a.base64)
+                            }
+                        })
+                    }
+                    push("user", buildJsonObject {
+                        put("type", "text"); put("text", m.content.ifBlank { " " })
+                    })
+                }
                 is LlmMessage.Assistant -> {
                     if (m.content.isNotBlank()) push("assistant", buildJsonObject {
                         put("type", "text"); put("text", m.content)
@@ -377,6 +428,13 @@ object AnthropicAdapter : WireAdapter {
 
     override fun buildTestRequest(endpoint: ResolvedEndpoint): Request =
         Request.Builder().url(url(endpoint.baseUrl, "/models")).auth(endpoint).get().build()
+
+    override fun buildModelsRequest(endpoint: ResolvedEndpoint): Request =
+        Request.Builder().url(url(endpoint.baseUrl, "/models?limit=100")).auth(endpoint).get().build()
+
+    override fun parseModels(body: String): List<String> =
+        (LlmJson.parseToJsonElement(body).obj()?.get("data").arr() ?: JsonArray(emptyList()))
+            .mapNotNull { it.obj()?.get("id").str() }
 
     override fun newParser(): StreamParser = Parser()
 
@@ -497,7 +555,17 @@ object GeminiAdapter : WireAdapter {
         request.messages.forEach { m ->
             when (m) {
                 is LlmMessage.System -> Unit
-                is LlmMessage.User -> push("user", buildJsonObject { put("text", m.content.ifBlank { " " }) })
+                is LlmMessage.User -> {
+                    m.attachments.forEach { a ->
+                        push("user", buildJsonObject {
+                            putJsonObject("inlineData") {
+                                put("mimeType", if (a.kind == LlmAttachmentKind.IMAGE) a.mime else "application/pdf")
+                                put("data", a.base64)
+                            }
+                        })
+                    }
+                    push("user", buildJsonObject { put("text", m.content.ifBlank { " " }) })
+                }
                 is LlmMessage.Assistant -> {
                     if (m.content.isNotBlank()) push("model", buildJsonObject { put("text", m.content) })
                     m.toolCalls.forEach { tc ->
@@ -541,7 +609,7 @@ object GeminiAdapter : WireAdapter {
                                 addJsonObject {
                                     put("name", t.name)
                                     put("description", t.description)
-                                    put("parameters", t.parameters)
+                                    put("parameters", Schema.forGemini(t.parameters))
                                 }
                             }
                         }
@@ -565,6 +633,18 @@ object GeminiAdapter : WireAdapter {
 
     override fun buildTestRequest(endpoint: ResolvedEndpoint): Request =
         Request.Builder().url(endpoint.baseUrl.trimEnd('/') + "/models?pageSize=1").auth(endpoint).get().build()
+
+    override fun buildModelsRequest(endpoint: ResolvedEndpoint): Request =
+        Request.Builder().url(endpoint.baseUrl.trimEnd('/') + "/models?pageSize=200").auth(endpoint).get().build()
+
+    override fun parseModels(body: String): List<String> =
+        (LlmJson.parseToJsonElement(body).obj()?.get("models").arr() ?: JsonArray(emptyList()))
+            .mapNotNull { el ->
+                val o = el.obj() ?: return@mapNotNull null
+                val methods = o["supportedGenerationMethods"].arr()?.mapNotNull { it.str() }.orEmpty()
+                if (methods.isNotEmpty() && "generateContent" !in methods) null
+                else o["name"].str()?.removePrefix("models/")
+            }
 
     override fun newParser(): StreamParser = Parser()
 
@@ -651,5 +731,41 @@ object Schema {
     fun number(description: String): JsonObject = buildJsonObject {
         put("type", "number")
         put("description", description)
+    }
+
+    fun boolean(description: String): JsonObject = buildJsonObject {
+        put("type", "boolean")
+        put("description", description)
+    }
+
+    private val geminiKeys = setOf(
+        "type", "description", "properties", "required", "items", "enum", "format",
+        "nullable", "minimum", "maximum", "minItems", "maxItems", "title"
+    )
+
+    /** Gemini hanya menerima subset OpenAPI schema — buang kunci yang tidak didukung (mis. dari MCP). */
+    fun forGemini(schema: JsonObject): JsonObject {
+        fun clean(el: JsonElement): JsonElement = when (el) {
+            is JsonObject -> JsonObject(
+                el.filterKeys { it in geminiKeys }.mapValues { (k, v) ->
+                    when (k) {
+                        "properties" -> (v as? JsonObject)?.let { props -> JsonObject(props.mapValues { clean(it.value) }) } ?: v
+                        "items" -> clean(v)
+                        "type" -> if (v is JsonArray) (v.firstOrNull { it.str() != "null" } ?: JsonPrimitive("string")) else v
+                        else -> v
+                    }
+                }
+            )
+            else -> el
+        }
+        val cleaned = clean(schema) as JsonObject
+        val props = cleaned["properties"] as? JsonObject
+        return if (cleaned["type"].str() == "object" && (props == null || props.isEmpty())) {
+            // Gemini menolak object tanpa properti.
+            buildJsonObject {
+                put("type", "object")
+                putJsonObject("properties") { put("input", string("Input opsional (JSON)")) }
+            }
+        } else cleaned
     }
 }

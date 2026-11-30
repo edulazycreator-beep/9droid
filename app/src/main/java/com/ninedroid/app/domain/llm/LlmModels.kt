@@ -14,10 +14,21 @@ data class ToolCall(
 
 sealed interface LlmMessage {
     data class System(val content: String) : LlmMessage
-    data class User(val content: String) : LlmMessage
+    data class User(val content: String, val attachments: List<LlmAttachment> = emptyList()) : LlmMessage
     data class Assistant(val content: String, val toolCalls: List<ToolCall> = emptyList()) : LlmMessage
     data class ToolResult(val toolCallId: String, val toolName: String, val content: String) : LlmMessage
 }
+
+enum class LlmAttachmentKind { IMAGE, PDF }
+
+/** Lampiran siap kirim (base64). [pageImages] = render halaman PDF untuk provider tanpa dukungan PDF native. */
+data class LlmAttachment(
+    val kind: LlmAttachmentKind,
+    val mime: String,
+    val name: String,
+    val base64: String,
+    val pageImages: List<String> = emptyList()
+)
 
 data class ToolSpec(
     val name: String,

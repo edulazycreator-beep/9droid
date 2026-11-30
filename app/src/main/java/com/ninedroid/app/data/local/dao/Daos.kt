@@ -9,6 +9,8 @@ import androidx.room.Upsert
 import com.ninedroid.app.data.local.entity.AgentProfileEntity
 import com.ninedroid.app.data.local.entity.ApiKeyEntity
 import com.ninedroid.app.data.local.entity.ChatSessionEntity
+import com.ninedroid.app.data.local.entity.CustomToolEntity
+import com.ninedroid.app.data.local.entity.McpServerEntity
 import com.ninedroid.app.data.local.entity.MessageEntity
 import com.ninedroid.app.data.local.entity.NoteEntity
 import com.ninedroid.app.data.local.entity.ProviderEntity
@@ -72,10 +74,16 @@ interface ApiKeyDao {
     @Query(
         """UPDATE api_keys SET status = 'ACTIVE', cooldownUntil = 0, lastError = NULL,
            lastHttpCode = 200, failureCount = 0, requestCount = requestCount + 1,
-           tokenCount = tokenCount + :tokens, lastUsedAt = :now, lastLatencyMs = :latency
+           tokenCount = tokenCount + :tokens, lastUsedAt = :now, lastLatencyMs = :latency,
+           avgLatencyMs = CASE WHEN avgLatencyMs = 0 THEN :latency ELSE (avgLatencyMs * 3 + :latency) / 4 END,
+           monthCostMicros = CASE WHEN costMonth = :month THEN monthCostMicros + :costMicros ELSE :costMicros END,
+           costMonth = :month
            WHERE id = :id"""
     )
-    suspend fun markSuccess(id: String, tokens: Long, now: Long, latency: Long)
+    suspend fun recordSuccess(id: String, tokens: Long, costMicros: Long, month: Int, now: Long, latency: Long)
+
+    @Query("UPDATE api_keys SET budgetMicros = :budget WHERE id = :id")
+    suspend fun setBudget(id: String, budget: Long)
 
     @Query(
         """UPDATE api_keys SET status = :status, cooldownUntil = :cooldownUntil,
@@ -100,7 +108,7 @@ interface ApiKeyDao {
     @Query("SELECT * FROM api_keys WHERE status = 'COOLDOWN' AND cooldownUntil <= :now")
     suspend fun getExpiredCooldowns(now: Long): List<ApiKeyEntity>
 
-    @Query("UPDATE api_keys SET requestCount = 0, tokenCount = 0")
+    @Query("UPDATE api_keys SET requestCount = 0, tokenCount = 0, monthCostMicros = 0")
     suspend fun resetStats()
 }
 
@@ -169,8 +177,17 @@ interface AgentProfileDao {
 
 @Dao
 interface ChatDao {
-    @Query("SELECT * FROM chat_sessions ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM chat_sessions ORDER BY pinned DESC, updatedAt DESC")
     fun observeSessions(): Flow<List<ChatSessionEntity>>
+
+    @Query("SELECT DISTINCT sessionId FROM messages WHERE content LIKE '%' || :q || '%'")
+    suspend fun searchSessionIds(q: String): List<String>
+
+    @Query("UPDATE chat_sessions SET pinned = :pinned WHERE id = :id")
+    suspend fun setPinned(id: String, pinned: Boolean)
+
+    @Query("UPDATE chat_sessions SET summary = :summary, summarizedCount = :count WHERE id = :id")
+    suspend fun setSummary(id: String, summary: String?, count: Int)
 
     @Query("SELECT * FROM chat_sessions WHERE id = :id")
     suspend fun getSession(id: String): ChatSessionEntity?
@@ -231,4 +248,40 @@ interface NoteDao {
 
     @Query("DELETE FROM notes WHERE title = :title")
     suspend fun deleteByTitle(title: String): Int
+}
+
+@Dao
+interface CustomToolDao {
+    @Query("SELECT * FROM custom_tools ORDER BY createdAt ASC")
+    fun observeAll(): Flow<List<CustomToolEntity>>
+
+    @Query("SELECT * FROM custom_tools ORDER BY createdAt ASC")
+    suspend fun getAll(): List<CustomToolEntity>
+
+    @Upsert
+    suspend fun upsert(tool: CustomToolEntity)
+
+    @Query("DELETE FROM custom_tools WHERE id = :id")
+    suspend fun delete(id: String)
+}
+
+@Dao
+interface McpServerDao {
+    @Query("SELECT * FROM mcp_servers ORDER BY createdAt ASC")
+    fun observeAll(): Flow<List<McpServerEntity>>
+
+    @Query("SELECT * FROM mcp_servers ORDER BY createdAt ASC")
+    suspend fun getAll(): List<McpServerEntity>
+
+    @Query("SELECT * FROM mcp_servers WHERE id = :id")
+    suspend fun getById(id: String): McpServerEntity?
+
+    @Upsert
+    suspend fun upsert(server: McpServerEntity)
+
+    @Query("DELETE FROM mcp_servers WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("UPDATE mcp_servers SET toolsJson = :toolsJson, lastSyncAt = :now, lastError = :error WHERE id = :id")
+    suspend fun updateSync(id: String, toolsJson: String, now: Long, error: String?)
 }

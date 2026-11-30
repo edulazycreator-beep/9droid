@@ -1,6 +1,10 @@
 package com.ninedroid.app.domain.agent.tools
 
 import com.ninedroid.app.data.repository.NotesRepository
+import com.ninedroid.app.data.repository.ToolJson
+import com.ninedroid.app.data.repository.ToolsRepository
+import com.ninedroid.app.domain.agent.mcp.McpClient
+import com.ninedroid.app.domain.agent.mcp.McpTool
 import com.ninedroid.app.domain.llm.LlmJson
 import com.ninedroid.app.domain.llm.Schema
 import com.ninedroid.app.domain.llm.ToolSpec
@@ -20,6 +24,9 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
+/** Tingkat risiko eksekusi tool — dipakai untuk konfirmasi pengguna. */
+data class ToolRisk(val needsConfirm: Boolean, val summary: String = "")
+
 interface AgentTool {
     val name: String
     val displayName: String
@@ -27,26 +34,64 @@ interface AgentTool {
     val parameters: JsonObject
     suspend fun execute(args: JsonObject): String
 
+    /** Aksi yang mengubah data (POST/PUT/DELETE, MCP non read-only) perlu konfirmasi. */
+    fun risk(args: JsonObject): ToolRisk = ToolRisk(false)
+
+    /** URL tujuan untuk pengecekan allowlist domain (null = bukan tool jaringan). */
+    fun targetUrl(args: JsonObject): String? = null
+
     fun spec(): ToolSpec = ToolSpec(name, description, parameters)
 }
 
 data class ToolExecResult(val output: String, val isError: Boolean, val durationMs: Long)
 
-class ToolRegistry(tools: List<AgentTool>) {
+/** Permintaan persetujuan yang ditampilkan ke pengguna. */
+data class ApprovalRequest(val toolName: String, val summary: String, val detail: String)
 
-    private val byName: Map<String, AgentTool> = tools.associateBy { it.name }
+interface ToolApprover {
+    suspend fun approve(request: ApprovalRequest): Boolean
+}
 
-    val all: List<AgentTool> = tools
+/** Kebijakan eksekusi per agent. */
+data class ToolPolicy(
+    val allowedDomains: List<String> = emptyList(),
+    val confirmRisky: Boolean = true,
+    val approver: ToolApprover? = null
+)
 
-    fun specs(enabled: List<String>): List<ToolSpec> =
-        enabled.mapNotNull { byName[it]?.spec() }
+/** Kumpulan tool aktif untuk satu run agent. */
+class ResolvedTools(val tools: Map<String, AgentTool>) {
 
-    suspend fun execute(name: String, argumentsJson: String): ToolExecResult {
+    fun specs(): List<ToolSpec> = tools.values.map { it.spec() }
+
+    suspend fun execute(name: String, argumentsJson: String, policy: ToolPolicy = ToolPolicy()): ToolExecResult {
         val started = System.currentTimeMillis()
-        val tool = byName[name]
-            ?: return ToolExecResult("Error: tool '$name' tidak tersedia.", true, 0)
+        val tool = tools[name] ?: return ToolExecResult("Error: tool '$name' tidak tersedia.", true, 0)
         return try {
             val args = parseArgs(argumentsJson)
+            val url = tool.targetUrl(args)
+            if (url != null && policy.allowedDomains.isNotEmpty()) {
+                val host = runCatching { java.net.URI(url.trim()).host?.lowercase() }.getOrNull().orEmpty()
+                val ok = policy.allowedDomains.any { d -> host == d || host.endsWith(".$d") }
+                if (!ok) {
+                    return ToolExecResult(
+                        "Error: domain '$host' tidak ada di allowlist agent (${policy.allowedDomains.joinToString()}).",
+                        true, 0
+                    )
+                }
+            }
+            val risk = tool.risk(args)
+            if (risk.needsConfirm && policy.confirmRisky && policy.approver != null) {
+                val approved = policy.approver.approve(
+                    ApprovalRequest(tool.name, risk.summary.ifBlank { tool.displayName }, argumentsJson.take(1500))
+                )
+                if (!approved) {
+                    return ToolExecResult(
+                        "Pengguna menolak eksekusi tool ini. Jangan ulangi tanpa izin; lanjutkan dengan alternatif lain.",
+                        true, System.currentTimeMillis() - started
+                    )
+                }
+            }
             val out = tool.execute(args)
             ToolExecResult(out.take(MAX_OUTPUT), false, System.currentTimeMillis() - started)
         } catch (e: CancellationException) {
@@ -67,13 +112,46 @@ class ToolRegistry(tools: List<AgentTool>) {
     }
 }
 
-private fun JsonObject.string(key: String): String? =
+/**
+ * Registry tool: built-in + custom tool + tool dari server MCP.
+ * Profil agent mengaktifkan tool lewat nama; server MCP lewat token `mcp:<serverId>`.
+ */
+class ToolRegistry(
+    private val builtins: List<AgentTool>,
+    private val toolsRepo: ToolsRepository,
+    private val mcp: McpClient,
+    private val http: OkHttpClient
+) {
+    val all: List<AgentTool> = builtins
+
+    suspend fun resolve(enabled: List<String>): ResolvedTools {
+        val map = LinkedHashMap<String, AgentTool>()
+        builtins.filter { it.name in enabled }.forEach { map[it.name] = it }
+        toolsRepo.getCustomTools()
+            .filter { it.enabled && it.name in enabled }
+            .forEach { map[it.name] = CustomHttpTool(it, http) }
+        val mcpIds = enabled.filter { it.startsWith("mcp:") }.map { it.removePrefix("mcp:") }.toSet()
+        if (mcpIds.isNotEmpty()) {
+            toolsRepo.getMcpServers()
+                .filter { it.enabled && it.id in mcpIds }
+                .forEach { server ->
+                    ToolJson.decodeMcpTools(server.toolsJson).forEach { info ->
+                        val tool = McpTool(server, info, mcp)
+                        map[tool.name] = tool
+                    }
+                }
+        }
+        return ResolvedTools(map)
+    }
+}
+
+internal fun JsonObject.string(key: String): String? =
     (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 
-private fun JsonObject.number(key: String): Double? =
+internal fun JsonObject.number(key: String): Double? =
     (this[key] as? JsonPrimitive)?.let { it.doubleOrNull ?: it.contentOrNull?.toDoubleOrNull() }
 
-private fun requireHttpUrl(url: String): String {
+internal fun requireHttpUrl(url: String): String {
     val u = url.trim()
     require(u.startsWith("http://", true) || u.startsWith("https://", true)) {
         "URL harus diawali http:// atau https://"
@@ -103,6 +181,13 @@ class HttpRequestTool(baseClient: OkHttpClient) : AgentTool {
         "body" to Schema.string("Body request opsional (untuk POST/PUT/PATCH)"),
         "content_type" to Schema.string("Content-Type body, default application/json")
     )
+
+    override fun targetUrl(args: JsonObject): String? = args.string("url")
+
+    override fun risk(args: JsonObject): ToolRisk {
+        val method = (args.string("method") ?: "GET").uppercase()
+        return ToolRisk(method != "GET" && method != "HEAD", "$method ${args.string("url").orEmpty()}")
+    }
 
     override suspend fun execute(args: JsonObject): String = withContext(Dispatchers.IO) {
         val url = requireHttpUrl(args.string("url") ?: throw IllegalArgumentException("Parameter url wajib"))
@@ -168,6 +253,8 @@ class WebFetchTool(baseClient: OkHttpClient) : AgentTool {
         "url" to Schema.string("URL halaman (http/https)"),
         "max_chars" to Schema.number("Jumlah karakter maksimum hasil, default 5000")
     )
+
+    override fun targetUrl(args: JsonObject): String? = args.string("url")
 
     override suspend fun execute(args: JsonObject): String = withContext(Dispatchers.IO) {
         val url = requireHttpUrl(args.string("url") ?: throw IllegalArgumentException("Parameter url wajib"))

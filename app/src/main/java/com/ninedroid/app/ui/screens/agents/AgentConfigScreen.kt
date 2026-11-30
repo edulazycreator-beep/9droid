@@ -14,10 +14,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -27,21 +30,35 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.ninedroid.app.data.local.entity.AgentProfileEntity
+import com.ninedroid.app.data.local.entity.CustomToolEntity
+import com.ninedroid.app.data.local.entity.McpServerEntity
 import com.ninedroid.app.data.local.entity.RouterGroupEntity
+import com.ninedroid.app.data.model.KeyStatus
+import com.ninedroid.app.data.repository.ToolJson
+import com.ninedroid.app.data.repository.ToolParam
+import com.ninedroid.app.data.repository.ToolsRepository
 import com.ninedroid.app.ui.components.ChoiceRow
 import com.ninedroid.app.ui.components.ConfirmDialog
 import com.ninedroid.app.ui.components.Divider
 import com.ninedroid.app.ui.components.GhostButton
+import com.ninedroid.app.ui.components.IconBadge
 import com.ninedroid.app.ui.components.IconCircleButton
 import com.ninedroid.app.ui.components.ListRow
+import com.ninedroid.app.ui.components.PillSegmented
 import com.ninedroid.app.ui.components.PrimaryButton
 import com.ninedroid.app.ui.components.ScreenHeader
+import com.ninedroid.app.ui.components.SecondaryButton
+import com.ninedroid.app.ui.components.SectionHeader
 import com.ninedroid.app.ui.components.Sheet
+import com.ninedroid.app.ui.components.SoftSnackbarHost
+import com.ninedroid.app.ui.components.SoftSwitch
 import com.ninedroid.app.ui.components.SoftTextField
+import com.ninedroid.app.ui.components.StatusDot
 import com.ninedroid.app.ui.components.StepperRow
 import com.ninedroid.app.ui.components.SwitchRow
 import com.ninedroid.app.ui.components.Tag
@@ -51,124 +68,265 @@ import com.ninedroid.app.ui.theme.NineDroidTheme
 import com.ninedroid.app.ui.theme.NineIcons
 import com.ninedroid.app.ui.theme.NineSpacing
 import com.ninedroid.app.ui.theme.Radius
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+
+/** Aksi layar Agents. */
+data class AgentActions(
+    val newDraft: () -> AgentProfileEntity,
+    val onSave: (AgentProfileEntity) -> Unit = {},
+    val onDelete: (String) -> Unit = {},
+    val onSetDefault: (String) -> Unit = {},
+    val onDuplicate: (AgentProfileEntity) -> Unit = {},
+    val onSaveTool: (String?, String, String, String, String, String, String, List<ToolParam>) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    val onDeleteTool: (CustomToolEntity) -> Unit = {},
+    val onSaveMcp: (String?, String, String, String) -> Unit = { _, _, _, _ -> },
+    val onSyncMcp: (String) -> Unit = {},
+    val onToggleMcp: (McpServerEntity) -> Unit = {},
+    val onDeleteMcp: (McpServerEntity) -> Unit = {}
+)
 
 @Composable
 fun AgentConfigRoute(viewModel: AgentConfigViewModel) {
     val state by viewModel.state.collectAsState()
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(state.message) {
+        state.message?.let {
+            snackbar.showSnackbar(it)
+            viewModel.consumeMessage()
+        }
+    }
     AgentConfigScreen(
         state = state,
-        newDraft = viewModel::newDraft,
-        onSave = viewModel::save,
-        onDelete = viewModel::delete,
-        onSetDefault = viewModel::setDefault,
-        onDuplicate = viewModel::duplicate
+        snackbar = snackbar,
+        actions = AgentActions(
+            newDraft = viewModel::newDraft,
+            onSave = viewModel::save,
+            onDelete = viewModel::delete,
+            onSetDefault = viewModel::setDefault,
+            onDuplicate = viewModel::duplicate,
+            onSaveTool = viewModel::saveCustomTool,
+            onDeleteTool = viewModel::deleteCustomTool,
+            onSaveMcp = viewModel::saveMcpServer,
+            onSyncMcp = viewModel::syncMcp,
+            onToggleMcp = viewModel::toggleMcp,
+            onDeleteMcp = viewModel::deleteMcp
+        )
     )
+}
+
+private sealed interface AgentEditor {
+    data class Agent(val draft: AgentProfileEntity) : AgentEditor
+    data class Tool(val existing: CustomToolEntity?) : AgentEditor
+    data class Mcp(val existingId: String?) : AgentEditor
+    data class Confirm(val title: String, val message: String, val action: () -> Unit) : AgentEditor
 }
 
 @Composable
 fun AgentConfigScreen(
     state: AgentConfigState,
-    newDraft: () -> AgentProfileEntity,
-    onSave: (AgentProfileEntity) -> Unit,
-    onDelete: (String) -> Unit,
-    onSetDefault: (String) -> Unit,
-    onDuplicate: (AgentProfileEntity) -> Unit
+    actions: AgentActions,
+    snackbar: SnackbarHostState = remember { SnackbarHostState() }
 ) {
-    var editing by remember { mutableStateOf<AgentProfileEntity?>(null) }
-    var deleting by remember { mutableStateOf<AgentProfileEntity?>(null) }
+    var editor by remember { mutableStateOf<AgentEditor?>(null) }
 
-    LazyColumn(
+    Box(
         Modifier
             .fillMaxSize()
-            .background(NineColors.PageGround),
-        contentPadding = PaddingValues(bottom = 40.dp)
+            .background(NineColors.PageGround)
     ) {
-        item {
-            ScreenHeader(
-                title = "Agents",
-                subtitle = "Persona, router, dan tool untuk tiap tugas",
-                actions = { IconCircleButton(NineIcons.Plus, "Agent baru", { editing = newDraft() }) }
-            )
-        }
-        item { Spacer(Modifier.size(16.dp)) }
-        items(state.agents, key = { it.id }) { agent ->
-            val group = state.groups.firstOrNull { it.id == agent.routerGroupId }?.name ?: "Semua key"
-            Box(Modifier.animateItem()) {
-                ListRow(
-                    title = agent.name,
-                    subtitle = "${agent.toolList().size} tool · ${agent.maxIterations} iterasi · $group",
-                    leading = {
-                        Box(
-                            Modifier
-                                .size(44.dp)
-                                .background(NineColors.Surface, Radius.Pill),
-                            contentAlignment = Alignment.Center
-                        ) { Text(agent.emoji, style = MaterialTheme.typography.titleLarge) }
-                    },
-                    trailing = {
-                        if (agent.isDefault) Tag("Default")
-                        else Icon(NineIcons.ChevronRight, null, tint = NineColors.FaintText, modifier = Modifier.size(16.dp))
-                    },
-                    onClick = { editing = agent }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp)) {
+            item {
+                ScreenHeader(
+                    title = "Agents",
+                    subtitle = "Persona, router, dan tool untuk tiap tugas",
+                    actions = { IconCircleButton(NineIcons.Plus, "Agent baru", { editor = AgentEditor.Agent(actions.newDraft()) }) }
                 )
             }
+            item { Spacer(Modifier.size(16.dp)) }
+            items(state.agents, key = { it.id }) { agent ->
+                val group = state.groups.firstOrNull { it.id == agent.routerGroupId }?.name ?: "Semua key"
+                Box(Modifier.animateItem()) {
+                    ListRow(
+                        title = agent.name,
+                        subtitle = "${agent.toolList().size} tool · ${agent.maxIterations} iterasi · $group",
+                        leading = {
+                            Box(
+                                Modifier
+                                    .size(44.dp)
+                                    .background(NineColors.Surface, Radius.Pill),
+                                contentAlignment = Alignment.Center
+                            ) { Text(agent.emoji, style = MaterialTheme.typography.titleLarge) }
+                        },
+                        trailing = {
+                            if (agent.isDefault) Tag("Default")
+                            else Icon(NineIcons.ChevronRight, null, tint = NineColors.FaintText, modifier = Modifier.size(16.dp))
+                        },
+                        onClick = { editor = AgentEditor.Agent(agent) }
+                    )
+                }
+            }
+
+            item {
+                SectionHeader("Custom tools", Modifier.padding(top = 28.dp)) {
+                    GhostButton("Tambah", onClick = { editor = AgentEditor.Tool(null) }, icon = NineIcons.Plus, color = NineColors.TertiaryText)
+                }
+            }
+            if (state.customTools.isEmpty()) {
+                item {
+                    Hint("Hubungkan API milikmu tanpa coding: tentukan URL dengan placeholder {{param}}, agent akan memanggilnya seperti tool bawaan.")
+                }
+            }
+            items(state.customTools, key = { "tool-${it.id}" }) { tool ->
+                Box(Modifier.animateItem()) {
+                    ListRow(
+                        title = tool.name,
+                        subtitle = "${tool.method} · ${tool.urlTemplate.removePrefix("https://")}",
+                        leading = { IconBadge(NineIcons.Bolt) },
+                        trailing = { Icon(NineIcons.ChevronRight, null, tint = NineColors.FaintText, modifier = Modifier.size(16.dp)) },
+                        onClick = { editor = AgentEditor.Tool(tool) }
+                    )
+                }
+            }
+
+            item {
+                SectionHeader("Server MCP", Modifier.padding(top = 28.dp)) {
+                    GhostButton("Tambah", onClick = { editor = AgentEditor.Mcp(null) }, icon = NineIcons.Plus, color = NineColors.TertiaryText)
+                }
+            }
+            if (state.mcpServers.isEmpty()) {
+                item {
+                    Hint("Sambungkan server Model Context Protocol (Streamable HTTP) agar agent bisa memakai tool-nya.")
+                }
+            }
+            items(state.mcpServers, key = { "mcp-${it.id}" }) { server ->
+                val count = ToolJson.decodeMcpTools(server.toolsJson).size
+                Box(Modifier.animateItem()) {
+                    ListRow(
+                        title = server.name,
+                        subtitle = when {
+                            state.syncingServerId == server.id -> "Menyinkronkan…"
+                            server.lastError != null -> "Error: ${server.lastError}"
+                            else -> "$count tool · ${server.url.removePrefix("https://")}"
+                        },
+                        leading = { IconBadge(NineIcons.Server) },
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                StatusDot(
+                                    when {
+                                        !server.enabled -> KeyStatus.DISABLED
+                                        server.lastError != null -> KeyStatus.ERROR
+                                        else -> KeyStatus.ACTIVE
+                                    }
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                SoftSwitch(checked = server.enabled, onCheckedChange = { actions.onToggleMcp(server) })
+                            }
+                        },
+                        onClick = { editor = AgentEditor.Mcp(server.id) }
+                    )
+                }
+            }
         }
-        item {
-            Text(
-                "Ketuk agent untuk mengubah persona, memilih router group, dan mengatur tool.",
-                style = MaterialTheme.typography.bodySmall,
-                color = NineColors.FaintText,
-                modifier = Modifier.padding(horizontal = NineSpacing.ScreenH, vertical = 20.dp)
-            )
-        }
+        SoftSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }
 
-    editing?.let { draft ->
-        val isNew = state.agents.none { it.id == draft.id }
-        AgentForm(
-            initial = draft,
-            isNew = isNew,
-            canDelete = !isNew && state.agents.size > 1,
-            groups = state.groups,
-            tools = state.tools,
-            onDismiss = { editing = null },
-            onSave = {
-                onSave(it)
-                editing = null
+    when (val e = editor) {
+        is AgentEditor.Agent -> {
+            val isNew = state.agents.none { it.id == e.draft.id }
+            AgentForm(
+                initial = e.draft,
+                isNew = isNew,
+                canDelete = !isNew && state.agents.size > 1,
+                state = state,
+                onDismiss = { editor = null },
+                onSave = {
+                    actions.onSave(it)
+                    editor = null
+                },
+                onDuplicate = {
+                    actions.onDuplicate(e.draft)
+                    editor = null
+                },
+                onSetDefault = { actions.onSetDefault(e.draft.id) },
+                onDelete = {
+                    editor = AgentEditor.Confirm("Hapus ${e.draft.name}?", "Profil agent dihapus. Riwayat chat tetap tersimpan.") {
+                        actions.onDelete(e.draft.id)
+                    }
+                }
+            )
+        }
+        is AgentEditor.Tool -> CustomToolForm(
+            existing = e.existing,
+            onDismiss = { editor = null },
+            onSave = { name, desc, method, url, headers, body, params ->
+                actions.onSaveTool(e.existing?.id, name, desc, method, url, headers, body, params)
+                editor = null
             },
-            onDuplicate = {
-                onDuplicate(draft)
-                editing = null
-            },
-            onSetDefault = { onSetDefault(draft.id) },
-            onDelete = {
-                deleting = draft
-                editing = null
+            onDelete = e.existing?.let { t ->
+                {
+                    editor = AgentEditor.Confirm("Hapus tool ${t.name}?", "Tool dilepas dari semua agent yang memakainya.") {
+                        actions.onDeleteTool(t)
+                    }
+                }
             }
         )
-    }
-    deleting?.let { a ->
-        ConfirmDialog(
-            title = "Hapus ${a.name}?",
-            message = "Profil agent dihapus. Riwayat chat tetap tersimpan.",
+        is AgentEditor.Mcp -> McpForm(
+            existing = e.existingId?.let { id -> state.mcpServers.firstOrNull { it.id == id } },
+            syncing = state.syncingServerId != null && state.syncingServerId == e.existingId,
+            onDismiss = { editor = null },
+            onSave = { name, url, headers ->
+                actions.onSaveMcp(e.existingId, name, url, headers)
+                if (e.existingId == null) editor = null
+            },
+            onSync = { e.existingId?.let(actions.onSyncMcp) },
+            onDelete = e.existingId?.let { id ->
+                {
+                    val server = state.mcpServers.firstOrNull { it.id == id }
+                    if (server != null) {
+                        editor = AgentEditor.Confirm("Hapus ${server.name}?", "Server MCP dilepas dari semua agent.") {
+                            actions.onDeleteMcp(server)
+                        }
+                    }
+                    Unit
+                }
+            }
+        )
+        is AgentEditor.Confirm -> ConfirmDialog(
+            title = e.title,
+            message = e.message,
             confirmLabel = "Hapus",
             onConfirm = {
-                onDelete(a.id)
-                deleting = null
+                e.action()
+                editor = null
             },
-            onDismiss = { deleting = null }
+            onDismiss = { editor = null }
         )
+        null -> Unit
     }
 }
+
+@Composable
+private fun Hint(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = NineColors.FaintText,
+        modifier = Modifier.padding(horizontal = NineSpacing.ScreenH, vertical = 6.dp)
+    )
+}
+
+// =====================================================================
+// Form agent
+// =====================================================================
 
 @Composable
 private fun AgentForm(
     initial: AgentProfileEntity,
     isNew: Boolean,
     canDelete: Boolean,
-    groups: List<RouterGroupEntity>,
-    tools: List<ToolInfo>,
+    state: AgentConfigState,
     onDismiss: () -> Unit,
     onSave: (AgentProfileEntity) -> Unit,
     onDuplicate: () -> Unit,
@@ -179,11 +337,21 @@ private fun AgentForm(
     var emoji by remember(initial.id) { mutableStateOf(initial.emoji) }
     var prompt by remember(initial.id) { mutableStateOf(initial.systemPrompt) }
     var groupId by remember(initial.id) { mutableStateOf(initial.routerGroupId) }
+    var lightGroupId by remember(initial.id) { mutableStateOf(initial.lightRouterGroupId) }
     var iterations by remember(initial.id) { mutableFloatStateOf(initial.maxIterations.toFloat()) }
     var temperature by remember(initial.id) { mutableFloatStateOf(initial.temperature) }
     var maxTokens by remember(initial.id) { mutableStateOf(initial.maxTokens.toString()) }
     var isDefault by remember(initial.id) { mutableStateOf(initial.isDefault) }
+    var confirmRisky by remember(initial.id) { mutableStateOf(initial.confirmRiskyTools) }
+    var domains by remember(initial.id) { mutableStateOf(initial.allowedDomains) }
+    var autoSummarize by remember(initial.id) { mutableStateOf(initial.autoSummarize) }
     val enabled = remember(initial.id) { mutableStateListOf<String>().apply { addAll(initial.toolList()) } }
+
+    fun toggle(token: String, on: Boolean) {
+        if (on) {
+            if (token !in enabled) enabled.add(token)
+        } else enabled.remove(token)
+    }
 
     Sheet(
         title = if (isNew) "Agent baru" else initial.name,
@@ -201,11 +369,15 @@ private fun AgentForm(
                             emoji = emoji.ifBlank { "🤖" }.take(4),
                             systemPrompt = prompt,
                             routerGroupId = groupId,
+                            lightRouterGroupId = lightGroupId,
                             enabledTools = enabled.joinToString(","),
                             maxIterations = iterations.toInt(),
                             temperature = temperature,
                             maxTokens = (maxTokens.toIntOrNull() ?: 4096).coerceIn(256, 200_000),
-                            isDefault = isDefault
+                            isDefault = isDefault,
+                            confirmRiskyTools = confirmRisky,
+                            allowedDomains = domains.trim(),
+                            autoSummarize = autoSummarize
                         )
                     )
                     if (isDefault && !initial.isDefault && !isNew) onSetDefault()
@@ -223,44 +395,80 @@ private fun AgentForm(
             supportingText = "Tanggal & daftar tool aktif ditambahkan otomatis."
         )
 
-        Group("Router") {
-            ChoiceRow(
-                title = "Semua key aktif",
-                subtitle = "Fallback berdasarkan prioritas",
-                selected = groupId == null,
-                onClick = { groupId = null }
-            )
-            groups.forEach { g ->
-                ChoiceRow(
-                    title = g.name,
-                    subtitle = g.strategy.displayName,
-                    selected = groupId == g.id,
-                    onClick = { groupId = g.id }
-                )
+        FormGroup("Router utama") {
+            ChoiceRow(title = "Semua key aktif", subtitle = "Fallback berdasarkan prioritas", selected = groupId == null, onClick = { groupId = null })
+            state.groups.forEach { g ->
+                ChoiceRow(title = g.name, subtitle = g.strategy.displayName, selected = groupId == g.id, onClick = { groupId = g.id })
             }
         }
 
-        Group("Tools") {
+        FormGroup("Router tugas ringan") {
+            Text(
+                "Pertanyaan pendek tanpa kode/URL/lampiran dialihkan ke group ini — cocok untuk model murah.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NineColors.TertiaryText,
+                modifier = Modifier.padding(bottom = 6.dp)
+            )
+            ChoiceRow(title = "Nonaktif", subtitle = "Selalu pakai router utama", selected = lightGroupId == null, onClick = { lightGroupId = null })
+            state.groups.forEach { g ->
+                ChoiceRow(title = g.name, subtitle = g.strategy.displayName, selected = lightGroupId == g.id, onClick = { lightGroupId = g.id })
+            }
+        }
+
+        FormGroup("Tools") {
             Column(Modifier.background(NineColors.Surface, Radius.Panel)) {
-                tools.forEachIndexed { i, t ->
-                    if (i > 0) Divider(inset = 18.dp)
+                var first = true
+                state.tools.forEach { t ->
+                    if (!first) Divider(inset = 18.dp)
+                    first = false
+                    SwitchRow(t.displayName, t.description, t.name in enabled, { on -> toggle(t.name, on) }, horizontalPadding = 18.dp)
+                }
+                state.customTools.forEach { t ->
+                    if (!first) Divider(inset = 18.dp)
+                    first = false
+                    SwitchRow(t.name, "Custom · ${t.method} ${t.urlTemplate.removePrefix("https://")}", t.name in enabled, { on -> toggle(t.name, on) }, horizontalPadding = 18.dp)
+                }
+                state.mcpServers.forEach { srv ->
+                    if (!first) Divider(inset = 18.dp)
+                    first = false
+                    val token = ToolsRepository.mcpToken(srv.id)
                     SwitchRow(
-                        title = t.displayName,
-                        subtitle = t.description,
-                        checked = t.name in enabled,
-                        onCheckedChange = { on -> if (on) enabled.add(t.name) else enabled.remove(t.name) },
+                        srv.name,
+                        "MCP · ${ToolJson.decodeMcpTools(srv.toolsJson).size} tool",
+                        token in enabled,
+                        { on -> toggle(token, on) },
                         horizontalPadding = 18.dp
                     )
                 }
             }
         }
 
-        Group("Perilaku") {
+        FormGroup("Keamanan") {
             Column(Modifier.background(NineColors.Surface, Radius.Panel)) {
-                StepperRow(
-                    "Iterasi maksimum", "Batas loop tool-calling",
-                    iterations, { iterations = it }, 1f..20f, 1f, horizontalPadding = 18.dp
+                SwitchRow(
+                    title = "Konfirmasi aksi berisiko",
+                    subtitle = "Tanya dulu sebelum POST/PUT/DELETE & tool MCP yang tidak read-only",
+                    checked = confirmRisky,
+                    onCheckedChange = { confirmRisky = it },
+                    horizontalPadding = 18.dp
                 )
+            }
+            SoftTextField(
+                value = domains,
+                onValueChange = { domains = it },
+                label = "Domain yang diizinkan",
+                placeholder = "Kosong = semua domain",
+                singleLine = false,
+                minLines = 2,
+                monospace = true,
+                supportingText = "Pisahkan dengan koma. Contoh: api.github.com, example.com (subdomain ikut diizinkan).",
+                modifier = Modifier.padding(top = 10.dp)
+            )
+        }
+
+        FormGroup("Perilaku") {
+            Column(Modifier.background(NineColors.Surface, Radius.Panel)) {
+                StepperRow("Iterasi maksimum", "Batas loop tool-calling", iterations, { iterations = it }, 1f..20f, 1f, horizontalPadding = 18.dp)
                 Divider(inset = 18.dp)
                 StepperRow(
                     "Temperature", "Rendah = presisi, tinggi = kreatif",
@@ -268,13 +476,9 @@ private fun AgentForm(
                     format = { String.format(Locale.US, "%.1f", it) }, horizontalPadding = 18.dp
                 )
                 Divider(inset = 18.dp)
-                SwitchRow(
-                    title = "Agent default",
-                    subtitle = "Dipakai saat chat baru dibuka",
-                    checked = isDefault,
-                    onCheckedChange = { isDefault = it },
-                    horizontalPadding = 18.dp
-                )
+                SwitchRow("Ringkas riwayat otomatis", "Pesan lama diringkas saat konteks membesar", autoSummarize, { autoSummarize = it }, horizontalPadding = 18.dp)
+                Divider(inset = 18.dp)
+                SwitchRow("Agent default", "Dipakai saat chat baru dibuka", isDefault, { isDefault = it }, horizontalPadding = 18.dp)
             }
             SoftTextField(
                 value = maxTokens,
@@ -295,33 +499,245 @@ private fun AgentForm(
 }
 
 @Composable
-private fun Group(title: String, content: @Composable () -> Unit) {
+private fun FormGroup(title: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText, modifier = Modifier.padding(bottom = 6.dp))
         content()
     }
 }
 
-@Preview(name = "Agents", widthDp = 390, heightDp = 844, showBackground = true, backgroundColor = 0xFF0A0A0C)
+// =====================================================================
+// Form custom tool
+// =====================================================================
+
+@Composable
+private fun CustomToolForm(
+    existing: CustomToolEntity?,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, String, String, String, List<ToolParam>) -> Unit,
+    onDelete: (() -> Unit)?
+) {
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var description by remember { mutableStateOf(existing?.description ?: "") }
+    var method by remember { mutableStateOf(existing?.method ?: "GET") }
+    var url by remember { mutableStateOf(existing?.urlTemplate ?: "https://") }
+    var headers by remember { mutableStateOf(existing?.headersTemplate ?: "") }
+    var body by remember { mutableStateOf(existing?.bodyTemplate ?: "") }
+    val params = remember { mutableStateListOf<ToolParam>().apply { addAll(ToolJson.decodeParams(existing?.paramsJson)) } }
+    val placeholders = remember(url, headers, body) {
+        Regex("\\{\\{\\s*([a-zA-Z0-9_]+)\\s*\\}\\}").findAll(url + headers + body).map { it.groupValues[1] }.toSet()
+    }
+    val missing = placeholders.filter { p -> params.none { it.name == p } }
+
+    Sheet(
+        title = if (existing == null) "Custom tool" else existing.name,
+        subtitle = "Panggil API milikmu tanpa coding",
+        onDismiss = onDismiss,
+        footer = {
+            PrimaryButton(
+                "Simpan tool",
+                enabled = name.isNotBlank() && url.length > 8,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { onSave(name, description, method, url, headers, body, params.toList()) }
+            )
+        }
+    ) {
+        SoftTextField(value = name, onValueChange = { v -> name = v.filter { it.isLetterOrDigit() || it == '_' }.take(48) }, label = "Nama fungsi", placeholder = "cek_cuaca", monospace = true)
+        SoftTextField(
+            value = description, onValueChange = { description = it }, label = "Deskripsi untuk agent",
+            placeholder = "Mengambil cuaca terkini berdasarkan nama kota", singleLine = false, minLines = 2
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Method", style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText)
+            PillSegmented(listOf("GET", "POST", "PUT", "PATCH", "DELETE"), method, { method = it }, { it })
+        }
+        SoftTextField(
+            value = url, onValueChange = { url = it }, label = "URL",
+            placeholder = "https://api.example.com/weather?city={{city}}", monospace = true, singleLine = false, minLines = 1,
+            keyboardType = KeyboardType.Uri,
+            supportingText = "Gunakan {{nama_param}} — nilainya otomatis di-URL-encode."
+        )
+        SoftTextField(
+            value = headers, onValueChange = { headers = it }, label = "Header",
+            placeholder = "Authorization: Bearer xxx", singleLine = false, minLines = 2, monospace = true
+        )
+        if (method != "GET") {
+            SoftTextField(
+                value = body, onValueChange = { body = it }, label = "Body",
+                placeholder = "{\"city\": \"{{city}}\"}", singleLine = false, minLines = 3, monospace = true
+            )
+        }
+
+        FormGroup("Parameter") {
+            params.forEachIndexed { index, p ->
+                ParamEditor(
+                    param = p,
+                    onChange = { params[index] = it },
+                    onRemove = { params.removeAt(index) }
+                )
+            }
+            if (missing.isNotEmpty()) {
+                SecondaryButton(
+                    "Tambah dari placeholder: ${missing.joinToString()}",
+                    onClick = { missing.forEach { params.add(ToolParam(it)) } },
+                    icon = NineIcons.Plus,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            GhostButton("Tambah parameter", onClick = { params.add(ToolParam("param${params.size + 1}")) }, icon = NineIcons.Plus, color = NineColors.TertiaryText)
+        }
+        if (method != "GET" && method != "HEAD") {
+            Text(
+                "Tool dengan method $method akan meminta konfirmasi bila agent mengaktifkan opsi aksi berisiko.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NineColors.FaintText
+            )
+        }
+        if (onDelete != null) {
+            GhostButton("Hapus tool", onClick = onDelete, icon = NineIcons.Trash, color = NineColors.TertiaryText)
+        }
+    }
+}
+
+@Composable
+private fun ParamEditor(param: ToolParam, onChange: (ToolParam) -> Unit, onRemove: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(NineColors.Surface, Radius.Panel)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            SoftTextField(
+                value = param.name,
+                onValueChange = { v -> onChange(param.copy(name = v.filter { it.isLetterOrDigit() || it == '_' })) },
+                label = "Nama",
+                monospace = true,
+                modifier = Modifier.weight(1f)
+            )
+            IconCircleButton(NineIcons.Trash, "Hapus parameter", onRemove, tint = NineColors.FaintText)
+        }
+        SoftTextField(value = param.description, onValueChange = { onChange(param.copy(description = it)) }, label = "Deskripsi")
+        PillSegmented(listOf("string", "number", "boolean"), param.type, { onChange(param.copy(type = it)) }, { it })
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Wajib diisi", style = MaterialTheme.typography.bodyMedium, color = NineColors.SecondaryText, modifier = Modifier.weight(1f))
+            SoftSwitch(checked = param.required, onCheckedChange = { onChange(param.copy(required = it)) })
+        }
+    }
+}
+
+// =====================================================================
+// Form MCP
+// =====================================================================
+
+@Composable
+private fun McpForm(
+    existing: McpServerEntity?,
+    syncing: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String) -> Unit,
+    onSync: () -> Unit,
+    onDelete: (() -> Unit)?
+) {
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var url by remember { mutableStateOf(existing?.url ?: "https://") }
+    var headers by remember { mutableStateOf(existing?.headers ?: "") }
+    val tools = remember(existing?.toolsJson) { ToolJson.decodeMcpTools(existing?.toolsJson) }
+    val fmt = remember { SimpleDateFormat("d MMM, HH.mm", Locale("id", "ID")) }
+
+    Sheet(
+        title = existing?.name ?: "Server MCP",
+        subtitle = "Transport Streamable HTTP · protokol 2025-06-18",
+        onDismiss = onDismiss,
+        footer = {
+            PrimaryButton(
+                if (existing == null) "Simpan & hubungkan" else "Simpan & sinkronkan",
+                loading = syncing,
+                enabled = url.length > 8,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { onSave(name, url, headers) }
+            )
+        }
+    ) {
+        SoftTextField(value = name, onValueChange = { name = it }, label = "Nama", placeholder = "GitHub, Notion, server internal…")
+        SoftTextField(
+            value = url, onValueChange = { url = it }, label = "URL endpoint", placeholder = "https://example.com/mcp",
+            monospace = true, keyboardType = KeyboardType.Uri
+        )
+        SoftTextField(
+            value = headers, onValueChange = { headers = it }, label = "Header",
+            placeholder = "Authorization: Bearer xxx", singleLine = false, minLines = 2, monospace = true,
+            supportingText = "Token disimpan di database lokal perangkat."
+        )
+        if (existing != null) {
+            FormGroup("Tool tersedia") {
+                when {
+                    syncing -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(14.dp), color = NineColors.SecondaryText, trackColor = Color.Transparent, strokeWidth = 1.5.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Menyinkronkan…", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+                    }
+                    existing.lastError != null -> Text("Error: ${existing.lastError}", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+                    tools.isEmpty() -> Text("Belum ada tool. Ketuk sinkronkan.", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+                }
+                Column(Modifier.background(NineColors.Surface, Radius.Panel)) {
+                    tools.forEachIndexed { i, t ->
+                        if (i > 0) Divider(inset = 18.dp)
+                        ListRow(
+                            title = t.name,
+                            subtitle = t.description.ifBlank { "—" },
+                            subtitleMaxLines = 2,
+                            trailing = { if (t.readOnly) Tag("read-only") },
+                            horizontalPadding = 18.dp
+                        )
+                    }
+                }
+                if (existing.lastSyncAt > 0) {
+                    Text("Sinkron terakhir ${fmt.format(Date(existing.lastSyncAt))}", style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText)
+                }
+                GhostButton("Sinkronkan ulang", onClick = onSync, icon = NineIcons.Refresh, color = NineColors.TertiaryText)
+            }
+        }
+        if (onDelete != null) {
+            GhostButton("Hapus server", onClick = onDelete, icon = NineIcons.Trash, color = NineColors.TertiaryText)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Previews
+// ---------------------------------------------------------------------
+
+@Preview(name = "Agents", widthDp = 390, heightDp = 1100, showBackground = true, backgroundColor = 0xFF0A0A0C)
 @Composable
 private fun AgentsPreview() {
     NineDroidTheme {
         AgentConfigScreen(
             state = PreviewData.agentState,
-            newDraft = { PreviewData.agents.first() },
-            onSave = {}, onDelete = {}, onSetDefault = {}, onDuplicate = {}
+            actions = AgentActions(newDraft = { PreviewData.agents.first() })
         )
     }
 }
 
-@Preview(name = "Agent form", widthDp = 390, heightDp = 1800, showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Preview(name = "Agent form", widthDp = 390, heightDp = 2200, showBackground = true, backgroundColor = 0xFF0A0A0C)
 @Composable
 private fun AgentFormPreview() {
     NineDroidTheme {
         AgentForm(
-            initial = PreviewData.agents[1], isNew = false, canDelete = true,
-            groups = PreviewData.groups, tools = PreviewData.tools,
+            initial = PreviewData.agents[1], isNew = false, canDelete = true, state = PreviewData.agentState,
             onDismiss = {}, onSave = {}, onDuplicate = {}, onSetDefault = {}, onDelete = {}
+        )
+    }
+}
+
+@Preview(name = "Custom tool form", widthDp = 390, heightDp = 1400, showBackground = true, backgroundColor = 0xFF0A0A0C)
+@Composable
+private fun CustomToolPreview() {
+    NineDroidTheme {
+        CustomToolForm(
+            existing = PreviewData.customTools.first(),
+            onDismiss = {}, onSave = { _, _, _, _, _, _, _ -> }, onDelete = {}
         )
     }
 }

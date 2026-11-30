@@ -229,4 +229,92 @@ object NineIcons {
             moveTo(18.5f, 12f); lineTo(18.6f, 12f)
         }
     }
+
+    val Mic: ImageVector by lazy {
+        icon("Mic") {
+            moveTo(9f, 6f)
+            arcTo(3f, 3f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 15f, y1 = 6f)
+            lineTo(15f, 11f)
+            arcTo(3f, 3f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 9f, y1 = 11f)
+            close()
+            moveTo(5.5f, 11f)
+            arcTo(6.5f, 6.5f, 0f, isMoreThanHalf = false, isPositiveArc = false, x1 = 18.5f, y1 = 11f)
+            line(12f, 17.5f, 12f, 20.5f)
+        }
+    }
+
+    val Speaker: ImageVector by lazy {
+        icon("Speaker") {
+            moveTo(4f, 9.5f); lineTo(7.5f, 9.5f); lineTo(12f, 5.5f); lineTo(12f, 18.5f); lineTo(7.5f, 14.5f); lineTo(4f, 14.5f); close()
+            moveTo(15.5f, 9f)
+            arcTo(4f, 4f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 15.5f, y1 = 15f)
+            moveTo(18f, 6.5f)
+            arcTo(7.5f, 7.5f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 18f, y1 = 17.5f)
+        }
+    }
+
+    val Paperclip: ImageVector by lazy {
+        icon("Paperclip") {
+            moveTo(15.5f, 7f)
+            lineTo(8.6f, 13.9f)
+            arcTo(1.9f, 1.9f, 0f, isMoreThanHalf = false, isPositiveArc = false, x1 = 11.3f, y1 = 16.6f)
+            lineTo(18.2f, 9.7f)
+            arcTo(3.6f, 3.6f, 0f, isMoreThanHalf = false, isPositiveArc = false, x1 = 13.1f, y1 = 4.6f)
+            lineTo(6.2f, 11.5f)
+            arcTo(5.3f, 5.3f, 0f, isMoreThanHalf = false, isPositiveArc = false, x1 = 13.7f, y1 = 19f)
+            lineTo(19.5f, 13.2f)
+        }
+    }
+
+    val Pin: ImageVector by lazy {
+        icon("Pin") {
+            moveTo(9f, 4f); lineTo(15f, 4f)
+            moveTo(10f, 4f); lineTo(10f, 9.5f); lineTo(7f, 13f); lineTo(17f, 13f); lineTo(14f, 9.5f); lineTo(14f, 4f)
+            line(12f, 13f, 12f, 20f)
+        }
+    }
+
+    val Search: ImageVector by lazy {
+        icon("Search") {
+            moveTo(4f, 10.5f)
+            arcTo(6.5f, 6.5f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 17f, y1 = 10.5f)
+            arcTo(6.5f, 6.5f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 4f, y1 = 10.5f)
+            line(15.2f, 15.2f, 20f, 20f)
+        }
+    }
+
+    val Share: ImageVector by lazy {
+        icon("Share") {
+            line(12f, 3.5f, 12f, 15f)
+            moveTo(7.5f, 8f); lineTo(12f, 3.5f); lineTo(16.5f, 8f)
+            moveTo(8f, 11f); lineTo(5f, 11f); lineTo(5f, 20f); lineTo(19f, 20f); lineTo(19f, 11f); lineTo(16f, 11f)
+        }
+    }
+
+    val File: ImageVector by lazy {
+        icon("File") {
+            moveTo(6f, 3.5f); lineTo(14f, 3.5f); lineTo(18f, 7.5f); lineTo(18f, 20.5f); lineTo(6f, 20.5f); close()
+            moveTo(14f, 3.5f); lineTo(14f, 7.5f); lineTo(18f, 7.5f)
+            line(9f, 12f, 15f, 12f)
+            line(9f, 15.5f, 15f, 15.5f)
+        }
+    }
+
+    val Shield: ImageVector by lazy {
+        icon("Shield") {
+            moveTo(12f, 3.5f); lineTo(19f, 6.5f); lineTo(19f, 11.5f)
+            curveTo(19f, 15.8f, 16f, 19f, 12f, 20.5f)
+            curveTo(8f, 19f, 5f, 15.8f, 5f, 11.5f)
+            lineTo(5f, 6.5f); close()
+        }
+    }
+
+    val Server: ImageVector by lazy {
+        icon("Server") {
+            rect(4f, 4.5f, 20f, 10.5f)
+            rect(4f, 13.5f, 20f, 19.5f)
+            line(7.5f, 7.5f, 7.6f, 7.5f)
+            line(7.5f, 16.5f, 7.6f, 16.5f)
+        }
+    }
 }

@@ -12,7 +12,15 @@ import com.ninedroid.app.data.repository.NotesRepository
 import com.ninedroid.app.data.repository.ProviderRepository
 import com.ninedroid.app.data.repository.RoutingLogRepository
 import com.ninedroid.app.data.repository.SettingsRepository
+import com.ninedroid.app.data.repository.ToolsRepository
 import com.ninedroid.app.domain.agent.AgentOrchestrator
+import com.ninedroid.app.domain.agent.ConversationSummarizer
+import com.ninedroid.app.domain.agent.mcp.McpClient
+import com.ninedroid.app.domain.attachments.AttachmentStore
+import com.ninedroid.app.system.HealthScheduler
+import com.ninedroid.app.system.KeyNotifier
+import com.ninedroid.app.system.SharedInbox
+import com.ninedroid.app.system.TtsController
 import com.ninedroid.app.domain.agent.tools.CalculatorTool
 import com.ninedroid.app.domain.agent.tools.HttpRequestTool
 import com.ninedroid.app.domain.agent.tools.LocalNotesTool
@@ -97,8 +105,18 @@ class AppContainer(context: Context) {
             client = llmClient,
             logs = routingLogRepository,
             cooldown = cooldownTracker
-        )
+        ).also { it.alertSink = keyNotifier }
     }
+
+    val toolsRepository: ToolsRepository by lazy {
+        ToolsRepository(database.customToolDao(), database.mcpServerDao())
+    }
+    val mcpClient: McpClient by lazy { McpClient(okHttpClient) }
+    val attachmentStore: AttachmentStore by lazy { AttachmentStore(appContext) }
+    val summarizer: ConversationSummarizer by lazy { ConversationSummarizer(routerEngine) }
+    val keyNotifier: KeyNotifier by lazy { KeyNotifier(appContext) }
+    val tts: TtsController by lazy { TtsController(appContext) }
+    val sharedInbox: SharedInbox = SharedInbox()
 
     val toolRegistry: ToolRegistry by lazy {
         ToolRegistry(
@@ -107,17 +125,29 @@ class AppContainer(context: Context) {
                 WebFetchTool(okHttpClient),
                 CalculatorTool(),
                 LocalNotesTool(notesRepository)
-            )
+            ),
+            toolsRepository,
+            mcpClient,
+            okHttpClient
         )
     }
 
-    val agentOrchestrator: AgentOrchestrator by lazy { AgentOrchestrator(routerEngine, toolRegistry, settingsRepository) }
+    val agentOrchestrator: AgentOrchestrator by lazy {
+        AgentOrchestrator(routerEngine, toolRegistry, settingsRepository, attachmentStore)
+    }
 
     /** Inisialisasi ringan: seed data default & mulai health monitor cooldown. */
     fun start() {
         appScope.launch {
             runCatching { agentRepository.seedIfEmpty() }
             cooldownTracker.start()
+            runCatching { HealthScheduler.apply(appContext, settingsRepository.current.healthIntervalMin) }
+            // Pengguna lama yang sudah punya key tidak perlu melihat onboarding.
+            runCatching {
+                if (!settingsRepository.current.onboardingDone && providerRepository.getKeys().isNotEmpty()) {
+                    settingsRepository.update { it.copy(onboardingDone = true) }
+                }
+            }
         }
     }
 }

@@ -59,6 +59,7 @@ import com.ninedroid.app.ui.components.StatusDot
 import com.ninedroid.app.ui.components.StatusLabel
 import com.ninedroid.app.ui.components.StepperRow
 import com.ninedroid.app.ui.components.pressable
+import com.ninedroid.app.domain.pricing.PricingCatalog
 import com.ninedroid.app.ui.screens.PreviewData
 import com.ninedroid.app.ui.theme.NineColors
 import com.ninedroid.app.ui.theme.NineDroidTheme
@@ -69,10 +70,11 @@ import com.ninedroid.app.ui.theme.tabular
 
 /** Aksi layar Key Pool. */
 interface KeyPoolActions {
-    fun saveProvider(id: String?, name: String, type: ProviderType, url: String, model: String, headers: String, enabled: Boolean)
+    fun saveProvider(id: String?, name: String, type: ProviderType, url: String, model: String, headers: String, enabled: Boolean, inPrice: String, outPrice: String)
     fun toggleProvider(p: ProviderEntity)
     fun deleteProvider(id: String)
-    fun saveKey(providerId: String, keyId: String?, alias: String, secret: String, model: String, priority: Int)
+    fun saveKey(providerId: String, keyId: String?, alias: String, secret: String, model: String, priority: Int, budgetUsd: String)
+    fun loadModels(providerId: String?, type: ProviderType, secret: String?)
     fun toggleKey(k: ApiKeyEntity)
     fun deleteKey(id: String)
     fun testKey(k: ApiKeyEntity)
@@ -80,10 +82,11 @@ interface KeyPoolActions {
     fun deleteGroup(id: String)
 
     object Noop : KeyPoolActions {
-        override fun saveProvider(id: String?, name: String, type: ProviderType, url: String, model: String, headers: String, enabled: Boolean) = Unit
+        override fun saveProvider(id: String?, name: String, type: ProviderType, url: String, model: String, headers: String, enabled: Boolean, inPrice: String, outPrice: String) = Unit
         override fun toggleProvider(p: ProviderEntity) = Unit
         override fun deleteProvider(id: String) = Unit
-        override fun saveKey(providerId: String, keyId: String?, alias: String, secret: String, model: String, priority: Int) = Unit
+        override fun saveKey(providerId: String, keyId: String?, alias: String, secret: String, model: String, priority: Int, budgetUsd: String) = Unit
+        override fun loadModels(providerId: String?, type: ProviderType, secret: String?) = Unit
         override fun toggleKey(k: ApiKeyEntity) = Unit
         override fun deleteKey(id: String) = Unit
         override fun testKey(k: ApiKeyEntity) = Unit
@@ -104,12 +107,14 @@ fun KeyPoolEditorRoute(viewModel: KeyPoolViewModel, onBack: () -> Unit) {
     }
     val actions = remember(viewModel) {
         object : KeyPoolActions {
-            override fun saveProvider(id: String?, name: String, type: ProviderType, url: String, model: String, headers: String, enabled: Boolean) =
-                viewModel.saveProvider(id, name, type, url, model, headers, enabled)
+            override fun saveProvider(id: String?, name: String, type: ProviderType, url: String, model: String, headers: String, enabled: Boolean, inPrice: String, outPrice: String) =
+                viewModel.saveProvider(id, name, type, url, model, headers, enabled, inPrice, outPrice)
             override fun toggleProvider(p: ProviderEntity) = viewModel.toggleProvider(p)
             override fun deleteProvider(id: String) = viewModel.deleteProvider(id)
-            override fun saveKey(providerId: String, keyId: String?, alias: String, secret: String, model: String, priority: Int) =
-                viewModel.saveKey(providerId, keyId, alias, secret, model, priority)
+            override fun saveKey(providerId: String, keyId: String?, alias: String, secret: String, model: String, priority: Int, budgetUsd: String) =
+                viewModel.saveKey(providerId, keyId, alias, secret, model, priority, budgetUsd)
+            override fun loadModels(providerId: String?, type: ProviderType, secret: String?) =
+                viewModel.loadModels(providerId, type, secret)
             override fun toggleKey(k: ApiKeyEntity) = viewModel.toggleKey(k)
             override fun deleteKey(id: String) = viewModel.deleteKey(id)
             override fun testKey(k: ApiKeyEntity) = viewModel.testKey(k)
@@ -118,7 +123,8 @@ fun KeyPoolEditorRoute(viewModel: KeyPoolViewModel, onBack: () -> Unit) {
             override fun deleteGroup(id: String) = viewModel.deleteGroup(id)
         }
     }
-    KeyPoolEditorScreen(state = state, actions = actions, onBack = onBack, snackbar = snackbar)
+    val models by viewModel.models.collectAsState()
+    KeyPoolEditorScreen(state = state, actions = actions, onBack = onBack, snackbar = snackbar, models = models)
 }
 
 private sealed interface Editor {
@@ -131,6 +137,7 @@ private sealed interface Editor {
 @Composable
 fun KeyPoolEditorScreen(
     state: KeyPoolState,
+    models: ModelListState = ModelListState(),
     actions: KeyPoolActions,
     onBack: () -> Unit,
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
@@ -248,8 +255,10 @@ fun KeyPoolEditorScreen(
         is Editor.Provider -> ProviderForm(
             existing = e.existing,
             onDismiss = { editor = null },
-            onSave = { name, type, url, model, headers ->
-                actions.saveProvider(e.existing?.id, name, type, url, model, headers, e.existing?.enabled ?: true)
+            models = models,
+            onLoadModels = { type -> actions.loadModels(e.existing?.id, type, null) },
+            onSave = { name, type, url, model, headers, inPrice, outPrice ->
+                actions.saveProvider(e.existing?.id, name, type, url, model, headers, e.existing?.enabled ?: true, inPrice, outPrice)
                 editor = null
             },
             onDelete = e.existing?.let { p ->
@@ -264,8 +273,11 @@ fun KeyPoolEditorScreen(
             existing = e.existing,
             providerName = state.providerNames[e.providerId] ?: "Provider",
             onDismiss = { editor = null },
-            onSave = { alias, secret, model, priority ->
-                actions.saveKey(e.providerId, e.existing?.id, alias, secret, model, priority)
+            providerType = state.providers.firstOrNull { it.provider.id == e.providerId }?.provider?.type ?: ProviderType.CUSTOM,
+            models = models,
+            onLoadModels = { secret -> actions.loadModels(e.providerId, state.providers.firstOrNull { it.provider.id == e.providerId }?.provider?.type ?: ProviderType.CUSTOM, secret) },
+            onSave = { alias, secret, model, priority, budget ->
+                actions.saveKey(e.providerId, e.existing?.id, alias, secret, model, priority, budget)
                 editor = null
             },
             onDelete = e.existing?.let { k ->
@@ -378,8 +390,10 @@ private fun ProviderSection(
 @Composable
 private fun ProviderForm(
     existing: ProviderEntity?,
+    models: ModelListState,
+    onLoadModels: (ProviderType) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (String, ProviderType, String, String, String) -> Unit,
+    onSave: (String, ProviderType, String, String, String, String, String) -> Unit,
     onDelete: (() -> Unit)?
 ) {
     var type by remember { mutableStateOf(existing?.type ?: ProviderType.OPENAI) }
@@ -389,6 +403,10 @@ private fun ProviderForm(
     var headers by remember {
         mutableStateOf(ProviderRepository.headersToLines(ProviderRepository.decodeHeaders(existing?.customHeadersJson)))
     }
+    var inPrice by remember { mutableStateOf(existing?.inputPricePerM?.toString() ?: "") }
+    var outPrice by remember { mutableStateOf(existing?.outputPricePerM?.toString() ?: "") }
+    var picker by remember { mutableStateOf(false) }
+    val catalog = PricingCatalog.info(model)
     Sheet(
         title = if (existing == null) "Provider baru" else name,
         subtitle = if (existing == null) "Pilih preset lalu sesuaikan endpoint" else type.displayName,
@@ -396,7 +414,7 @@ private fun ProviderForm(
         footer = {
             PrimaryButton(
                 "Simpan provider",
-                onClick = { onSave(name, type, url, model, headers) },
+                onClick = { onSave(name, type, url, model, headers, inPrice, outPrice) },
                 enabled = url.isNotBlank() && model.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -423,15 +441,43 @@ private fun ProviderForm(
         }
         SoftTextField(value = name, onValueChange = { name = it }, label = "Nama")
         SoftTextField(value = url, onValueChange = { url = it }, label = "Base URL", placeholder = "https://host/v1", keyboardType = KeyboardType.Uri, monospace = true)
-        SoftTextField(value = model, onValueChange = { model = it }, label = "Model default", placeholder = "gpt-4o-mini", monospace = true)
+        ModelField(model, { model = it }, "Model default") {
+            onLoadModels(type)
+            picker = true
+        }
         SoftTextField(
             value = headers, onValueChange = { headers = it }, label = "Header tambahan",
             placeholder = "X-Org-Id: abc123", singleLine = false, minLines = 2, monospace = true,
             supportingText = "Opsional. Satu header per baris."
         )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SoftTextField(
+                    value = inPrice, onValueChange = { inPrice = it }, label = "Harga input",
+                    placeholder = catalog.inputPerM.toString(), keyboardType = KeyboardType.Decimal,
+                    modifier = Modifier.weight(1f)
+                )
+                SoftTextField(
+                    value = outPrice, onValueChange = { outPrice = it }, label = "Harga output",
+                    placeholder = catalog.outputPerM.toString(), keyboardType = KeyboardType.Decimal,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Text(
+                "USD per 1 juta token. Kosongkan untuk memakai estimasi katalog. Dipakai untuk biaya & budget.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NineColors.TertiaryText
+            )
+        }
         if (onDelete != null) {
             GhostButton("Hapus provider", onClick = onDelete, icon = NineIcons.Trash, color = NineColors.TertiaryText)
         }
+    }
+    if (picker) {
+        ModelPickerSheet(models, onPick = {
+            model = it
+            picker = false
+        }, onDismiss = { picker = false })
     }
 }
 
@@ -439,14 +485,21 @@ private fun ProviderForm(
 private fun KeyForm(
     existing: ApiKeyEntity?,
     providerName: String,
+    providerType: ProviderType,
+    models: ModelListState,
+    onLoadModels: (String?) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, Int) -> Unit,
+    onSave: (String, String, String, Int, String) -> Unit,
     onDelete: (() -> Unit)?
 ) {
     var alias by remember { mutableStateOf(existing?.alias ?: "") }
     var secret by remember { mutableStateOf("") }
     var model by remember { mutableStateOf(existing?.modelOverride ?: "") }
     var priority by remember { mutableFloatStateOf((existing?.priority ?: 0).toFloat()) }
+    var budget by remember {
+        mutableStateOf(existing?.budgetMicros?.takeIf { it > 0 }?.let { String.format(java.util.Locale.US, "%.2f", it / 1_000_000.0) } ?: "")
+    }
+    var picker by remember { mutableStateOf(false) }
     Sheet(
         title = if (existing == null) "API key baru" else existing.alias,
         subtitle = providerName,
@@ -454,7 +507,7 @@ private fun KeyForm(
         footer = {
             PrimaryButton(
                 "Simpan & enkripsi",
-                onClick = { onSave(alias, secret, model, priority.toInt()) },
+                onClick = { onSave(alias, secret, model, priority.toInt(), budget) },
                 icon = NineIcons.Lock,
                 enabled = existing != null || secret.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
@@ -462,10 +515,17 @@ private fun KeyForm(
         }
     ) {
         if (existing != null) {
+            val month = PricingCatalog.currentMonth()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StatusLabel(existing.status)
                 Spacer(Modifier.width(10.dp))
                 Text(existing.maskedKey, style = MaterialTheme.typography.labelSmall.tabular(), color = NineColors.FaintText)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "${PricingCatalog.formatUsd(existing.costThisMonth(month))} bulan ini",
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    color = if (existing.budgetExceeded(month)) NineColors.StatusError else NineColors.TertiaryText
+                )
             }
             existing.lastError?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
@@ -478,7 +538,17 @@ private fun KeyForm(
             placeholder = if (existing == null) "sk-…" else "Kosongkan untuk mempertahankan",
             isSecret = true, monospace = true
         )
-        SoftTextField(value = model, onValueChange = { model = it }, label = "Model khusus key ini", placeholder = "Opsional", monospace = true)
+        ModelField(model, { model = it }, "Model khusus key ini", placeholder = "Opsional — pakai default provider") {
+            onLoadModels(secret.ifBlank { null })
+            picker = true
+        }
+        SoftTextField(
+            value = budget, onValueChange = { v -> budget = v.filter { it.isDigit() || it == '.' || it == ',' }.take(9) },
+            label = "Batas biaya bulanan (USD)",
+            placeholder = "Tanpa batas",
+            keyboardType = KeyboardType.Decimal,
+            supportingText = "Saat tercapai, router melewati key ini sampai bulan berikutnya."
+        )
         Column(Modifier.background(NineColors.Surface, Radius.Panel)) {
             StepperRow(
                 title = "Prioritas",
@@ -492,6 +562,65 @@ private fun KeyForm(
         }
         if (onDelete != null) {
             GhostButton("Hapus key", onClick = onDelete, icon = NineIcons.Trash, color = NineColors.TertiaryText)
+        }
+    }
+    if (picker) {
+        ModelPickerSheet(models, onPick = {
+            model = it
+            picker = false
+        }, onDismiss = { picker = false })
+    }
+}
+
+/** Field model + tombol buka daftar model. */
+@Composable
+private fun ModelField(
+    value: String,
+    onChange: (String) -> Unit,
+    label: String,
+    placeholder: String = "gpt-4o-mini",
+    onBrowse: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SoftTextField(value = value, onValueChange = onChange, label = label, placeholder = placeholder, monospace = true)
+        GhostButton("Pilih dari daftar model", onClick = onBrowse, icon = NineIcons.ChevronRight, color = NineColors.TertiaryText)
+    }
+}
+
+@Composable
+private fun ModelPickerSheet(models: ModelListState, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    val list = models.models.filter { query.isBlank() || it.contains(query.trim(), ignoreCase = true) }
+    Sheet(
+        title = "Pilih model",
+        subtitle = when {
+            models.loading -> "Memuat dari API…"
+            models.fromApi -> "${models.models.size} model dari API"
+            else -> "Saran model populer"
+        },
+        onDismiss = onDismiss
+    ) {
+        SoftTextField(value = query, onValueChange = { query = it }, label = "Cari atau ketik ID model", placeholder = "mis. gpt-4o", monospace = true)
+        models.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText) }
+        Column {
+            if (query.isNotBlank() && list.none { it.equals(query.trim(), ignoreCase = true) }) {
+                ListRow(
+                    title = "Pakai \"${query.trim()}\"",
+                    subtitle = "ID model kustom",
+                    onClick = { onPick(query.trim()) },
+                    horizontalPadding = 4.dp
+                )
+            }
+            list.take(150).forEach { id ->
+                val info = PricingCatalog.info(id)
+                ListRow(
+                    title = id,
+                    subtitle = "\$${info.inputPerM} / \$${info.outputPerM} per 1M · ${info.contextTokens / 1000}k konteks" +
+                        if (info.vision) " · vision" else "",
+                    onClick = { onPick(id) },
+                    horizontalPadding = 4.dp
+                )
+            }
         }
     }
 }
@@ -537,6 +666,7 @@ private fun GroupForm(
                         RoutingStrategy.ROUND_ROBIN -> "Round-robin"
                         RoutingStrategy.PRIORITY -> "Prioritas"
                         RoutingStrategy.LEAST_USED -> "Least-used"
+                        RoutingStrategy.FASTEST -> "Tercepat"
                     }
                 }
             )

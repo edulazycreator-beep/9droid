@@ -46,7 +46,9 @@ class ProviderRepository(
         baseUrl: String,
         defaultModel: String,
         headers: Map<String, String>,
-        enabled: Boolean = true
+        enabled: Boolean = true,
+        inputPricePerM: Double? = null,
+        outputPricePerM: Double? = null
     ): String {
         val existing = id?.let { providerDao.getById(it) }
         val entity = ProviderEntity(
@@ -57,7 +59,9 @@ class ProviderRepository(
             defaultModel = defaultModel.trim().ifBlank { type.defaultModel },
             customHeadersJson = encodeHeaders(headers),
             enabled = enabled,
-            createdAt = existing?.createdAt ?: System.currentTimeMillis()
+            createdAt = existing?.createdAt ?: System.currentTimeMillis(),
+            inputPricePerM = inputPricePerM,
+            outputPricePerM = outputPricePerM
         )
         providerDao.upsert(entity)
         return entity.id
@@ -82,7 +86,8 @@ class ProviderRepository(
         alias: String,
         secret: String,
         modelOverride: String?,
-        priority: Int
+        priority: Int,
+        budgetMicros: Long = 0L
     ): String {
         val id = UUID.randomUUID().toString()
         vault.put(id, secret)
@@ -94,7 +99,8 @@ class ProviderRepository(
                 alias = alias.ifBlank { "key-${count + 1}" },
                 maskedKey = KeyVault.mask(secret),
                 modelOverride = modelOverride?.trim()?.ifBlank { null },
-                priority = priority
+                priority = priority,
+                budgetMicros = budgetMicros.coerceAtLeast(0)
             )
         )
         return id
@@ -105,7 +111,8 @@ class ProviderRepository(
         alias: String,
         newSecret: String?,
         modelOverride: String?,
-        priority: Int
+        priority: Int,
+        budgetMicros: Long = 0L
     ) {
         val existing = apiKeyDao.getById(keyId) ?: return
         var masked = existing.maskedKey
@@ -121,6 +128,7 @@ class ProviderRepository(
                 maskedKey = masked,
                 modelOverride = modelOverride?.trim()?.ifBlank { null },
                 priority = priority,
+                budgetMicros = budgetMicros.coerceAtLeast(0),
                 status = status,
                 lastError = if (status == KeyStatus.ACTIVE && existing.status != KeyStatus.ACTIVE) null else existing.lastError
             )

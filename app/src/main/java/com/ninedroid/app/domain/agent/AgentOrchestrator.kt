@@ -4,7 +4,13 @@ import com.ninedroid.app.data.local.entity.AgentProfileEntity
 import com.ninedroid.app.data.local.entity.MessageEntity
 import com.ninedroid.app.data.model.MessageRole
 import com.ninedroid.app.data.repository.SettingsRepository
+import com.ninedroid.app.domain.agent.tools.ToolApprover
+import com.ninedroid.app.domain.agent.tools.ToolPolicy
 import com.ninedroid.app.domain.agent.tools.ToolRegistry
+import com.ninedroid.app.domain.attachments.Attachment
+import com.ninedroid.app.domain.attachments.AttachmentJson
+import com.ninedroid.app.domain.attachments.AttachmentKind
+import com.ninedroid.app.domain.attachments.AttachmentStore
 import com.ninedroid.app.domain.llm.LlmMessage
 import com.ninedroid.app.domain.llm.LlmRequest
 import com.ninedroid.app.domain.llm.StreamEvent
@@ -54,7 +60,9 @@ data class AgentResult(
     val route: RouteInfo?,
     val promptTokens: Int,
     val completionTokens: Int,
-    val iterations: Int
+    val iterations: Int,
+    val costMicros: Long = 0L,
+    val usedLightRoute: Boolean = false
 )
 
 interface AgentListener {
@@ -72,35 +80,53 @@ interface AgentListener {
 class AgentOrchestrator(
     private val router: ApiRouterEngine,
     private val tools: ToolRegistry,
-    private val settings: SettingsRepository
+    private val settings: SettingsRepository,
+    private val attachments: AttachmentStore
 ) {
 
     suspend fun run(
         profile: AgentProfileEntity,
         history: List<MessageEntity>,
         userInput: String,
-        listener: AgentListener
+        listener: AgentListener,
+        userAttachments: List<Attachment> = emptyList(),
+        summary: String? = null,
+        approver: ToolApprover? = null
     ): AgentResult {
-        val enabled = profile.toolList()
-        val toolSpecs = tools.specs(enabled)
+        val resolved = tools.resolve(profile.toolList())
+        val toolSpecs = resolved.specs()
+        val policy = ToolPolicy(profile.domainList(), profile.confirmRiskyTools, approver)
+        val useLight = profile.lightRouterGroupId != null &&
+            TaskClassifier.isLight(userInput, userAttachments.isNotEmpty())
+        val groupId = if (useLight) profile.lightRouterGroupId else profile.routerGroupId
+
         val messages = mutableListOf<LlmMessage>()
-        messages += LlmMessage.System(buildSystemPrompt(profile, enabled))
-        history
-            .filter { !it.isError && it.content.isNotBlank() }
+        messages += LlmMessage.System(buildSystemPrompt(profile, resolved.tools.keys.toList(), summary))
+        val recent = history
+            .filter { !it.isError && (it.content.isNotBlank() || it.attachmentsJson != "[]") }
             .takeLast(MAX_HISTORY)
-            .forEach { m ->
-                when (m.role) {
-                    MessageRole.USER -> { messages += LlmMessage.User(m.content) }
-                    MessageRole.ASSISTANT -> { messages += LlmMessage.Assistant(m.content) }
-                    MessageRole.SYSTEM -> Unit
+        // Lampiran biner hanya dikirim ulang untuk 3 pesan pengguna terakhir yang memilikinya.
+        val withBinary = recent
+            .filter { it.role == MessageRole.USER && AttachmentJson.decode(it.attachmentsJson).any { a -> a.kind != AttachmentKind.TEXT } }
+            .takeLast(3)
+            .map { it.id }
+            .toSet()
+        recent.forEach { m ->
+            when (m.role) {
+                MessageRole.USER -> {
+                    messages += userMessage(m.content, AttachmentJson.decode(m.attachmentsJson), includeBinary = m.id in withBinary)
                 }
+                MessageRole.ASSISTANT -> { messages += LlmMessage.Assistant(m.content) }
+                MessageRole.SYSTEM -> Unit
             }
-        messages += LlmMessage.User(userInput)
+        }
+        messages += userMessage(userInput, userAttachments, includeBinary = true)
 
         val steps = mutableListOf<AgentStep>()
         var lastRoute: RouteInfo? = null
         var promptTokens = 0
         var completionTokens = 0
+        var costMicros = 0L
         var finalText = ""
         val globalCap = settings.current.maxAgentIterations.coerceIn(1, 25)
         val maxIter = profile.maxIterations.coerceIn(1, globalCap)
@@ -114,7 +140,7 @@ class AgentOrchestrator(
             var calls: List<ToolCall> = emptyList()
 
             val routed = router.stream(
-                groupId = profile.routerGroupId,
+                groupId = groupId,
                 request = LlmRequest(
                     messages = messages.toList(),
                     tools = toolSpecs,
@@ -161,6 +187,7 @@ class AgentOrchestrator(
             lastRoute = routed.route
             promptTokens += routed.promptTokens
             completionTokens += routed.completionTokens
+            costMicros += routed.costMicros
 
             if (reasoning.isNotBlank()) {
                 steps += AgentStep(
@@ -209,7 +236,7 @@ class AgentOrchestrator(
                 steps += running
                 listener.onStepsChanged(steps.toList())
 
-                val result = tools.execute(call.name, call.arguments)
+                val result = resolved.execute(call.name, call.arguments, policy)
                 val idx = steps.indexOfFirst { it.id == running.id }
                 if (idx >= 0) {
                     steps[idx] = running.copy(
@@ -236,11 +263,26 @@ class AgentOrchestrator(
             route = lastRoute,
             promptTokens = promptTokens,
             completionTokens = completionTokens,
-            iterations = iteration
+            iterations = iteration,
+            costMicros = costMicros,
+            usedLightRoute = useLight
         )
     }
 
-    private fun buildSystemPrompt(profile: AgentProfileEntity, enabled: List<String>): String {
+    private fun userMessage(content: String, items: List<Attachment>, includeBinary: Boolean): LlmMessage.User {
+        if (items.isEmpty()) return LlmMessage.User(content)
+        val textParts = items.mapNotNull { attachments.inlineText(it) }
+        val binary = if (includeBinary) items.mapNotNull { attachments.toLlm(it) } else emptyList()
+        val omitted = if (includeBinary) emptyList() else items.filter { it.kind != AttachmentKind.TEXT }.map { it.name }
+        val full = buildString {
+            textParts.forEach { append(it).append("\n\n") }
+            if (omitted.isNotEmpty()) append("[Lampiran sebelumnya: ").append(omitted.joinToString()).append("]\n\n")
+            append(content)
+        }.trim()
+        return LlmMessage.User(full, binary)
+    }
+
+    private fun buildSystemPrompt(profile: AgentProfileEntity, enabled: List<String>, summary: String?): String {
         val date = SimpleDateFormat("EEEE, dd MMMM yyyy HH:mm", Locale("id", "ID")).format(Date())
         return buildString {
             append(profile.systemPrompt.trim())
@@ -251,6 +293,9 @@ class AgentOrchestrator(
                 append("dan jangan mengarang hasil tool.")
             }
             append("\nGunakan format Markdown (heading, list, tabel, code block berbahasa) untuk jawaban yang rapi.")
+            if (!summary.isNullOrBlank()) {
+                append("\n\nRingkasan percakapan sebelumnya (pesan lama telah diringkas):\n").append(summary)
+            }
         }
     }
 

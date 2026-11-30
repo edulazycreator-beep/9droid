@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.ninedroid.app.data.model.ThemeMode
 import com.ninedroid.app.data.repository.AppSettings
 import com.ninedroid.app.di.AppContainer
+import com.ninedroid.app.system.HealthScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +31,17 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun setShowBadge(enabled: Boolean) = container.settingsRepository.update { it.copy(showRouteBadge = enabled) }
 
     fun setMaxIterations(n: Int) = container.settingsRepository.update { it.copy(maxAgentIterations = n.coerceIn(1, 25)) }
+
+    fun setHealthInterval(min: Int) {
+        container.settingsRepository.update { it.copy(healthIntervalMin = min) }
+        HealthScheduler.apply(container.appContext, min)
+    }
+
+    fun setNotifyKeyErrors(enabled: Boolean) = container.settingsRepository.update { it.copy(notifyKeyErrors = enabled) }
+
+    fun setTtsAutoRead(enabled: Boolean) = container.settingsRepository.update { it.copy(ttsAutoRead = enabled) }
+
+    fun replayOnboarding() = container.settingsRepository.update { it.copy(onboardingDone = false) }
 
     fun setTimeout(sec: Int) = container.settingsRepository.update { it.copy(requestTimeoutSec = sec.coerceIn(15, 600)) }
 

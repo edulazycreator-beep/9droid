@@ -58,6 +58,8 @@ import com.ninedroid.app.ui.components.StatusDot
 import com.ninedroid.app.ui.components.StatusLabel
 import com.ninedroid.app.ui.components.formatTokens
 import com.ninedroid.app.ui.components.pressable
+import com.ninedroid.app.domain.pricing.PricingCatalog
+import com.ninedroid.app.ui.components.Tag
 import com.ninedroid.app.ui.screens.PreviewData
 import com.ninedroid.app.ui.theme.NineColors
 import com.ninedroid.app.ui.theme.NineDroidTheme
@@ -256,7 +258,11 @@ private fun Stats(state: RouterDashboardState) {
         }
         Row {
             Stat("Cooldown", state.cooldown.toString(), Modifier.weight(1f), status = KeyStatus.COOLDOWN)
+            Stat("Biaya bulan ini", PricingCatalog.formatUsd(state.monthCostMicros), Modifier.weight(1f), caption = "estimasi")
+        }
+        Row {
             Stat("Estimasi token", formatTokens(state.totalTokens), Modifier.weight(1f))
+            Stat("Error", state.error.toString(), Modifier.weight(1f), status = KeyStatus.ERROR)
         }
     }
 }
@@ -297,7 +303,11 @@ private fun KeyItem(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            StatusLabel(k.status, remainingSec = remaining)
+            if (k.budgetExceeded(PricingCatalog.currentMonth(now))) {
+                Tag("Budget habis")
+            } else {
+                StatusLabel(k.status, remainingSec = remaining)
+            }
         }
         AnimatedVisibility(visible = expanded, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             Column(
@@ -309,6 +319,15 @@ private fun KeyItem(
                     MiniStat("Token", formatTokens(k.tokenCount))
                     MiniStat("Latensi", if (k.lastLatencyMs > 0) "${k.lastLatencyMs} ms" else "—")
                     MiniStat("HTTP", k.lastHttpCode?.toString() ?: "—")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                    val month = PricingCatalog.currentMonth(now)
+                    MiniStat(
+                        "Biaya bulan ini",
+                        PricingCatalog.formatUsd(k.costThisMonth(month)) +
+                            if (k.budgetMicros > 0) " / ${PricingCatalog.formatUsd(k.budgetMicros)}" else ""
+                    )
+                    MiniStat("Rata-rata latensi", if (k.avgLatencyMs > 0) "${k.avgLatencyMs} ms" else "—")
                 }
                 k.lastError?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText, maxLines = 3, overflow = TextOverflow.Ellipsis)

@@ -55,6 +55,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.ninedroid.app.di.LocalAppContainer
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import com.ninedroid.app.ui.screens.onboarding.OnboardingRoute
+import com.ninedroid.app.ui.screens.onboarding.OnboardingViewModel
 import com.ninedroid.app.ui.components.pressable
 import com.ninedroid.app.ui.theme.Radius
 import com.ninedroid.app.ui.screens.agents.AgentConfigRoute
@@ -86,11 +90,33 @@ enum class TopLevelTab(val route: String, val label: String, val icon: ImageVect
     SETTINGS(Routes.SETTINGS, "Settings", NineIcons.Settings)
 }
 
-/** Navigation shell edge-to-edge dengan bar navigasi pill mengambang. */
+/** Gerbang onboarding → shell utama. */
 @Composable
 fun NineDroidNavHost() {
     val container = LocalAppContainer.current
+    val settings by container.settingsRepository.settings.collectAsState()
+    val keys by container.providerRepository.keys.collectAsState(initial = null)
+    val loaded = keys != null
+    when {
+        !loaded -> Box(
+            Modifier
+                .fillMaxSize()
+                .background(NineColors.PageGround)
+        )
+        !settings.onboardingDone -> {
+            val vm: OnboardingViewModel = viewModel { OnboardingViewModel(container) }
+            OnboardingRoute(vm, onFinish = {})
+        }
+        else -> MainShell()
+    }
+}
+
+/** Navigation shell edge-to-edge dengan bar navigasi pill mengambang. */
+@Composable
+private fun MainShell() {
+    val container = LocalAppContainer.current
     val navController = rememberNavController()
+    val inbox by container.sharedInbox.payload.collectAsState()
     val backStack by navController.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     val activeTab = when {
@@ -100,6 +126,17 @@ fun NineDroidNavHost() {
     }
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val showBar = !imeVisible && route != Routes.KEY_POOL
+
+    // Konten dari share sheet / tile / widget / notifikasi.
+    LaunchedEffect(inbox) {
+        val p = inbox ?: return@LaunchedEffect
+        if (p.openRouter) {
+            navController.navigateTab(Routes.ROUTER)
+            container.sharedInbox.consume()
+        } else if (route != Routes.CHAT) {
+            navController.navigateTab(Routes.CHAT)
+        }
+    }
 
     Scaffold(
         containerColor = NineColors.PageGround,

@@ -2,7 +2,14 @@ package com.ninedroid.app.ui.screens.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.ninedroid.app.ui.components.PillSegmented
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -57,6 +64,10 @@ fun SettingsRoute(viewModel: SettingsViewModel) {
     val busy by viewModel.busy.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     var includeSecrets by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) viewModel.setNotifyKeyErrors(false)
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) viewModel.exportTo(uri, includeSecrets)
@@ -86,9 +97,30 @@ fun SettingsRoute(viewModel: SettingsViewModel) {
         onShowBadgeChange = viewModel::setShowBadge,
         onClearChats = viewModel::clearChats,
         onClearLogs = viewModel::clearLogs,
-        snackbar = snackbar
+        snackbar = snackbar,
+        extra = SettingsExtraActions(
+            onHealthInterval = viewModel::setHealthInterval,
+            onNotifyChange = { enabled ->
+                if (enabled && Build.VERSION.SDK_INT >= 33 &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                viewModel.setNotifyKeyErrors(enabled)
+            },
+            onTtsAutoChange = viewModel::setTtsAutoRead,
+            onReplayOnboarding = viewModel::replayOnboarding
+        )
     )
 }
+
+/** Aksi tambahan pengaturan (health check, notifikasi, suara, onboarding). */
+data class SettingsExtraActions(
+    val onHealthInterval: (Int) -> Unit = {},
+    val onNotifyChange: (Boolean) -> Unit = {},
+    val onTtsAutoChange: (Boolean) -> Unit = {},
+    val onReplayOnboarding: () -> Unit = {}
+)
 
 @Composable
 fun SettingsScreen(
@@ -103,7 +135,8 @@ fun SettingsScreen(
     onShowBadgeChange: (Boolean) -> Unit,
     onClearChats: () -> Unit,
     onClearLogs: () -> Unit,
-    snackbar: SnackbarHostState = remember { SnackbarHostState() }
+    snackbar: SnackbarHostState = remember { SnackbarHostState() },
+    extra: SettingsExtraActions = SettingsExtraActions()
 ) {
     var confirm by remember { mutableStateOf<Triple<String, String, () -> Unit>?>(null) }
 
@@ -139,6 +172,51 @@ fun SettingsScreen(
                     subtitle = "Provider dan alias key",
                     checked = settings.showRouteBadge,
                     onCheckedChange = onShowBadgeChange,
+                    horizontalPadding = 18.dp
+                )
+            }
+
+            SectionHeader("Router & notifikasi", Modifier.padding(top = 28.dp))
+            Group {
+                Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Health check otomatis", style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
+                    Text(
+                        "Uji semua key di latar belakang (tanpa memakan token) dan beri tahu bila ada yang gagal.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NineColors.TertiaryText
+                    )
+                    PillSegmented(
+                        options = listOf(0, 15, 60, 360),
+                        selected = listOf(0, 15, 60, 360).minByOrNull { kotlin.math.abs(it - settings.healthIntervalMin) } ?: 0,
+                        onSelect = extra.onHealthInterval,
+                        label = {
+                            when (it) {
+                                0 -> "Mati"
+                                15 -> "15 mnt"
+                                60 -> "1 jam"
+                                else -> "6 jam"
+                            }
+                        }
+                    )
+                }
+                Divider(inset = 18.dp)
+                SwitchRow(
+                    title = "Notifikasi key error",
+                    subtitle = "Saat key gagal autentikasi, kuota habis, atau health check gagal",
+                    checked = settings.notifyKeyErrors,
+                    onCheckedChange = extra.onNotifyChange,
+                    horizontalPadding = 18.dp
+                )
+            }
+
+            SectionHeader("Suara", Modifier.padding(top = 28.dp))
+            Group {
+                SwitchRow(
+                    title = "Bacakan balasan otomatis",
+                    subtitle = "Gunakan text-to-speech perangkat setelah agent selesai menjawab",
+                    checked = settings.ttsAutoRead,
+                    onCheckedChange = extra.onTtsAutoChange,
+                    leading = { IconBadge(NineIcons.Speaker) },
                     horizontalPadding = 18.dp
                 )
             }
@@ -179,6 +257,11 @@ fun SettingsScreen(
                 ActionRow(NineIcons.Pulse, "Hapus log routing", null, false) {
                     confirm = Triple("Hapus log routing?", "Riwayat fallback dan health check dihapus.", onClearLogs)
                 }
+            }
+
+            SectionHeader("Bantuan", Modifier.padding(top = 28.dp))
+            Group {
+                ActionRow(NineIcons.Agents, "Ulangi panduan awal", "Tampilkan lagi onboarding 3 langkah", false, extra.onReplayOnboarding)
             }
 
             Text(

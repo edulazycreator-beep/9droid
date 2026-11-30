@@ -3,6 +3,11 @@ package com.ninedroid.app.ui.screens
 import com.ninedroid.app.data.local.entity.AgentProfileEntity
 import com.ninedroid.app.data.local.entity.ApiKeyEntity
 import com.ninedroid.app.data.local.entity.ChatSessionEntity
+import com.ninedroid.app.data.local.entity.CustomToolEntity
+import com.ninedroid.app.data.local.entity.McpServerEntity
+import com.ninedroid.app.data.repository.McpToolInfo
+import com.ninedroid.app.data.repository.ToolJson
+import com.ninedroid.app.data.repository.ToolParam
 import com.ninedroid.app.data.local.entity.MessageEntity
 import com.ninedroid.app.data.local.entity.ProviderEntity
 import com.ninedroid.app.data.local.entity.RouterGroupEntity
@@ -207,5 +212,36 @@ object PreviewData {
         providerNames = providers.associate { it.id to it.name }
     )
 
-    val agentState = AgentConfigState(agents = agents, groups = groups, tools = tools)
+    val customTools = listOf(
+        CustomToolEntity(
+            id = "t1", name = "cek_cuaca", description = "Cuaca terkini berdasarkan nama kota",
+            method = "GET", urlTemplate = "https://api.example.com/weather?city={{city}}&units=metric",
+            headersTemplate = "Accept: application/json",
+            paramsJson = ToolJson.encodeParams(listOf(ToolParam("city", "Nama kota, mis. Bandar Seri Begawan")))
+        ),
+        CustomToolEntity(
+            id = "t2", name = "buat_tiket", description = "Membuat tiket support baru",
+            method = "POST", urlTemplate = "https://helpdesk.example.com/api/tickets",
+            bodyTemplate = "{\"title\": \"{{title}}\", \"priority\": \"{{priority}}\"}",
+            paramsJson = ToolJson.encodeParams(listOf(ToolParam("title", "Judul tiket"), ToolParam("priority", "low/normal/high", required = false)))
+        )
+    )
+
+    val mcpServers = listOf(
+        McpServerEntity(
+            id = "m1", name = "GitHub", url = "https://api.githubcopilot.com/mcp/",
+            toolsJson = ToolJson.encodeMcpTools(
+                listOf(
+                    McpToolInfo("search_repositories", "Cari repository", readOnly = true),
+                    McpToolInfo("create_issue", "Buat issue baru")
+                )
+            ),
+            lastSyncAt = NOW - 600_000
+        ),
+        McpServerEntity(id = "m2", name = "Internal Docs", url = "https://docs.internal/mcp", lastError = "HTTP 401: Unauthorized")
+    )
+
+    val agentState = AgentConfigState(
+        agents = agents, groups = groups, tools = tools, customTools = customTools, mcpServers = mcpServers
+    )
 }

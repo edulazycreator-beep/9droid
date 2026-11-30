@@ -9,6 +9,7 @@ import com.ninedroid.app.data.local.entity.RouterGroupMemberEntity
 import com.ninedroid.app.data.local.entity.RoutingLogEntity
 import com.ninedroid.app.data.model.KeyStatus
 import com.ninedroid.app.di.AppContainer
+import com.ninedroid.app.domain.pricing.PricingCatalog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +34,8 @@ data class RouterDashboardState(
     val disabled: Int = 0,
     val totalRequests: Long = 0,
     val totalTokens: Long = 0,
+    val monthCostMicros: Long = 0,
+    val currentMonth: Int = 0,
     val testing: Boolean = false,
     val message: String? = null
 )
@@ -77,6 +80,8 @@ class RouterDashboardViewModel(private val container: AppContainer) : ViewModel(
             disabled = rows.count { it.key.status == KeyStatus.DISABLED },
             totalRequests = rows.sumOf { it.key.requestCount },
             totalTokens = rows.sumOf { it.key.tokenCount },
+            monthCostMicros = rows.sumOf { it.key.costThisMonth(PricingCatalog.currentMonth()) },
+            currentMonth = PricingCatalog.currentMonth(),
             testing = u.testing,
             message = u.message
         )

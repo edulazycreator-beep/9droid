@@ -24,7 +24,8 @@ enum class WireFormat { OPENAI, ANTHROPIC, GEMINI }
 enum class RoutingStrategy(val displayName: String, val description: String) {
     ROUND_ROBIN("Round-Robin", "Bergantian ke key berikutnya setiap request"),
     PRIORITY("Priority / Fallback", "Selalu pakai key prioritas tertinggi, pindah jika gagal"),
-    LEAST_USED("Least-Used", "Pilih key dengan pemakaian request/token terendah")
+    LEAST_USED("Least-Used", "Pilih key dengan pemakaian request/token terendah"),
+    FASTEST("Tercepat", "Pilih key dengan rata-rata latensi terendah")
 }
 
 enum class KeyStatus { ACTIVE, COOLDOWN, ERROR, DISABLED }
