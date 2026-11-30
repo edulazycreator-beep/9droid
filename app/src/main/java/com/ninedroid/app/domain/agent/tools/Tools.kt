@@ -139,6 +139,10 @@ class ToolRegistry(
                         val tool = McpTool(server, info, mcp)
                         map[tool.name] = tool
                     }
+                    // Server MCP GitHub aktif -> tool GitHub Pages ikut tersedia otomatis.
+                    if (server.url.contains("github", true) || server.name.contains("github", true)) {
+                        builtins.firstOrNull { it.name == "github_pages" }?.let { map.putIfAbsent(it.name, it) }
+                    }
                 }
         }
         return ResolvedTools(map)

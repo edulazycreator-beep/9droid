@@ -22,6 +22,7 @@ import com.ninedroid.app.system.KeyNotifier
 import com.ninedroid.app.system.SharedInbox
 import com.ninedroid.app.system.TtsController
 import com.ninedroid.app.domain.agent.tools.CalculatorTool
+import com.ninedroid.app.domain.agent.tools.GitHubPagesTool
 import com.ninedroid.app.domain.agent.tools.HttpRequestTool
 import com.ninedroid.app.domain.agent.tools.LocalNotesTool
 import com.ninedroid.app.domain.agent.tools.ToolRegistry
@@ -124,7 +125,8 @@ class AppContainer(context: Context) {
                 HttpRequestTool(okHttpClient),
                 WebFetchTool(okHttpClient),
                 CalculatorTool(),
-                LocalNotesTool(notesRepository)
+                LocalNotesTool(notesRepository),
+                GitHubPagesTool(okHttpClient, toolsRepository)
             ),
             toolsRepository,
             mcpClient,
