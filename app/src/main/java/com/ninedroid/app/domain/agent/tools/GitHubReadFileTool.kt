@@ -1,23 +1,22 @@
 package com.ninedroid.app.domain.agent.tools
 
 import com.ninedroid.app.domain.github.GitHubApi
+import com.ninedroid.app.domain.github.GitHubFiles
 import com.ninedroid.app.domain.llm.Schema
 import kotlinx.serialization.json.JsonObject
-import java.io.IOException
-import java.net.URLEncoder
 
 /**
  * Membaca file GitHub per rentang baris, supaya file besar bisa dibaca bertahap
  * tanpa terpotong batas hasil tool. Token diambil dari server MCP GitHub.
  */
-class GitHubReadFileTool(private val github: GitHubApi) : AgentTool {
+class GitHubReadFileTool(private val files: GitHubFiles) : AgentTool {
 
     override val name = NAME
     override val displayName = "Baca File GitHub (per bagian)"
     override val description =
         "Baca isi file di repo GitHub per rentang baris, lengkap dengan nomor baris dan jumlah total baris. " +
             "Pakai untuk file besar: baca baris 1–400, lalu lanjutkan dari baris berikutnya sampai selesai. " +
-            "Lebih andal daripada get_file_contents untuk file panjang."
+            "Lebih hemat & andal daripada get_file_contents. Cari dulu letaknya dengan github_grep, lalu baca bagian itu saja."
 
     override val parameters = Schema.obj(
         listOf("repo", "path"),
@@ -32,33 +31,18 @@ class GitHubReadFileTool(private val github: GitHubApi) : AgentTool {
 
     override fun targetUrl(args: JsonObject): String = GitHubApi.API
 
-    private data class CacheKey(val owner: String, val repo: String, val path: String, val ref: String)
-    private data class CacheEntry(val lines: List<String>, val at: Long)
-
-    private val cache = object : LinkedHashMap<CacheKey, CacheEntry>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, CacheEntry>?): Boolean = size > 8
-    }
-
     override suspend fun execute(args: JsonObject): String {
-        val token = github.requireToken()
-        val (ownerArg, repo) = GitHubPagesTool.parseRepo(
-            args.string("repo") ?: throw IllegalArgumentException("Parameter 'repo' wajib diisi"),
-            null
-        )
-        val owner = ownerArg ?: github.login(token)
+        val token = files.token()
+        val repo = files.resolveRepo(token, args.string("repo") ?: throw IllegalArgumentException("Parameter 'repo' wajib diisi"))
+        val owner = repo.owner
+        val repoName = repo.name
         val path = (args.string("path") ?: throw IllegalArgumentException("Parameter 'path' wajib diisi"))
             .trim().trimStart('/')
         val ref = args.string("ref")?.trim().orEmpty()
-        val key = CacheKey(owner, repo, path, ref)
-
-        val now = System.currentTimeMillis()
-        val lines = synchronized(cache) { cache[key]?.takeIf { now - it.at < CACHE_MS }?.lines }
-            ?: fetch(token, owner, repo, path, ref).also { fetched ->
-                synchronized(cache) { cache[key] = CacheEntry(fetched, now) }
-            }
+        val lines = files.lines(token, repo, path, ref)
 
         val total = lines.size
-        if (total == 0) return "$owner/$repo/$path kosong."
+        if (total == 0) return "$owner/$repoName/$path kosong."
         val start = (args.number("start_line")?.toInt() ?: 1).coerceIn(1, total)
         val requestedEnd = args.number("end_line")?.toInt() ?: (start + DEFAULT_SPAN - 1)
         var end = requestedEnd.coerceIn(start, total)
@@ -75,7 +59,7 @@ class GitHubReadFileTool(private val github: GitHubApi) : AgentTool {
         }
         val width = end.toString().length
         return buildString {
-            appendLine("$owner/$repo/$path${if (ref.isNotBlank()) " @$ref" else ""} — baris $start–$end dari $total")
+            appendLine("$owner/$repoName/$path${if (ref.isNotBlank()) " @$ref" else ""} — baris $start–$end dari $total")
             appendLine()
             for (i in start - 1 until end) {
                 append(((i + 1).toString()).padStart(width)).append(" | ").appendLine(lines[i])
@@ -90,24 +74,8 @@ class GitHubReadFileTool(private val github: GitHubApi) : AgentTool {
         }
     }
 
-    private suspend fun fetch(token: String, owner: String, repo: String, path: String, ref: String): List<String> {
-        val encodedPath = path.split('/').joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
-        val query = if (ref.isNotBlank()) "?ref=" + URLEncoder.encode(ref, "UTF-8") else ""
-        val r = github.call(token, "GET", "/repos/$owner/$repo/contents/$encodedPath$query", accept = "application/vnd.github.raw+json")
-        when (r.code) {
-            404 -> throw IOException("File $path tidak ditemukan di $owner/$repo${if (ref.isNotBlank()) " @$ref" else ""}.")
-            401 -> throw IOException("Token GitHub ditolak (401).")
-        }
-        r.requireOk("Gagal membaca file")
-        if (r.body.trimStart().startsWith("[")) {
-            throw IOException("$path adalah folder, bukan file. Pakai tool daftar isi repo untuk melihat isinya.")
-        }
-        return r.body.replace("\r\n", "\n").split('\n')
-    }
-
     companion object {
         const val NAME = "github_read_file"
         private const val DEFAULT_SPAN = 400
-        private const val CACHE_MS = 5 * 60_000L
     }
 }

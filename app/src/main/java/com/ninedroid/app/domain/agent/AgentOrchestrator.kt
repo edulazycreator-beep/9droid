@@ -134,6 +134,7 @@ class AgentOrchestrator(
             }
         }
         messages += userMessage(userInput, userAttachments, includeBinary = true)
+        val baseCount = messages.size
 
         val steps = mutableListOf<AgentStep>()
         var lastRoute: RouteInfo? = null
@@ -155,6 +156,22 @@ class AgentOrchestrator(
             var finishReason: String? = null
 
             compactOldToolResults(messages)
+            if (iteration > 1) {
+                val before = estimateChars(messages)
+                if (before > CONTEXT_COMPACT_CHARS) {
+                    val summaryCost = compactConversation(messages, baseCount, profile.lightRouterGroupId ?: groupId)
+                    if (summaryCost != null) {
+                        costMicros += summaryCost
+                        steps += AgentStep(
+                            type = StepType.ROUTING,
+                            title = "Konteks diringkas",
+                            output = "Langkah-langkah lama diringkas: ~${before / 4} → ~${estimateChars(messages) / 4} token.",
+                            iteration = iteration
+                        )
+                        listener.onStepsChanged(steps.toList())
+                    }
+                }
+            }
             val routed = router.stream(
                 groupId = groupId,
                 request = LlmRequest(
@@ -342,6 +359,61 @@ class AgentOrchestrator(
         return LlmMessage.User(full, binary)
     }
 
+    /**
+     * Ringkas iterasi lama (setelah pesan pengguna, sebelum langkah terakhir) menjadi satu ringkasan progres,
+     * seperti "compaction" pada agent coding. Mengembalikan biaya ringkasan, atau null bila tidak dilakukan.
+     */
+    private suspend fun compactConversation(messages: MutableList<LlmMessage>, baseCount: Int, groupId: String?): Long? {
+        val lastAssistant = messages.indexOfLast { it is LlmMessage.Assistant && it.toolCalls.isNotEmpty() }
+        if (lastAssistant <= baseCount + 2) return null
+        val middle = messages.subList(baseCount, lastAssistant).toList()
+        val transcript = buildString {
+            middle.forEach { m ->
+                when (m) {
+                    is LlmMessage.Assistant -> {
+                        if (m.content.isNotBlank()) append("ASISTEN: ").append(m.content.take(1_500)).append("\n")
+                        m.toolCalls.forEach { c -> append("PANGGIL ").append(c.name).append(' ').append(c.arguments.take(400)).append("\n") }
+                    }
+                    is LlmMessage.ToolResult -> append("HASIL ").append(m.toolName).append(": ").append(m.content.take(1_200)).append("\n")
+                    is LlmMessage.User -> append("SISTEM/USER: ").append(m.content.take(400)).append("\n")
+                    is LlmMessage.System -> Unit
+                }
+                append('\n')
+            }
+        }.take(60_000)
+        val out = StringBuilder()
+        val routed = runCatching {
+            router.stream(
+                groupId = groupId,
+                request = LlmRequest(
+                    messages = listOf(
+                        LlmMessage.System(
+                            "Kamu meringkas progres kerja sebuah AI agent agar ia bisa melanjutkan tanpa riwayat lengkap. " +
+                                "Tulis dalam bahasa yang sama dengan tugasnya, maksimal 250 kata, dengan bagian: " +
+                                "1) Tujuan, 2) Yang sudah dilakukan & hasil penting (nama file, nomor baris, nilai/temuan kunci, commit), " +
+                                "3) Kesalahan yang sudah dicoba & penyebabnya, 4) Langkah berikutnya. Jangan sertakan isi file panjang."
+                        ),
+                        LlmMessage.User(transcript)
+                    ),
+                    temperature = 0.2f,
+                    maxTokens = 1_200
+                ),
+                listener = object : ApiRouterEngine.Listener {
+                    override fun onAttempt(route: RouteInfo) { out.setLength(0) }
+                    override suspend fun onEvent(event: StreamEvent) {
+                        if (event is StreamEvent.TextDelta) out.append(event.text)
+                    }
+                }
+            )
+        }.getOrNull() ?: return null
+        val summary = out.toString().trim()
+        if (summary.length < 40) return null
+        middle.indices.forEach { _ -> messages.removeAt(baseCount) }
+        messages.add(baseCount, LlmMessage.Assistant("[Ringkasan progres sejauh ini]\n$summary"))
+        messages.add(baseCount + 1, LlmMessage.User("[Sistem] Riwayat langkah lama sudah diringkas di atas. Lanjutkan tugas dari langkah terakhir."))
+        return routed.costMicros
+    }
+
     private fun buildSystemPrompt(profile: AgentProfileEntity, enabled: List<String>, summary: String?): String {
         val date = SimpleDateFormat("EEEE, dd MMMM yyyy HH:mm", Locale("id", "ID")).format(Date())
         return buildString {
@@ -352,6 +424,7 @@ class AgentOrchestrator(
                 append(" Panggil tool hanya bila benar-benar diperlukan, gunakan hasilnya secara jujur, ")
                 append("dan jangan mengarang hasil tool.")
             }
+            if ("github_edit_file" in enabled) append(CODE_WORKFLOW)
             append("\nGunakan format Markdown (heading, list, tabel, code block berbahasa) untuk jawaban yang rapi.")
             if (!summary.isNullOrBlank()) {
                 append("\n\nRingkasan percakapan sebelumnya (pesan lama telah diringkas):\n").append(summary)
@@ -375,7 +448,7 @@ class AgentOrchestrator(
 private fun snapshot(steps: MutableList<AgentStep>): List<AgentStep> = synchronized(steps) { steps.toList() }
 
 /** Nama tool yang aman dijalankan bersamaan. */
-private val PARALLEL_SAFE = setOf("delegate_to_agent", "web_fetch", "calculator", "github_read_file")
+private val PARALLEL_SAFE = setOf("delegate_to_agent", "web_fetch", "calculator", "github_read_file", "github_grep")
 
 /** Menjamin dialog konfirmasi muncul satu per satu walau tool berjalan paralel. */
 private class SerialApprover(private val inner: ToolApprover) : ToolApprover {
@@ -426,3 +499,24 @@ private fun compactOldToolResults(messages: MutableList<LlmMessage>) {
         messages[i] = r.copy(content = cut)
     }
 }
+
+private const val CONTEXT_COMPACT_CHARS = 100_000
+
+private fun estimateChars(messages: List<LlmMessage>): Int = messages.sumOf { m ->
+    when (m) {
+        is LlmMessage.System -> m.content.length
+        is LlmMessage.User -> m.content.length
+        is LlmMessage.Assistant -> m.content.length + m.toolCalls.sumOf { it.arguments.length + it.name.length }
+        is LlmMessage.ToolResult -> m.content.length
+    }
+}
+
+private const val CODE_WORKFLOW = """
+
+Alur kerja kode (hemat konteks, wajib diikuti):
+1. Temukan lokasi dengan github_grep (cari nama fungsi/kelas/selector), jangan membaca seluruh repo.
+2. Baca HANYA rentang baris yang relevan dengan github_read_file (start_line/end_line).
+3. Ubah dengan github_edit_file: old_text disalin persis dari hasil baca + 2–3 baris konteks agar unik. Beberapa perubahan di satu file → pakai 'edits' dalam satu commit.
+4. Jangan menulis ulang file utuh (push_files / create_or_update_file) untuk mengubah file yang sudah ada; itu hanya untuk file baru.
+5. Bila github_edit_file gagal, perbaiki old_text berdasarkan potongan yang ditunjukkan di pesan error, jangan menyerah.
+6. Akhiri dengan ringkasan singkat: file & bagian yang diubah, commit, dan cara mengecek hasilnya."""

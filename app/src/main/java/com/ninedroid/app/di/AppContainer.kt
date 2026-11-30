@@ -29,6 +29,9 @@ import com.ninedroid.app.domain.agent.tools.CalculatorTool
 import com.ninedroid.app.domain.agent.tools.DelegateAgentTool
 import com.ninedroid.app.domain.agent.tools.GitHubPagesTool
 import com.ninedroid.app.domain.agent.tools.GitHubReadFileTool
+import com.ninedroid.app.domain.agent.tools.GitHubGrepTool
+import com.ninedroid.app.domain.agent.tools.GitHubEditFileTool
+import com.ninedroid.app.domain.github.GitHubFiles
 import com.ninedroid.app.domain.agent.tools.HttpRequestTool
 import com.ninedroid.app.domain.agent.tools.LocalNotesTool
 import com.ninedroid.app.domain.agent.tools.ToolRegistry
@@ -123,6 +126,7 @@ class AppContainer(context: Context) {
     val mcpClient: McpClient by lazy { McpClient(okHttpClient).also { it.oauth = mcpOAuth } }
     val attachmentStore: AttachmentStore by lazy { AttachmentStore(appContext) }
     val gitHubApi: GitHubApi by lazy { GitHubApi(okHttpClient, toolsRepository) }
+    val gitHubFiles: GitHubFiles by lazy { GitHubFiles(gitHubApi) }
     val gitHubBackup: GitHubBackup by lazy { GitHubBackup(gitHubApi, configTransferRepository, settingsRepository) }
 
     val summarizer: ConversationSummarizer by lazy { ConversationSummarizer(routerEngine) }
@@ -139,7 +143,9 @@ class AppContainer(context: Context) {
                 LocalNotesTool(notesRepository),
                 GitHubPagesTool(okHttpClient, toolsRepository),
                 DelegateAgentTool(agentRepository, { agentOrchestrator }),
-                GitHubReadFileTool(gitHubApi)
+                GitHubReadFileTool(gitHubFiles),
+                GitHubGrepTool(gitHubFiles),
+                GitHubEditFileTool(gitHubFiles)
             ),
             toolsRepository,
             mcpClient,

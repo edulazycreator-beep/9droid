@@ -87,7 +87,8 @@ class DelegateAgentTool(
 
         // Sub-agent tidak boleh mendelegasikan lagi.
         val subProfile = profile.copy(
-            enabledTools = profile.toolList().filterNot { it == NAME }.joinToString(",")
+            enabledTools = profile.toolList().filterNot { it == NAME }.joinToString(","),
+            systemPrompt = profile.systemPrompt.trim() + SUB_AGENT_SUFFIX
         )
         val progress = coroutineContext[ToolProgress]
         val collector = object : AgentListener {
@@ -137,7 +138,7 @@ class DelegateAgentTool(
             append("Hasil dari ${profile.emoji} ${profile.name}")
             result.route?.let { append(" (${it.providerName} · ${it.keyAlias})") }
             append(":\n\n")
-            append(result.text.ifBlank { "(tanpa teks)" })
+            append(ToolLimits.clip(result.text.ifBlank { "(tanpa teks)" }, MAX_REPORT))
             if (toolSteps.isNotEmpty()) {
                 append("\n\n— ${toolSteps.size} tool dipakai: ")
                 append(toolSteps.joinToString { s -> s.title + if (s.status == StepStatus.ERROR) " (gagal)" else "" })
@@ -148,5 +149,10 @@ class DelegateAgentTool(
     companion object {
         const val NAME = "delegate_to_agent"
         private const val MAX_DEPTH = 1
+        private const val MAX_REPORT = 3_000
+        private const val SUB_AGENT_SUFFIX =
+            "\n\nKamu bekerja sebagai sub-agent untuk agent lain. Kerjakan tugasnya sampai selesai, lalu akhiri dengan " +
+                "LAPORAN AKHIR ringkas (maksimal ±1.200 karakter) berisi: Hasil; File/bagian yang diubah (dengan nomor baris/commit); " +
+                "Masalah tersisa. Jangan menyalin isi file lengkap atau hasil tool mentah ke laporan."
     }
 }
