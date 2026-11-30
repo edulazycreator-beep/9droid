@@ -28,8 +28,15 @@ object FailureClassifier {
 
     fun classify(t: Throwable): Failure {
         if (t is LlmHttpException) {
-            val msg = LlmHttpException.extractMessage(t.body).ifBlank { "HTTP ${t.code}" }
             val lower = t.body.lowercase()
+            val isHtml = lower.trimStart().let { it.startsWith("<!doctype") || it.startsWith("<html") }
+            if (isHtml) {
+                val hint = "Server membalas halaman web (HTML), bukan API. Base URL provider kemungkinan salah — " +
+                    "pastikan mengarah ke endpoint API (biasanya diakhiri /v1), bukan alamat website."
+                val kind = if (t.code >= 500) FailureKind.SERVER else FailureKind.BAD_REQUEST
+                return Failure(kind, t.code, "HTTP ${t.code}. $hint", t.retryAfterSeconds)
+            }
+            val msg = LlmHttpException.extractMessage(t.body).ifBlank { "HTTP ${t.code}" }
             val kind = when {
                 t.code == 429 && (lower.contains("insufficient_quota") || lower.contains("quota exceeded") ||
                     lower.contains("billing")) -> FailureKind.QUOTA
@@ -43,6 +50,11 @@ object FailureClassifier {
                 else -> FailureKind.UNKNOWN
             }
             return Failure(kind, t.code, msg, t.retryAfterSeconds)
+        }
+        if (t is kotlinx.serialization.SerializationException ||
+            (t.message ?: "").let { it.contains("<!DOCTYPE", true) || it.contains("<html", true) }) {
+            return Failure(FailureKind.BAD_REQUEST, null,
+                "Respons bukan JSON/SSE yang valid. Periksa Base URL provider (biasanya diakhiri /v1).", null)
         }
         if (StreamingLlmClient.isNetworkError(t)) {
             return Failure(FailureKind.NETWORK, null, t.message ?: t.javaClass.simpleName, null)

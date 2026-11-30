@@ -23,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.IOException
@@ -180,6 +181,8 @@ class ApiRouterEngine(
             previous?.let { listener.onFallback(it, failures.lastOrNull() ?: "gagal") }
             listener.onAttempt(route)
 
+            var sameKeyRetries = 0
+            attempt@ while (true) {
             val started = System.currentTimeMillis()
             var emittedContent = false
             var prompt = 0
@@ -226,6 +229,18 @@ class ApiRouterEngine(
             } catch (e: Exception) {
                 val latency = System.currentTimeMillis() - started
                 val failure = FailureClassifier.classify(e)
+                // Server sibuk / jaringan putus & tidak ada key lain: ulangi key yang sama dengan jeda.
+                val transient = failure.kind == FailureKind.SERVER || failure.kind == FailureKind.NETWORK
+                if (transient && !emittedContent && index + 1 >= maxAttempts && sameKeyRetries < SAME_KEY_RETRIES) {
+                    sameKeyRetries++
+                    logs.log(
+                        RoutingEvent.FALLBACK,
+                        "Ulangi ${endpoint.keyAlias} ($sameKeyRetries/$SAME_KEY_RETRIES) → ${failure.kind.label}: ${failure.message}",
+                        group?.id, endpoint.keyId, endpoint.keyAlias, endpoint.providerName, failure.httpCode, latency
+                    )
+                    delay(SAME_KEY_DELAY_MS * sameKeyRetries)
+                    continue@attempt
+                }
                 val (status, until) = cooldown.decide(failure, candidate.key.failureCount, cooldownSec)
                 if (failure.penalizesKey) {
                     apiKeyDao.markFailure(endpoint.keyId, status, until, failure.message, failure.httpCode)
@@ -260,6 +275,8 @@ class ApiRouterEngine(
                     group?.id, endpoint.keyId, endpoint.keyAlias, endpoint.providerName, failure.httpCode, latency
                 )
                 previous = route
+            }
+            break@attempt
             }
         }
         throw AllRoutesFailedException(
@@ -349,5 +366,10 @@ class ApiRouterEngine(
             .filter { it.status != KeyStatus.DISABLED }
             .map { key -> async { semaphore.withPermit { testKey(key) } } }
             .awaitAll()
+    }
+
+    private companion object {
+        const val SAME_KEY_RETRIES = 2
+        const val SAME_KEY_DELAY_MS = 2000L
     }
 }

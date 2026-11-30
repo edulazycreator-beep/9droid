@@ -254,12 +254,56 @@ class McpTool(
         ToolRisk(!info.readOnly, "${server.name}: ${info.name}")
 
     override suspend fun execute(args: JsonObject): String {
-        val (text, isError) = client.callTool(server, info.name, args)
+        val (text, isError) = client.callTool(server, info.name, coerceArgs(args, parameters))
         if (isError) throw IOException(text.ifBlank { "Tool MCP mengembalikan error" })
         return text.ifBlank { "(tool selesai tanpa output teks)" }
     }
 
     companion object {
+        /**
+         * Banyak model mengirim argumen array/object sebagai string JSON (mis. "files": "[{...}]").
+         * Server MCP memvalidasi ketat, jadi string seperti itu di-parse ulang sesuai schema.
+         */
+        fun coerceArgs(args: JsonObject, schema: JsonObject): JsonObject {
+            val props = schema["properties"] as? JsonObject ?: return args
+            return JsonObject(args.mapValues { (key, value) ->
+                val prop = props[key] as? JsonObject ?: return@mapValues value
+                coerceValue(value, prop)
+            })
+        }
+
+        private fun schemaType(schema: JsonObject): String? = when (val t = schema["type"]) {
+            is JsonPrimitive -> t.contentOrNull
+            is JsonArray -> t.firstOrNull { (it as? JsonPrimitive)?.contentOrNull != "null" }
+                ?.let { (it as? JsonPrimitive)?.contentOrNull }
+            else -> null
+        }
+
+        private fun coerceValue(value: JsonElement, schema: JsonObject): JsonElement {
+            val type = schemaType(schema)
+            var v = value
+            if (v is JsonPrimitive && v.isString && (type == "array" || type == "object")) {
+                val raw = v.content.trim()
+                v = runCatching { LlmJson.parseToJsonElement(raw) }.getOrNull() ?: return value
+            }
+            if (v is JsonPrimitive && v.isString) {
+                when (type) {
+                    "integer" -> v.content.trim().toLongOrNull()?.let { return JsonPrimitive(it) }
+                    "number" -> v.content.trim().toDoubleOrNull()?.let { return JsonPrimitive(it) }
+                    "boolean" -> v.content.trim().lowercase().toBooleanStrictOrNull()?.let { return JsonPrimitive(it) }
+                }
+            }
+            return when {
+                type == "array" && v is JsonObject -> JsonArray(listOf(v))
+                type == "array" && v is JsonArray -> {
+                    val items = schema["items"] as? JsonObject
+                    if (items == null) v else JsonArray(v.map { coerceValue(it, items) })
+                }
+                type == "object" && v is JsonObject -> coerceArgs(v, schema)
+                else -> v
+            }
+        }
+
         fun exposedName(serverName: String, toolName: String): String {
             val slug = serverName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(16).ifBlank { "mcp" }
             val tool = toolName.replace(Regex("[^a-zA-Z0-9_-]"), "_")
