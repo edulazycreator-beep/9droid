@@ -5,6 +5,7 @@ import com.ninedroid.app.data.local.entity.MessageEntity
 import com.ninedroid.app.data.model.MessageRole
 import com.ninedroid.app.data.repository.SettingsRepository
 import com.ninedroid.app.domain.agent.tools.ToolApprover
+import com.ninedroid.app.domain.agent.tools.ToolLimits
 import com.ninedroid.app.domain.agent.tools.ToolPolicy
 import com.ninedroid.app.domain.agent.tools.ToolRegistry
 import com.ninedroid.app.domain.attachments.Attachment
@@ -93,6 +94,7 @@ class AgentOrchestrator(
         summary: String? = null,
         approver: ToolApprover? = null
     ): AgentResult {
+        ToolLimits.maxOutput = (settings.current.toolOutputK.coerceIn(4, 200)) * 1000
         val resolved = tools.resolve(profile.toolList())
         val toolSpecs = resolved.specs()
         val policy = ToolPolicy(profile.domainList(), profile.confirmRiskyTools, approver)
@@ -128,7 +130,7 @@ class AgentOrchestrator(
         var completionTokens = 0
         var costMicros = 0L
         var finalText = ""
-        val globalCap = settings.current.maxAgentIterations.coerceIn(1, 25)
+        val globalCap = settings.current.maxAgentIterations.coerceIn(1, 50)
         val maxIter = profile.maxIterations.coerceIn(1, globalCap)
         var iteration = 0
 

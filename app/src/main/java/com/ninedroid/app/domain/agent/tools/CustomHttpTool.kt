@@ -87,7 +87,7 @@ class CustomHttpTool(
             buildString {
                 appendLine("HTTP ${resp.code} ${resp.message}".trim())
                 appendLine()
-                append(if (text.length > 6000) text.take(6000) + "\n…[dipotong]" else text)
+                append(ToolLimits.clip(text, ToolLimits.maxOutput - 500))
             }
         }
     }

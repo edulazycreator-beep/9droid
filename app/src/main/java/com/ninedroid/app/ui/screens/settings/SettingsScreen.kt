@@ -115,7 +115,8 @@ fun SettingsRoute(viewModel: SettingsViewModel) {
             onBackupRepoChange = viewModel::setBackupRepo,
             onAutoBackupChange = viewModel::setAutoBackup,
             onBackupNow = viewModel::backupToGitHub,
-            onRestore = viewModel::restoreFromGitHub
+            onRestore = viewModel::restoreFromGitHub,
+            onToolOutputChange = viewModel::setToolOutputK
         )
     )
 }
@@ -130,7 +131,8 @@ data class SettingsExtraActions(
     val onBackupRepoChange: (String) -> Unit = {},
     val onAutoBackupChange: (Boolean) -> Unit = {},
     val onBackupNow: () -> Unit = {},
-    val onRestore: () -> Unit = {}
+    val onRestore: () -> Unit = {},
+    val onToolOutputChange: (Int) -> Unit = {}
 )
 
 @Composable
@@ -168,8 +170,14 @@ fun SettingsScreen(
             Group {
                 StepperRow(
                     "Batas iterasi", "Berlaku untuk semua agent",
-                    settings.maxAgentIterations.toFloat(), { onMaxIterationsChange(it.toInt()) }, 1f..25f, 1f,
+                    settings.maxAgentIterations.toFloat(), { onMaxIterationsChange(it.toInt()) }, 1f..50f, 1f,
                     horizontalPadding = 18.dp
+                )
+                Divider(inset = 18.dp)
+                StepperRow(
+                    "Batas hasil tool", "Isi file/halaman yang dibaca agent. Lebih besar = lebih lengkap, tapi lebih boros token",
+                    settings.toolOutputK.toFloat(), { extra.onToolOutputChange(it.toInt()) }, 8f..128f, 8f,
+                    format = { "${it.toInt()}k karakter" }, horizontalPadding = 18.dp
                 )
                 Divider(inset = 18.dp)
                 StepperRow(

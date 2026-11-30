@@ -31,7 +31,9 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setShowBadge(enabled: Boolean) = container.settingsRepository.update { it.copy(showRouteBadge = enabled) }
 
-    fun setMaxIterations(n: Int) = container.settingsRepository.update { it.copy(maxAgentIterations = n.coerceIn(1, 25)) }
+    fun setMaxIterations(n: Int) = container.settingsRepository.update { it.copy(maxAgentIterations = n.coerceIn(1, 50)) }
+
+    fun setToolOutputK(k: Int) = container.settingsRepository.update { it.copy(toolOutputK = k.coerceIn(8, 128)) }
 
     fun setHealthInterval(min: Int) {
         container.settingsRepository.update { it.copy(healthIntervalMin = min) }

@@ -54,6 +54,17 @@ interface ToolApprover {
 }
 
 /** Kebijakan eksekusi per agent. */
+/** Batas ukuran hasil tool; diperbarui dari pengaturan setiap run agent. */
+object ToolLimits {
+    @Volatile
+    var maxOutput: Int = 32_000
+
+    fun clip(text: String, limit: Int = maxOutput): String =
+        if (text.length <= limit) text
+        else text.take(limit) + "\n…[dipotong: ${text.length - limit} dari ${text.length} karakter tidak ditampilkan. " +
+            "Naikkan 'Batas hasil tool' di Settings, atau minta bagian yang lebih spesifik.]"
+}
+
 data class ToolPolicy(
     val allowedDomains: List<String> = emptyList(),
     val confirmRisky: Boolean = true,
@@ -95,7 +106,7 @@ class ResolvedTools(val tools: Map<String, AgentTool>) {
             }
             val depth = (coroutineContext[AgentRunContext]?.depth ?: 0) + 1
             val out = withContext(AgentRunContext(policy.approver, depth)) { tool.execute(args) }
-            ToolExecResult(out.take(MAX_OUTPUT), false, System.currentTimeMillis() - started)
+            ToolExecResult(ToolLimits.clip(out), false, System.currentTimeMillis() - started)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -223,7 +234,7 @@ class HttpRequestTool(baseClient: OkHttpClient) : AgentTool {
                 appendLine("HTTP ${resp.code} ${resp.message}".trim())
                 if (headerLines.isNotBlank()) appendLine(headerLines)
                 appendLine()
-                append(if (body.length > 6000) body.take(6000) + "\n…[dipotong ${body.length - 6000} karakter]" else body)
+                append(ToolLimits.clip(body, ToolLimits.maxOutput - 500))
             }
         }
     }
@@ -259,14 +270,14 @@ class WebFetchTool(baseClient: OkHttpClient) : AgentTool {
     override val parameters = Schema.obj(
         listOf("url"),
         "url" to Schema.string("URL halaman (http/https)"),
-        "max_chars" to Schema.number("Jumlah karakter maksimum hasil, default 5000")
+        "max_chars" to Schema.number("Jumlah karakter maksimum hasil, default 12000")
     )
 
     override fun targetUrl(args: JsonObject): String? = args.string("url")
 
     override suspend fun execute(args: JsonObject): String = withContext(Dispatchers.IO) {
         val url = requireHttpUrl(args.string("url") ?: throw IllegalArgumentException("Parameter url wajib"))
-        val maxChars = (args.number("max_chars")?.toInt() ?: 5000).coerceIn(200, 7500)
+        val maxChars = (args.number("max_chars")?.toInt() ?: 12_000).coerceIn(200, ToolLimits.maxOutput - 500)
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) 9droid/1.0")

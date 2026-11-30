@@ -25,7 +25,9 @@ data class AppSettings(
     val backupRepo: String = "9droid-backup",
     val autoBackup: Boolean = false,
     val lastBackupAt: Long = 0L,
-    val plannerSeeded: Boolean = false
+    val plannerSeeded: Boolean = false,
+    /** Batas panjang hasil tool yang dikirim ke model, dalam ribuan karakter. */
+    val toolOutputK: Int = 32
 )
 
 class SettingsRepository(context: Context) {
@@ -52,7 +54,8 @@ class SettingsRepository(context: Context) {
         backupRepo = prefs.getString(K_BACKUP_REPO, "9droid-backup") ?: "9droid-backup",
         autoBackup = prefs.getBoolean(K_AUTO_BACKUP, false),
         lastBackupAt = prefs.getLong(K_LAST_BACKUP, 0L),
-        plannerSeeded = prefs.getBoolean(K_PLANNER, false)
+        plannerSeeded = prefs.getBoolean(K_PLANNER, false),
+        toolOutputK = prefs.getInt(K_TOOL_OUT, 32)
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -73,6 +76,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_AUTO_BACKUP, next.autoBackup)
             .putLong(K_LAST_BACKUP, next.lastBackupAt)
             .putBoolean(K_PLANNER, next.plannerSeeded)
+            .putInt(K_TOOL_OUT, next.toolOutputK)
             .apply()
         _settings.value = next
     }
@@ -93,5 +97,6 @@ class SettingsRepository(context: Context) {
         private const val K_AUTO_BACKUP = "auto_backup"
         private const val K_LAST_BACKUP = "last_backup_at"
         private const val K_PLANNER = "planner_seeded"
+        private const val K_TOOL_OUT = "tool_output_k"
     }
 }
