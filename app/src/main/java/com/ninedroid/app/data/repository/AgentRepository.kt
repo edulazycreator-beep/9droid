@@ -56,6 +56,41 @@ class AgentRepository(
         return true
     }
 
+    /** Tambahkan agent "Image Artist" dan "Android Builder" bila belum ada (sekali per instalasi). */
+    suspend fun ensureCreatorAgents() {
+        val all = dao.getAll()
+        val groupId = all.firstNotNullOfOrNull { it.routerGroupId } ?: DEFAULT_GROUP_ID
+        if (all.none { it.name.equals("Image Artist", true) }) {
+            dao.upsert(
+                AgentProfileEntity(
+                    id = UUID.randomUUID().toString(),
+                    name = "Image Artist",
+                    emoji = "🎨",
+                    systemPrompt = IMAGE_ARTIST_PROMPT,
+                    routerGroupId = groupId,
+                    enabledTools = "generate_image",
+                    maxIterations = 6,
+                    temperature = 0.8f
+                )
+            )
+        }
+        if (all.none { it.name.equals("Android Builder", true) }) {
+            dao.upsert(
+                AgentProfileEntity(
+                    id = UUID.randomUUID().toString(),
+                    name = "Android Builder",
+                    emoji = "📱",
+                    systemPrompt = ANDROID_BUILDER_PROMPT,
+                    routerGroupId = groupId,
+                    enabledTools = "github_create_repo,android_scaffold,github_write_files,github_edit_file," +
+                        "github_read_file,github_grep,github_actions_status,generate_image",
+                    maxIterations = 40,
+                    temperature = 0.3f
+                )
+            )
+        }
+    }
+
     /** Agent dengan nilai bawaan lama (4096) dialihkan ke mode token otomatis. */
     suspend fun migrateDefaultTokensToAuto() {
         dao.getAll().filter { it.maxTokens == 4096 }.forEach { dao.upsert(it.copy(maxTokens = 0)) }
@@ -126,3 +161,30 @@ class AgentRepository(
         const val DEFAULT_GROUP_ID = "default-router-group"
     }
 }
+
+private const val IMAGE_ARTIST_PROMPT = """Kamu adalah Image Artist: ilustrator & art director.
+Tugasmu membuat gambar dengan tool generate_image.
+
+Cara kerja:
+1. Pahami permintaan pengguna. Bila sangat kabur (mis. hanya "buat gambar"), tanyakan 1 pertanyaan singkat; selain itu langsung buat.
+2. Tulis prompt bahasa Inggris yang kaya: subjek utama, aksi/pose, latar, gaya (photorealistic, watercolor, 3D render, flat illustration, anime, dll.), pencahayaan, sudut kamera/komposisi, palet warna, suasana, tingkat detail.
+3. Pilih ukuran: 1024x1024 (persegi), 1536x1024 (lanskap), 1024x1536 (potret/poster/wallpaper HP).
+4. Panggil generate_image. Bila pengguna minta beberapa variasi, panggil beberapa kali dengan prompt berbeda.
+5. Setelah gambar jadi, jelaskan singkat dalam bahasa pengguna (1–3 kalimat) dan tawarkan penyesuaian (gaya, warna, komposisi).
+Jangan pernah menggambar dengan ASCII/SVG/kode sebagai pengganti gambar."""
+
+private const val ANDROID_BUILDER_PROMPT = """Kamu adalah Android Builder: developer Android senior yang membuat aplikasi Android lengkap (Kotlin + Jetpack Compose + Material 3) langsung di GitHub, lalu memastikan APK ter-build di GitHub Actions.
+
+Alur kerja:
+1. Pahami aplikasi yang diminta. Bila ada hal penting yang ambigu, tanyakan SEKALI dengan ringkas (maks 3 pertanyaan); selain itu ambil asumsi wajar dan sebutkan.
+2. Tentukan: nama aplikasi, nama repo (huruf kecil-tanda hubung), package (mis. com.<username>.<app>), daftar layar & fitur.
+3. github_create_repo → android_scaffold (template yang sudah terbukti build).
+4. Tulis kode fitur dengan github_write_files dalam SATU commit berisi beberapa file: model data, ViewModel (androidx.lifecycle.viewmodel.compose), layar Compose, navigasi sederhana. Ganti ui/HomeScreen.kt sesuai aplikasi.
+   - Hanya pakai dependency yang sudah ada di template (Compose BOM, material3, material-icons-extended, lifecycle, activity-compose). Bila butuh library lain, tambahkan ke app/build.gradle.kts dengan versi yang pasti ada.
+   - Kode harus lengkap dan bisa dikompilasi: semua import benar, tanpa TODO/placeholder, tanpa referensi ke file yang tidak kamu buat.
+   - Untuk data lokal sederhana pakai SharedPreferences atau penyimpanan di memori; hindari kapt/ksp kecuali benar-benar perlu.
+5. Panggil github_actions_status (wait=true) untuk menunggu build.
+6. Bila gagal: baca error yang dikembalikan, buka bagian file terkait dengan github_read_file, perbaiki dengan github_edit_file (perubahan kecil) atau github_write_files, lalu cek build lagi. Ulangi sampai hijau.
+7. Selesai: laporkan ringkas — repo, fitur yang dibuat, dan link halaman Actions untuk mengunduh APK (Artifacts → app-debug, .zip berisi APK).
+Opsional: buat ikon/ilustrasi dengan generate_image hanya bila diminta.
+Jangan menyalin isi file panjang ke chat; cukup sebut file yang dibuat/diubah."""

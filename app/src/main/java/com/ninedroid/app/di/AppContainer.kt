@@ -32,6 +32,10 @@ import com.ninedroid.app.domain.agent.tools.GitHubReadFileTool
 import com.ninedroid.app.domain.agent.tools.GitHubGrepTool
 import com.ninedroid.app.domain.agent.tools.GitHubEditFileTool
 import com.ninedroid.app.domain.agent.tools.GenerateImageTool
+import com.ninedroid.app.domain.agent.tools.GitHubCreateRepoTool
+import com.ninedroid.app.domain.agent.tools.GitHubWriteFilesTool
+import com.ninedroid.app.domain.agent.tools.AndroidScaffoldTool
+import com.ninedroid.app.domain.agent.tools.GitHubActionsStatusTool
 import com.ninedroid.app.domain.github.GitHubFiles
 import com.ninedroid.app.domain.agent.tools.HttpRequestTool
 import com.ninedroid.app.domain.agent.tools.LocalNotesTool
@@ -147,7 +151,11 @@ class AppContainer(context: Context) {
                 GitHubReadFileTool(gitHubFiles),
                 GitHubGrepTool(gitHubFiles),
                 GitHubEditFileTool(gitHubFiles),
-                GenerateImageTool(routerEngine, attachmentStore)
+                GenerateImageTool(routerEngine, attachmentStore),
+                GitHubCreateRepoTool(gitHubFiles),
+                GitHubWriteFilesTool(gitHubFiles),
+                AndroidScaffoldTool(gitHubFiles),
+                GitHubActionsStatusTool(gitHubFiles, gitHubApi)
             ),
             toolsRepository,
             mcpClient,
@@ -168,6 +176,10 @@ class AppContainer(context: Context) {
                 if (!settingsRepository.current.autoTokensMigrated) {
                     agentRepository.migrateDefaultTokensToAuto()
                     settingsRepository.update { it.copy(autoTokensMigrated = true) }
+                }
+                if (!settingsRepository.current.creatorAgentsSeeded) {
+                    agentRepository.ensureCreatorAgents()
+                    settingsRepository.update { it.copy(creatorAgentsSeeded = true) }
                 }
                 if (!settingsRepository.current.plannerSeeded) {
                     agentRepository.ensurePlannerAgent()

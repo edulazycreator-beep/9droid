@@ -28,7 +28,8 @@ data class AppSettings(
     val plannerSeeded: Boolean = false,
     /** Batas panjang hasil tool yang dikirim ke model, dalam ribuan karakter. */
     val toolOutputK: Int = 32,
-    val autoTokensMigrated: Boolean = false
+    val autoTokensMigrated: Boolean = false,
+    val creatorAgentsSeeded: Boolean = false
 )
 
 class SettingsRepository(context: Context) {
@@ -57,7 +58,8 @@ class SettingsRepository(context: Context) {
         lastBackupAt = prefs.getLong(K_LAST_BACKUP, 0L),
         plannerSeeded = prefs.getBoolean(K_PLANNER, false),
         toolOutputK = prefs.getInt(K_TOOL_OUT, 32),
-        autoTokensMigrated = prefs.getBoolean(K_AUTO_TOK, false)
+        autoTokensMigrated = prefs.getBoolean(K_AUTO_TOK, false),
+        creatorAgentsSeeded = prefs.getBoolean(K_CREATORS, false)
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -80,6 +82,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_PLANNER, next.plannerSeeded)
             .putInt(K_TOOL_OUT, next.toolOutputK)
             .putBoolean(K_AUTO_TOK, next.autoTokensMigrated)
+            .putBoolean(K_CREATORS, next.creatorAgentsSeeded)
             .apply()
         _settings.value = next
     }
@@ -102,5 +105,6 @@ class SettingsRepository(context: Context) {
         private const val K_PLANNER = "planner_seeded"
         private const val K_TOOL_OUT = "tool_output_k"
         private const val K_AUTO_TOK = "auto_tokens_migrated"
+        private const val K_CREATORS = "creator_agents_seeded"
     }
 }

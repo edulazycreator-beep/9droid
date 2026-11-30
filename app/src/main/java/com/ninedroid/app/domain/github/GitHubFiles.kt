@@ -114,6 +114,83 @@ class GitHubFiles(private val github: GitHubApi) {
         return commit?.str("sha")?.take(7) ?: "?"
     }
 
+    /**
+     * Tulis banyak file sekaligus sebagai SATU commit (Git Data API).
+     * Mengembalikan SHA commit pendek.
+     */
+    suspend fun writeFiles(token: String, repo: Repo, branch: String, files: Map<String, String>, message: String): String {
+        require(files.isNotEmpty()) { "Tidak ada file untuk ditulis" }
+        val ref = github.call(token, "GET", "/repos/$repo/git/ref/heads/${enc(branch)}")
+        if (ref.code == 404 || ref.code == 409) {
+            // Repo kosong / branch belum ada: tulis satu per satu lewat Contents API.
+            var last = "?"
+            files.forEach { (path, text) -> last = put(token, repo, path, branch, text, getForEdit(token, repo, path, branch)?.sha, message) }
+            return last
+        }
+        ref.requireOk("Gagal membaca branch $branch")
+        val headSha = (ref.json()["object"] as? JsonObject)?.str("sha") ?: throw IOException("SHA branch tidak ditemukan")
+        val commit = github.call(token, "GET", "/repos/$repo/git/commits/$headSha")
+        commit.requireOk("Gagal membaca commit")
+        val baseTree = (commit.json()["tree"] as? JsonObject)?.str("sha") ?: throw IOException("Tree tidak ditemukan")
+
+        val treeBody = buildJsonObject {
+            put("base_tree", baseTree)
+            put("tree", kotlinx.serialization.json.JsonArray(files.map { (path, text) ->
+                buildJsonObject {
+                    put("path", path.trim().trimStart('/'))
+                    put("mode", if (path.endsWith("gradlew") || path.endsWith(".sh")) "100755" else "100644")
+                    put("type", "blob")
+                    put("content", text)
+                }
+            }))
+        }
+        val tree = github.call(token, "POST", "/repos/$repo/git/trees", treeBody.toString())
+        if (tree.code == 403 || tree.code == 404) {
+            throw IOException("Tidak bisa menulis ke $repo (HTTP ${tree.code}). Token butuh izin 'Contents: Read and write'" +
+                if (files.keys.any { it.startsWith(".github/workflows") }) " dan 'Workflows: Read and write'." else ".")
+        }
+        tree.requireOk("Gagal membuat tree")
+        val treeSha = tree.json().str("sha") ?: throw IOException("Tree tanpa SHA")
+        val newCommit = github.call(token, "POST", "/repos/$repo/git/commits", buildJsonObject {
+            put("message", message)
+            put("tree", treeSha)
+            put("parents", kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive(headSha))))
+        }.toString())
+        newCommit.requireOk("Gagal membuat commit")
+        val newSha = newCommit.json().str("sha") ?: throw IOException("Commit tanpa SHA")
+        val update = github.call(token, "PATCH", "/repos/$repo/git/refs/heads/${enc(branch)}", buildJsonObject {
+            put("sha", newSha)
+        }.toString())
+        if (update.code == 422 && files.keys.any { it.startsWith(".github/workflows") }) {
+            throw IOException("GitHub menolak mengubah file workflow. Beri token izin 'Workflows: Read and write'.")
+        }
+        update.requireOk("Gagal memperbarui branch")
+        files.keys.forEach { invalidate(repo, it.trim().trimStart('/')) }
+        return newSha.take(7)
+    }
+
+    /** Buat repo baru milik pemilik token (dengan commit awal). */
+    suspend fun createRepo(token: String, name: String, description: String, isPrivate: Boolean): Repo {
+        val body = buildJsonObject {
+            put("name", name)
+            put("description", description)
+            put("private", isPrivate)
+            put("auto_init", true)
+        }
+        val r = github.call(token, "POST", "/user/repos", body.toString())
+        if (r.code == 422 && r.body.contains("already exists", true)) {
+            return resolveRepo(token, name)
+        }
+        if (r.code == 403 || r.code == 404) {
+            throw IOException("Tidak bisa membuat repo (HTTP ${r.code}). Beri token izin 'Administration: Read and write' " +
+                "untuk semua repo, atau buat repo '$name' manual lalu lanjutkan.")
+        }
+        r.requireOk("Gagal membuat repo")
+        val full = r.json().str("full_name") ?: throw IOException("Respons tanpa full_name")
+        val (o, n) = full.split('/', limit = 2)
+        return Repo(o, n)
+    }
+
     fun invalidate(repo: Repo, path: String) {
         synchronized(cache) { cache.keys.removeAll { it.repo == repo && it.path == path } }
     }
