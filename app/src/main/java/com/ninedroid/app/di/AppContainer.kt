@@ -31,6 +31,7 @@ import com.ninedroid.app.domain.agent.tools.GitHubPagesTool
 import com.ninedroid.app.domain.agent.tools.GitHubReadFileTool
 import com.ninedroid.app.domain.agent.tools.GitHubGrepTool
 import com.ninedroid.app.domain.agent.tools.GitHubEditFileTool
+import com.ninedroid.app.domain.agent.tools.GenerateImageTool
 import com.ninedroid.app.domain.github.GitHubFiles
 import com.ninedroid.app.domain.agent.tools.HttpRequestTool
 import com.ninedroid.app.domain.agent.tools.LocalNotesTool
@@ -145,11 +146,13 @@ class AppContainer(context: Context) {
                 DelegateAgentTool(agentRepository, { agentOrchestrator }),
                 GitHubReadFileTool(gitHubFiles),
                 GitHubGrepTool(gitHubFiles),
-                GitHubEditFileTool(gitHubFiles)
+                GitHubEditFileTool(gitHubFiles),
+                GenerateImageTool(routerEngine, attachmentStore)
             ),
             toolsRepository,
             mcpClient,
-            okHttpClient
+            okHttpClient,
+            imageAvailable = { routerEngine.hasImageModel() }
         )
     }
 

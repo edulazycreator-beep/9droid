@@ -8,6 +8,8 @@ import com.ninedroid.app.domain.agent.tools.ApprovalRequest
 import com.ninedroid.app.domain.agent.tools.ToolApprover
 import com.ninedroid.app.domain.agent.tools.ToolExecResult
 import com.ninedroid.app.domain.agent.tools.ToolProgress
+import com.ninedroid.app.domain.agent.tools.RunArtifacts
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -74,7 +76,9 @@ data class AgentResult(
     val completionTokens: Int,
     val iterations: Int,
     val costMicros: Long = 0L,
-    val usedLightRoute: Boolean = false
+    val usedLightRoute: Boolean = false,
+    /** Gambar/berkas yang dihasilkan tool selama run (hanya di run teratas). */
+    val attachments: List<Attachment> = emptyList()
 )
 
 interface AgentListener {
@@ -135,6 +139,9 @@ class AgentOrchestrator(
         }
         messages += userMessage(userInput, userAttachments, includeBinary = true)
         val baseCount = messages.size
+        // Sub-agent memakai wadah milik agent induk agar gambar tetap sampai ke pengguna.
+        val inherited = coroutineContext[RunArtifacts]
+        val artifacts = inherited ?: RunArtifacts(profile.routerGroupId)
 
         val steps = mutableListOf<AgentStep>()
         var lastRoute: RouteInfo? = null
@@ -300,7 +307,7 @@ class AgentOrchestrator(
                     }
                     listener.onStepsChanged(snapshot(steps))
                 }
-                val result = withContext(progress) { resolved.execute(call.name, call.arguments, policy) }
+                val result = withContext(progress + artifacts) { resolved.execute(call.name, call.arguments, policy) }
                 synchronized(steps) {
                     val idx = steps.indexOfFirst { it.id == stepId }
                     if (idx >= 0) {
@@ -342,7 +349,8 @@ class AgentOrchestrator(
             completionTokens = completionTokens,
             iterations = iteration,
             costMicros = costMicros,
-            usedLightRoute = useLight
+            usedLightRoute = useLight,
+            attachments = if (inherited == null) artifacts.all() else emptyList()
         )
     }
 

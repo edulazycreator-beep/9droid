@@ -82,6 +82,15 @@ object PricingCatalog {
 
     fun isKnown(model: String): Boolean = info(model) !== fallback
 
+    private val IMAGE_MODEL = Regex(
+        "(^|[/_-])(gpt-image|dall-?e|imagen|flux|sdxl|sd3|stable-diffusion|seedream|seededit|midjourney|kolors|" +
+            "hidream|recraft|ideogram|playground-v|cogview|wanx|hunyuan-image)|[/_-]image([/_-]|\\d|$)|-image$|image-\\d",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** Model pembuat gambar (bukan model chat), mis. gpt-image-1, dall-e-3, qwen-image-3, flux. */
+    fun isImageModel(model: String): Boolean = IMAGE_MODEL.containsMatchIn(model.trim())
+
     /**
      * Token output efektif untuk request. [requested] <= 0 berarti otomatis:
      * pakai batas model (maks 32k) dan sisakan ruang untuk prompt di context window.

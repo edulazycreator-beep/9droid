@@ -106,6 +106,7 @@ import com.ninedroid.app.ui.components.SecondaryButton
 import com.ninedroid.app.ui.components.Sheet
 import com.ninedroid.app.ui.components.SoftSnackbarHost
 import com.ninedroid.app.ui.components.SoftTextField
+import com.ninedroid.app.ui.components.GeneratedImage
 import com.ninedroid.app.ui.components.StatusDot
 import com.ninedroid.app.ui.components.formatTokens
 import com.ninedroid.app.ui.components.pressable
@@ -963,6 +964,10 @@ private fun AssistantMessage(
         } else {
             SelectionContainer { MarkdownText(message.content) }
         }
+        val images = remember(message.attachmentsJson) {
+            AttachmentJson.decode(message.attachmentsJson).filter { it.kind == AttachmentKind.IMAGE }
+        }
+        images.forEach { GeneratedImage(it) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (showMeta && (message.providerName != null || message.keyAlias != null)) {
                 MetaLine(

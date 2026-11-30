@@ -531,7 +531,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     model = result.route?.model,
                     promptTokens = result.promptTokens,
                     completionTokens = result.completionTokens,
-                    costMicros = result.costMicros
+                    costMicros = result.costMicros,
+                    attachmentsJson = AttachmentJson.encode(result.attachments)
                 )
             )
             if (container.settingsRepository.current.ttsAutoRead) container.tts.speak(messageId, content)

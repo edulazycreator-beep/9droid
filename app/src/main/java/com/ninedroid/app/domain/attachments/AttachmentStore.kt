@@ -81,6 +81,20 @@ class AttachmentStore(context: Context) {
         }
     }
 
+    /** Simpan gambar hasil generate (bytes asli, tanpa kompresi ulang). */
+    suspend fun saveGenerated(bytes: ByteArray, mime: String, prompt: String): Attachment = withContext(Dispatchers.IO) {
+        val id = UUID.randomUUID().toString()
+        val ext = when (mime) {
+            "image/jpeg" -> "jpg"
+            "image/webp" -> "webp"
+            else -> "png"
+        }
+        val file = File(dir, "$id.$ext")
+        file.writeBytes(bytes)
+        val name = prompt.take(40).replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifBlank { "gambar" } + ".$ext"
+        Attachment(id, AttachmentKind.IMAGE, name, mime, file.absolutePath, file.length())
+    }
+
     private fun isTextLike(mime: String, name: String): Boolean =
         mime.startsWith("text/") || mime in setOf(
             "application/json", "application/xml", "application/javascript", "application/x-yaml",

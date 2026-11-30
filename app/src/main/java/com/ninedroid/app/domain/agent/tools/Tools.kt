@@ -137,7 +137,9 @@ class ToolRegistry(
     private val builtins: List<AgentTool>,
     private val toolsRepo: ToolsRepository,
     private val mcp: McpClient,
-    private val http: OkHttpClient
+    private val http: OkHttpClient,
+    /** True bila ada key model gambar; tool generate_image lalu aktif otomatis. */
+    private val imageAvailable: suspend () -> Boolean = { false }
 ) {
     val all: List<AgentTool> = builtins
 
@@ -145,6 +147,9 @@ class ToolRegistry(
         val map = LinkedHashMap<String, AgentTool>()
         builtins.filter { it.name in enabled }.forEach { tool ->
             map[tool.name] = if (tool is DelegateAgentTool) tool.snapshot() else tool
+        }
+        if (runCatching { imageAvailable() }.getOrDefault(false)) {
+            builtins.firstOrNull { it.name == GenerateImageTool.NAME }?.let { map.putIfAbsent(it.name, it) }
         }
         toolsRepo.getCustomTools()
             .filter { it.enabled && it.name in enabled }

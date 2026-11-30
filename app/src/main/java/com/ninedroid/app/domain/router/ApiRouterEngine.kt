@@ -85,7 +85,17 @@ class ApiRouterEngine(
     }
 
     /** Menghasilkan daftar kandidat berurutan sesuai strategi group. */
-    suspend fun orderedCandidates(groupId: String?): Pair<RouterGroupEntity?, List<Candidate>> {
+    enum class Kind { CHAT, IMAGE }
+
+    fun candidateModel(c: Candidate): String = Clean.token(
+        c.key.modelOverride?.takeIf { it.isNotBlank() }
+            ?: c.provider.defaultModel.ifBlank { c.provider.type.defaultModel }
+    )
+
+    /** Ada key model gambar (OpenAI-compatible) yang bisa dipakai? */
+    suspend fun hasImageModel(): Boolean = orderedCandidates(null, Kind.IMAGE).second.isNotEmpty()
+
+    suspend fun orderedCandidates(groupId: String?, kind: Kind = Kind.CHAT): Pair<RouterGroupEntity?, List<Candidate>> {
         val group = groupId?.let { groupDao.getById(it) }
         val providers = providerDao.getAll().filter { it.enabled }.associateBy { it.id }
         val allKeys = apiKeyDao.getAll()
@@ -129,7 +139,15 @@ class ApiRouterEngine(
         }
         // Key berstatus ERROR hanya dipakai sebagai upaya terakhir.
         val finalList = ordered + errored
-        return group to finalList.mapNotNull { k -> providers[k.providerId]?.let { Candidate(k, it) } }
+        return group to finalList
+            .mapNotNull { k -> providers[k.providerId]?.let { Candidate(k, it) } }
+            .filter { c ->
+                val image = PricingCatalog.isImageModel(candidateModel(c))
+                when (kind) {
+                    Kind.CHAT -> !image
+                    Kind.IMAGE -> image && c.provider.type.wireFormat == WireFormat.OPENAI
+                }
+            }
     }
 
     fun resolve(candidate: Candidate): ResolvedEndpoint? {
@@ -157,12 +175,19 @@ class ApiRouterEngine(
      * Fallback hanya dilakukan bila belum ada konten yang dikirim ke listener.
      */
     suspend fun stream(groupId: String?, request: LlmRequest, listener: Listener): RoutedResult {
-        val (group, candidates) = orderedCandidates(groupId)
+        val (group, groupCandidates) = orderedCandidates(groupId)
+        // Grup tanpa key chat (mis. hanya berisi model gambar): pakai key chat lain bila diizinkan.
+        val candidates = if (groupCandidates.isEmpty() && groupId != null && crossProviderFallback()) {
+            orderedCandidates(null).second
+        } else groupCandidates
         if (candidates.isEmpty()) {
             val all = apiKeyDao.getAll()
+            val imageOnly = orderedCandidates(groupId, Kind.IMAGE).second.isNotEmpty()
             val soonest = all.filter { it.status == KeyStatus.COOLDOWN }.minOfOrNull { it.cooldownUntil }
             val msg = when {
                 all.isEmpty() -> "Belum ada API Key. Tambahkan provider & key di tab Keys."
+                imageOnly -> "Router Group ini hanya berisi model gambar. Tambahkan key model chat (mis. gpt-4o-mini, " +
+                    "deepseek, gemini) untuk percakapan; model gambar otomatis dipakai lewat tool generate_image."
                 soonest != null -> {
                     val sec = ((soonest - System.currentTimeMillis()) / 1000).coerceAtLeast(1)
                     "Semua key sedang COOLDOWN. Coba lagi dalam ${sec} detik."
@@ -422,6 +447,49 @@ class ApiRouterEngine(
             null, key.id, key.alias, provider.name, result.httpCode, result.latencyMs
         )
         return result
+    }
+
+    data class GeneratedImage(val bytes: ByteArray, val mime: String, val route: RouteInfo, val revisedPrompt: String?)
+
+    /**
+     * Buat gambar lewat endpoint OpenAI-compatible /images/generations.
+     * Mencoba key model gambar di grup [groupId] dulu, lalu semua key model gambar lain.
+     */
+    suspend fun generateImage(groupId: String?, prompt: String, size: String?): GeneratedImage {
+        val inGroup = orderedCandidates(groupId, Kind.IMAGE).second
+        val all = orderedCandidates(null, Kind.IMAGE).second
+        val candidates = (inGroup + all).distinctBy { it.key.id }
+        if (candidates.isEmpty()) {
+            throw IOException(
+                "Belum ada API key untuk model gambar. Tambahkan key dengan model gambar " +
+                    "(mis. gpt-image-1, dall-e-3, qwen-image, flux) di tab Keys."
+            )
+        }
+        val errors = mutableListOf<String>()
+        for (c in candidates.take(3)) {
+            val endpoint = resolve(c) ?: continue
+            val route = RouteInfo(
+                keyId = endpoint.keyId, keyAlias = endpoint.keyAlias,
+                providerName = endpoint.providerName, model = endpoint.model, attempt = errors.size + 1
+            )
+            val started = System.currentTimeMillis()
+            try {
+                val (bytes, mime, revised) = client.generateImage(endpoint, prompt, size)
+                val latency = System.currentTimeMillis() - started
+                apiKeyDao.recordSuccess(endpoint.keyId, 0L, 0L, PricingCatalog.currentMonth(started), System.currentTimeMillis(), latency)
+                logs.log(RoutingEvent.SUCCESS, "Gambar dibuat (${bytes.size / 1024} KB)", groupId,
+                    endpoint.keyId, endpoint.keyAlias, endpoint.providerName, 200, latency)
+                return GeneratedImage(bytes, mime, route, revised)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val failure = FailureClassifier.classify(e)
+                errors += "${endpoint.keyAlias}: ${failure.message}"
+                logs.log(RoutingEvent.FALLBACK, "Gagal membuat gambar: ${failure.message}", groupId,
+                    endpoint.keyId, endpoint.keyAlias, endpoint.providerName, failure.httpCode, System.currentTimeMillis() - started)
+            }
+        }
+        throw IOException("Gagal membuat gambar:\n" + errors.joinToString("\n") { "• $it" })
     }
 
     /** Mencoba variasi Base URL umum; mengembalikan yang pertama berhasil. */

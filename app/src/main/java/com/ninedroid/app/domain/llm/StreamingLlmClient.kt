@@ -7,7 +7,16 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
 import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.sse.EventSource
@@ -94,6 +103,62 @@ class StreamingLlmClient(
         val eventSource = EventSources.createFactory(client()).newEventSource(httpRequest, listener)
         awaitClose { eventSource.cancel() }
     }.flowOn(Dispatchers.IO)
+
+    /**
+     * POST {baseUrl}/images/generations (OpenAI-compatible).
+     * Mengembalikan (bytes, mime, revised_prompt). Mendukung respons b64_json maupun url.
+     */
+    suspend fun generateImage(endpoint: ResolvedEndpoint, prompt: String, size: String?): Triple<ByteArray, String, String?> =
+        withContext(Dispatchers.IO) {
+            val body = buildJsonObject {
+                put("model", endpoint.model)
+                put("prompt", prompt)
+                put("n", 1)
+                if (!size.isNullOrBlank()) put("size", size)
+            }
+            val imageClient = baseClient.newBuilder()
+                .readTimeout(180, TimeUnit.SECONDS)
+                .callTimeout(240, TimeUnit.SECONDS)
+                .build()
+            val builder = Request.Builder()
+                .url(endpoint.baseUrl.trimEnd('/') + "/images/generations")
+                .header("Authorization", "Bearer ${endpoint.apiKey}")
+                .header("Content-Type", "application/json")
+            endpoint.headers.forEach { (k, v) -> if (k.isNotBlank()) builder.header(k, v) }
+            val req = builder.post(body.toString().toRequestBody("application/json".toMediaType())).build()
+            val text = imageClient.newCall(req).execute().use { resp ->
+                val t = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw LlmHttpException(resp.code, t, null)
+                t
+            }
+            val json = LlmJson.parseToJsonElement(text) as? JsonObject ?: throw IOException("Respons gambar tidak valid")
+            val first = (json["data"] as? JsonArray)?.firstOrNull() as? JsonObject
+                ?: throw IOException("Respons tanpa data gambar: ${text.take(200)}")
+            val revised = (first["revised_prompt"] as? JsonPrimitive)?.contentOrNull
+            val b64 = (first["b64_json"] as? JsonPrimitive)?.contentOrNull
+            val url = (first["url"] as? JsonPrimitive)?.contentOrNull
+            when {
+                !b64.isNullOrBlank() -> {
+                    val bytes = java.util.Base64.getMimeDecoder().decode(b64.substringAfter("base64,"))
+                    Triple(bytes, sniffMime(bytes), revised)
+                }
+                !url.isNullOrBlank() -> {
+                    val dl = imageClient.newCall(Request.Builder().url(url).get().build()).execute().use { r ->
+                        if (!r.isSuccessful) throw IOException("Gagal mengunduh gambar (HTTP ${r.code})")
+                        r.body?.bytes() ?: throw IOException("Gambar kosong")
+                    }
+                    Triple(dl, sniffMime(dl), revised)
+                }
+                else -> throw IOException("Respons tanpa b64_json/url")
+            }
+        }
+
+    private fun sniffMime(b: ByteArray): String = when {
+        b.size > 4 && b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte() -> "image/png"
+        b.size > 3 && b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte() -> "image/jpeg"
+        b.size > 12 && String(b, 8, 4, Charsets.US_ASCII) == "WEBP" -> "image/webp"
+        else -> "image/png"
+    }
 
     /** Health check ringan (GET /models) tanpa memakan token. */
     suspend fun testKey(endpoint: ResolvedEndpoint): Pair<Int, String> {
