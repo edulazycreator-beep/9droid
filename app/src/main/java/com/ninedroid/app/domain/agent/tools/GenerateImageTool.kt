@@ -16,6 +16,14 @@ class RunArtifacts(val groupId: String?) : AbstractCoroutineContextElement(RunAr
     private val items = mutableListOf<Attachment>()
     private val seen = mutableSetOf<String>()
 
+    /** Semua lampiran pengguna di pesan ini (untuk run_javascript, dll.). */
+    @Volatile
+    var inputFiles: List<Attachment> = emptyList()
+
+    /** ID agent yang sedang berjalan (untuk pengetahuan dokumen). */
+    @Volatile
+    var agentId: String? = null
+
     /** Gambar acuan dari pengguna (untuk edit gambar). */
     @Volatile
     var inputImages: List<Attachment> = emptyList()

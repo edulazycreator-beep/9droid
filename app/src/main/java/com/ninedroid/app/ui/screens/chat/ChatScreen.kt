@@ -108,6 +108,8 @@ import com.ninedroid.app.ui.components.SoftSnackbarHost
 import com.ninedroid.app.ui.components.SoftTextField
 import com.ninedroid.app.ui.components.GeneratedImage
 import com.ninedroid.app.system.ApkInstaller
+import com.ninedroid.app.ui.components.HtmlPreviewDialog
+import androidx.compose.ui.platform.LocalUriHandler
 import com.ninedroid.app.ui.components.StatusDot
 import com.ninedroid.app.ui.components.formatTokens
 import com.ninedroid.app.ui.components.pressable
@@ -1014,6 +1016,19 @@ private fun AssistantMessage(
         }
         images.forEach { GeneratedImage(it) }
         val run = remember(message.content) { if (message.isError) null else ApkInstaller.findRun(message.content) }
+        val site = remember(message.content) {
+            if (message.isError) null
+            else Regex("https://[\\w-]+\\.github\\.io(/[\\w./%-]*)?").findAll(message.content).lastOrNull()?.value?.trimEnd('.', ')')
+        }
+        if (site != null) {
+            val uriHandler = LocalUriHandler.current
+            var previewSite by remember { mutableStateOf(false) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton("Pratinjau", icon = NineIcons.Eye, onClick = { previewSite = true })
+                GhostButton("Buka website", onClick = { uriHandler.openUri(site) }, icon = NineIcons.Share)
+            }
+            if (previewSite) HtmlPreviewDialog(html = "", onDismiss = { previewSite = false }, url = site)
+        }
         if (run != null && (message.content.contains("BERHASIL", ignoreCase = true) || message.content.contains("APK", ignoreCase = true))) {
             val (runRepo, runId) = run
             SecondaryButton("Pasang APK", icon = NineIcons.Download, onClick = { actions.onInstallApk(runRepo, runId) })

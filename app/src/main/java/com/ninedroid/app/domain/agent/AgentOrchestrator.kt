@@ -9,6 +9,9 @@ import com.ninedroid.app.domain.agent.tools.ToolApprover
 import com.ninedroid.app.domain.agent.tools.ToolExecResult
 import com.ninedroid.app.domain.agent.tools.ToolProgress
 import com.ninedroid.app.domain.agent.tools.RunArtifacts
+import com.ninedroid.app.domain.agent.tools.AgentScope
+import com.ninedroid.app.domain.agent.tools.SearchKnowledgeTool
+import com.ninedroid.app.domain.knowledge.KnowledgeStore
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -97,7 +100,8 @@ class AgentOrchestrator(
     private val router: ApiRouterEngine,
     private val tools: ToolRegistry,
     private val settings: SettingsRepository,
-    private val attachments: AttachmentStore
+    private val attachments: AttachmentStore,
+    private val knowledge: KnowledgeStore? = null
 ) {
 
     suspend fun run(
@@ -110,7 +114,10 @@ class AgentOrchestrator(
         approver: ToolApprover? = null
     ): AgentResult {
         ToolLimits.maxOutput = (settings.current.toolOutputK.coerceIn(4, 200)) * 1000
-        val resolved = tools.resolve(profile.toolList())
+        val knowledgeDocs = knowledge?.list(profile.id).orEmpty()
+        val resolved = tools.resolve(
+            profile.toolList() + if (knowledgeDocs.isNotEmpty()) listOf(SearchKnowledgeTool.NAME) else emptyList()
+        )
         val toolSpecs = resolved.specs()
         val policy = ToolPolicy(profile.domainList(), profile.confirmRiskyTools, approver?.let { SerialApprover(it) })
         val useLight = profile.lightRouterGroupId != null &&
@@ -118,7 +125,10 @@ class AgentOrchestrator(
         val groupId = if (useLight) profile.lightRouterGroupId else profile.routerGroupId
 
         val messages = mutableListOf<LlmMessage>()
-        messages += LlmMessage.System(buildSystemPrompt(profile, resolved.tools.keys.toList(), summary))
+        val knowledgeNote = if (knowledgeDocs.isEmpty()) "" else
+            "\n\nDokumen pengetahuan milikmu: " + knowledgeDocs.joinToString { "\"${it.name}\" (${it.pages} hal.)" } +
+                ". Untuk pertanyaan yang berkaitan, cari dulu dengan search_knowledge dan kutip sumbernya [nama, hal. N]."
+        messages += LlmMessage.System(buildSystemPrompt(profile, resolved.tools.keys.toList(), summary) + knowledgeNote)
         val recent = history
             .filter { !it.isError && (it.content.isNotBlank() || it.attachmentsJson != "[]") }
             .takeLast(MAX_HISTORY)
@@ -142,6 +152,9 @@ class AgentOrchestrator(
         // Sub-agent memakai wadah milik agent induk agar gambar tetap sampai ke pengguna.
         val inherited = coroutineContext[RunArtifacts]
         val artifacts = inherited ?: RunArtifacts(profile.routerGroupId)
+        if (inherited == null) {
+            artifacts.inputFiles = userAttachments
+        }
         if (inherited == null) {
             // Gambar acuan untuk edit_image / android_set_icon: lampiran terbaru, atau gambar terakhir di riwayat.
             val current = userAttachments.filter { it.kind == AttachmentKind.IMAGE }
@@ -317,7 +330,9 @@ class AgentOrchestrator(
                     }
                     listener.onStepsChanged(snapshot(steps))
                 }
-                val result = withContext(progress + artifacts) { resolved.execute(call.name, call.arguments, policy) }
+                val result = withContext(progress + artifacts + AgentScope(profile.id)) {
+                    resolved.execute(call.name, call.arguments, policy)
+                }
                 synchronized(steps) {
                     val idx = steps.indexOfFirst { it.id == stepId }
                     if (idx >= 0) {

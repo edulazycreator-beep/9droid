@@ -40,6 +40,11 @@ import com.ninedroid.app.domain.agent.tools.AndroidScaffoldTool
 import com.ninedroid.app.domain.agent.tools.GitHubActionsStatusTool
 import com.ninedroid.app.domain.agent.tools.AndroidIconTool
 import com.ninedroid.app.domain.agent.tools.EditImageTool
+import com.ninedroid.app.domain.agent.tools.SearchKnowledgeTool
+import com.ninedroid.app.domain.agent.tools.RunJavaScriptTool
+import com.ninedroid.app.domain.agent.tools.PhoneTool
+import com.ninedroid.app.domain.agent.tools.GitHubSaveImageTool
+import com.ninedroid.app.domain.knowledge.KnowledgeStore
 import com.ninedroid.app.domain.github.GitHubFiles
 import com.ninedroid.app.domain.agent.tools.HttpRequestTool
 import com.ninedroid.app.domain.agent.tools.LocalNotesTool
@@ -136,6 +141,7 @@ class AppContainer(context: Context) {
     val attachmentStore: AttachmentStore by lazy { AttachmentStore(appContext) }
     val gitHubApi: GitHubApi by lazy { GitHubApi(okHttpClient, toolsRepository) }
     val gitHubFiles: GitHubFiles by lazy { GitHubFiles(gitHubApi) }
+    val knowledgeStore: KnowledgeStore by lazy { KnowledgeStore(appContext) }
     val projectsRepository: ProjectsRepository by lazy { ProjectsRepository(appContext) }
     val apkInstaller: ApkInstaller by lazy { ApkInstaller(appContext, gitHubApi, gitHubFiles) }
     val gitHubBackup: GitHubBackup by lazy { GitHubBackup(gitHubApi, configTransferRepository, settingsRepository) }
@@ -163,7 +169,11 @@ class AppContainer(context: Context) {
                 AndroidScaffoldTool(gitHubFiles, projectsRepository),
                 GitHubActionsStatusTool(gitHubFiles, gitHubApi),
                 AndroidIconTool(routerEngine, gitHubFiles, attachmentStore),
-                EditImageTool(routerEngine, attachmentStore)
+                EditImageTool(routerEngine, attachmentStore),
+                SearchKnowledgeTool(knowledgeStore),
+                RunJavaScriptTool(),
+                PhoneTool(appContext),
+                GitHubSaveImageTool(gitHubFiles)
             ),
             toolsRepository,
             mcpClient,
@@ -173,7 +183,7 @@ class AppContainer(context: Context) {
     }
 
     val agentOrchestrator: AgentOrchestrator by lazy {
-        AgentOrchestrator(routerEngine, toolRegistry, settingsRepository, attachmentStore)
+        AgentOrchestrator(routerEngine, toolRegistry, settingsRepository, attachmentStore, knowledgeStore)
     }
 
     /** Inisialisasi ringan: seed data default & mulai health monitor cooldown. */
@@ -192,6 +202,10 @@ class AppContainer(context: Context) {
                 if (!settingsRepository.current.creatorAgentsV2) {
                     agentRepository.upgradeCreatorAgents()
                     settingsRepository.update { it.copy(creatorAgentsV2 = true) }
+                }
+                if (!settingsRepository.current.agentsV3) {
+                    agentRepository.upgradeV3()
+                    settingsRepository.update { it.copy(agentsV3 = true) }
                 }
                 if (!settingsRepository.current.plannerSeeded) {
                     agentRepository.ensurePlannerAgent()

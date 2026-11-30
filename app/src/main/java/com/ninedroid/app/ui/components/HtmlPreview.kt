@@ -40,7 +40,7 @@ fun isPreviewableHtml(lang: String, code: String): Boolean {
 /** Pratinjau HTML layar penuh di WebView terisolasi (tanpa akses file). */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun HtmlPreviewDialog(html: String, onDismiss: () -> Unit) {
+fun HtmlPreviewDialog(html: String, onDismiss: () -> Unit, url: String? = null) {
     var desktop by remember { mutableStateOf(false) }
     Dialog(
         onDismissRequest = onDismiss,
@@ -60,7 +60,7 @@ fun HtmlPreviewDialog(html: String, onDismiss: () -> Unit) {
             ) {
                 IconCircleButton(icon = NineIcons.Close, contentDescription = "Tutup", onClick = onDismiss)
                 Text(
-                    "Pratinjau",
+                    url?.removePrefix("https://") ?: "Pratinjau",
                     style = MaterialTheme.typography.titleMedium,
                     color = NineColors.PrimaryText,
                     modifier = Modifier
@@ -96,7 +96,11 @@ fun HtmlPreviewDialog(html: String, onDismiss: () -> Unit) {
                     update = { web ->
                         web.settings.useWideViewPort = desktop
                         web.settings.loadWithOverviewMode = desktop
-                        web.loadDataWithBaseURL("https://preview.9droid.local/", html, "text/html", "UTF-8", null)
+                        if (url != null) {
+                            if (web.url == null) web.loadUrl(url)
+                        } else {
+                            web.loadDataWithBaseURL("https://preview.9droid.local/", html, "text/html", "UTF-8", null)
+                        }
                     }
                 )
             }

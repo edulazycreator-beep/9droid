@@ -32,7 +32,8 @@ data class AppSettings(
     val creatorAgentsSeeded: Boolean = false,
     /** Cakupan yang selalu diizinkan tanpa konfirmasi, mis. "github:nama-repo". */
     val allowedScopes: Set<String> = emptySet(),
-    val creatorAgentsV2: Boolean = false
+    val creatorAgentsV2: Boolean = false,
+    val agentsV3: Boolean = false
 )
 
 class SettingsRepository(context: Context) {
@@ -64,7 +65,8 @@ class SettingsRepository(context: Context) {
         autoTokensMigrated = prefs.getBoolean(K_AUTO_TOK, false),
         creatorAgentsSeeded = prefs.getBoolean(K_CREATORS, false),
         allowedScopes = prefs.getStringSet(K_SCOPES, emptySet())?.toSet() ?: emptySet(),
-        creatorAgentsV2 = prefs.getBoolean(K_CREATORS_V2, false)
+        creatorAgentsV2 = prefs.getBoolean(K_CREATORS_V2, false),
+        agentsV3 = prefs.getBoolean(K_AGENTS_V3, false)
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -90,6 +92,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_CREATORS, next.creatorAgentsSeeded)
             .putStringSet(K_SCOPES, next.allowedScopes)
             .putBoolean(K_CREATORS_V2, next.creatorAgentsV2)
+            .putBoolean(K_AGENTS_V3, next.agentsV3)
             .apply()
         _settings.value = next
     }
@@ -115,5 +118,6 @@ class SettingsRepository(context: Context) {
         private const val K_CREATORS = "creator_agents_seeded"
         private const val K_SCOPES = "allowed_scopes"
         private const val K_CREATORS_V2 = "creator_agents_v2"
+        private const val K_AGENTS_V3 = "agents_v3"
     }
 }

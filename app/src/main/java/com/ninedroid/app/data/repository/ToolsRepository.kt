@@ -65,7 +65,7 @@ class ToolsRepository(
 
     companion object {
         private val nameRegex = Regex("^[a-zA-Z][a-zA-Z0-9_]{1,47}$")
-        val RESERVED = setOf("http_request", "web_fetch", "calculator", "local_notes", "github_pages", "delegate_to_agent", "github_read_file", "github_grep", "github_edit_file", "generate_image", "github_create_repo", "github_write_files", "android_scaffold", "github_actions_status", "android_set_icon", "edit_image")
+        val RESERVED = setOf("http_request", "web_fetch", "calculator", "local_notes", "github_pages", "delegate_to_agent", "github_read_file", "github_grep", "github_edit_file", "generate_image", "github_create_repo", "github_write_files", "android_scaffold", "github_actions_status", "android_set_icon", "edit_image", "search_knowledge", "run_javascript", "phone_action", "github_save_image")
 
         fun isValidToolName(name: String): Boolean = nameRegex.matches(name) && name !in RESERVED
 

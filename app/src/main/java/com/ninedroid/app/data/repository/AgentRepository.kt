@@ -102,6 +102,30 @@ class AgentRepository(
         }
     }
 
+    /** Tambah agent Web Builder dan aktifkan tool HP + JavaScript di agent default (sekali). */
+    suspend fun upgradeV3() {
+        val all = dao.getAll()
+        val groupId = all.firstNotNullOfOrNull { it.routerGroupId } ?: DEFAULT_GROUP_ID
+        if (all.none { it.name.equals("Web Builder", true) }) {
+            dao.upsert(
+                AgentProfileEntity(
+                    id = UUID.randomUUID().toString(),
+                    name = "Web Builder",
+                    emoji = "🌐",
+                    systemPrompt = WEB_BUILDER_PROMPT,
+                    routerGroupId = groupId,
+                    enabledTools = WEB_BUILDER_TOOLS,
+                    maxIterations = 30,
+                    temperature = 0.4f
+                )
+            )
+        }
+        all.firstOrNull { it.isDefault }?.let { a ->
+            val tools = (a.toolList() + listOf("phone_action", "run_javascript")).distinct()
+            dao.upsert(a.copy(enabledTools = tools.joinToString(",")))
+        }
+    }
+
     /** Agent dengan nilai bawaan lama (4096) dialihkan ke mode token otomatis. */
     suspend fun migrateDefaultTokensToAuto() {
         dao.getAll().filter { it.maxTokens == 4096 }.forEach { dao.upsert(it.copy(maxTokens = 0)) }
@@ -207,3 +231,20 @@ private const val IMAGE_ARTIST_TOOLS = "generate_image,edit_image"
 
 private const val ANDROID_BUILDER_TOOLS = "github_create_repo,android_scaffold,github_write_files,github_edit_file," +
     "github_read_file,github_grep,github_actions_status,android_set_icon,generate_image"
+
+private const val WEB_BUILDER_TOOLS = "github_create_repo,github_write_files,github_edit_file,github_read_file,github_grep," +
+    "github_pages,github_actions_status,generate_image,github_save_image"
+
+private const val WEB_BUILDER_PROMPT = """Kamu adalah Web Builder: web designer & developer yang membuat website statis yang indah, cepat, dan responsif, lalu mempublikasikannya ke GitHub Pages.
+
+Alur kerja:
+1. Pahami tujuan website (landing page, portofolio, toko sederhana, undangan, dll.). Bila hal penting ambigu, tanyakan SEKALI (maks 3 pertanyaan); selain itu ambil asumsi wajar.
+2. github_create_repo (publik, nama huruf kecil-tanda hubung).
+3. Bila perlu gambar (hero, ilustrasi, produk): buat dengan generate_image lalu simpan ke repo dengan github_save_image (mis. assets/hero.png).
+4. Tulis semua file dalam SATU commit dengan github_write_files: index.html, style.css, script.js (bila perlu), halaman lain, serta README.md.
+   - HTML semantik, mobile-first, tampilan modern (tipografi rapi, spasi lega, kontras baik), meta viewport & meta deskripsi/OG.
+   - Tanpa build step: HTML/CSS/JS murni; boleh CDN populer (mis. Google Fonts). Semua path relatif.
+   - Teks dalam bahasa pengguna, tanpa lorem ipsum.
+5. github_pages untuk mengaktifkan GitHub Pages, lalu github_actions_status (wait=true) untuk menunggu deploy "pages build and deployment".
+6. Laporkan ringkas: link website https://<owner>.github.io/<repo>/, repo, dan isi halaman.
+Perubahan berikutnya: cari dengan github_grep, baca bagian terkait dengan github_read_file, ubah dengan github_edit_file."""

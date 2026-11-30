@@ -26,3 +26,16 @@
 -dontwarn com.google.api.client.http.**
 -dontwarn com.google.api.client.http.javanet.**
 -dontwarn org.joda.time.**
+
+# Rhino (run_javascript) — banyak refleksi.
+-keep class org.mozilla.javascript.** { *; }
+-dontwarn org.mozilla.javascript.**
+-dontwarn java.beans.**
+-dontwarn javax.lang.model.**
+-dontwarn jdk.dynalink.**
+
+# PdfBox-Android (impor dokumen pengetahuan).
+-keep class com.tom_roush.pdfbox.** { *; }
+-keep class com.tom_roush.fontbox.** { *; }
+-dontwarn com.tom_roush.**
+-dontwarn com.gemalto.jp2.**

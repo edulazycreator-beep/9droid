@@ -456,6 +456,10 @@ private fun AgentForm(
             }
         }
 
+        FormGroup("Pengetahuan (dokumen)") {
+            KnowledgeSection(initial.id)
+        }
+
         FormGroup("Keamanan") {
             Column(Modifier.background(NineColors.Surface, Radius.Panel)) {
                 SwitchRow(
