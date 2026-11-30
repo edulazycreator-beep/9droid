@@ -1,6 +1,5 @@
 package com.ninedroid.app.domain.agent.tools
 
-import com.ninedroid.app.data.repository.ProviderRepository
 import com.ninedroid.app.data.repository.ToolsRepository
 import com.ninedroid.app.domain.llm.LlmJson
 import com.ninedroid.app.domain.llm.Schema
@@ -109,21 +108,8 @@ class GitHubPagesTool(
 
     // -----------------------------------------------------------------
 
-    private suspend fun findToken(): String? {
-        val servers = toolsRepo.getMcpServers().filter { it.enabled }
-        val ordered = servers.sortedByDescending {
-            it.url.contains("githubcopilot.com", true) || it.url.contains("github", true) || it.name.contains("github", true)
-        }
-        for (server in ordered) {
-            val isGithub = server.url.contains("github", true) || server.name.contains("github", true)
-            if (!isGithub) continue
-            val auth = ProviderRepository.parseHeaderLines(server.headers)
-                .entries.firstOrNull { it.key.equals("Authorization", true) }?.value?.trim() ?: continue
-            val token = auth.removePrefix("Bearer").removePrefix("bearer").removePrefix("token").trim()
-            if (token.isNotBlank()) return token
-        }
-        return null
-    }
+    private suspend fun findToken(): String? =
+        com.ninedroid.app.domain.github.GitHubApi.findToken(toolsRepo.getMcpServers())
 
     private fun currentLogin(token: String): String {
         val r = call(token, "GET", "/user")

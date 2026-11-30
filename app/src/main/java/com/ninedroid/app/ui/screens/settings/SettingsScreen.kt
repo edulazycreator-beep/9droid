@@ -46,6 +46,7 @@ import com.ninedroid.app.ui.components.ListRow
 import com.ninedroid.app.ui.components.ScreenHeader
 import com.ninedroid.app.ui.components.SectionHeader
 import com.ninedroid.app.ui.components.SoftSnackbarHost
+import com.ninedroid.app.ui.components.SoftTextField
 import com.ninedroid.app.ui.components.StepperRow
 import com.ninedroid.app.ui.components.SwitchRow
 import com.ninedroid.app.ui.theme.NineColors
@@ -109,7 +110,12 @@ fun SettingsRoute(viewModel: SettingsViewModel) {
                 viewModel.setNotifyKeyErrors(enabled)
             },
             onTtsAutoChange = viewModel::setTtsAutoRead,
-            onReplayOnboarding = viewModel::replayOnboarding
+            onReplayOnboarding = viewModel::replayOnboarding,
+            onCrossProviderChange = viewModel::setCrossProviderFallback,
+            onBackupRepoChange = viewModel::setBackupRepo,
+            onAutoBackupChange = viewModel::setAutoBackup,
+            onBackupNow = viewModel::backupToGitHub,
+            onRestore = viewModel::restoreFromGitHub
         )
     )
 }
@@ -119,7 +125,12 @@ data class SettingsExtraActions(
     val onHealthInterval: (Int) -> Unit = {},
     val onNotifyChange: (Boolean) -> Unit = {},
     val onTtsAutoChange: (Boolean) -> Unit = {},
-    val onReplayOnboarding: () -> Unit = {}
+    val onReplayOnboarding: () -> Unit = {},
+    val onCrossProviderChange: (Boolean) -> Unit = {},
+    val onBackupRepoChange: (String) -> Unit = {},
+    val onAutoBackupChange: (Boolean) -> Unit = {},
+    val onBackupNow: () -> Unit = {},
+    val onRestore: () -> Unit = {}
 )
 
 @Composable
@@ -201,6 +212,14 @@ fun SettingsScreen(
                 }
                 Divider(inset = 18.dp)
                 SwitchRow(
+                    title = "Fallback lintas provider",
+                    subtitle = "Bila semua key grup gagal (server sibuk, limit, kuota), coba key dari provider lain",
+                    checked = settings.crossProviderFallback,
+                    onCheckedChange = extra.onCrossProviderChange,
+                    horizontalPadding = 18.dp
+                )
+                Divider(inset = 18.dp)
+                SwitchRow(
                     title = "Notifikasi key error",
                     subtitle = "Saat key gagal autentikasi, kuota habis, atau health check gagal",
                     checked = settings.notifyKeyErrors,
@@ -233,6 +252,54 @@ fun SettingsScreen(
                     checked = includeSecrets,
                     onCheckedChange = onIncludeSecretsChange,
                     leading = { IconBadge(NineIcons.Key) },
+                    horizontalPadding = 18.dp
+                )
+            }
+
+            SectionHeader("Backup GitHub", Modifier.padding(top = 28.dp))
+            Group {
+                var repoName by remember(settings.backupRepo) { mutableStateOf(settings.backupRepo) }
+                Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Simpan provider, router group, agent, tool kustom & server MCP ke repo private. " +
+                            "API key dan token tidak ikut dicadangkan. Memakai token dari server MCP GitHub.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NineColors.TertiaryText
+                    )
+                    SoftTextField(
+                        value = repoName,
+                        onValueChange = {
+                            repoName = it
+                            extra.onBackupRepoChange(it)
+                        },
+                        label = "Repo backup",
+                        placeholder = "9droid-backup atau owner/repo",
+                        monospace = true
+                    )
+                }
+                Divider(inset = 18.dp)
+                ActionRow(
+                    NineIcons.Upload, "Backup sekarang",
+                    if (settings.lastBackupAt > 0)
+                        "Terakhir ${SimpleDateFormat("d MMM yyyy, HH:mm", Locale("id")).format(Date(settings.lastBackupAt))}"
+                    else "Belum pernah",
+                    busy, extra.onBackupNow
+                )
+                Divider(inset = 68.dp)
+                ActionRow(NineIcons.Download, "Pulihkan dari GitHub", "Gabungkan backup dengan data di HP ini", false) {
+                    confirm = Triple(
+                        "Pulihkan dari GitHub?",
+                        "Konfigurasi dari backup akan menimpa item dengan ID yang sama. API key yang belum ada perlu diisi ulang.",
+                        extra.onRestore
+                    )
+                }
+                Divider(inset = 68.dp)
+                SwitchRow(
+                    title = "Backup otomatis harian",
+                    subtitle = "Berjalan di latar belakang saat ada internet",
+                    checked = settings.autoBackup,
+                    onCheckedChange = extra.onAutoBackupChange,
+                    leading = { IconBadge(NineIcons.History) },
                     horizontalPadding = 18.dp
                 )
             }
@@ -278,7 +345,7 @@ fun SettingsScreen(
         ConfirmDialog(
             title = title,
             message = message,
-            confirmLabel = "Hapus",
+            confirmLabel = if (title.startsWith("Pulihkan")) "Pulihkan" else "Hapus",
             onConfirm = {
                 action()
                 confirm = null

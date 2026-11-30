@@ -594,6 +594,9 @@ fun CodeBlock(lang: String, code: String, modifier: Modifier = Modifier) {
         }
     }
     val highlighted = remember(code, lang) { SyntaxHighlighter.highlight(code, lang) }
+    val previewable = remember(code, lang) { isPreviewableHtml(lang, code) }
+    var preview by remember { mutableStateOf(false) }
+    if (preview) HtmlPreviewDialog(html = code, onDismiss = { preview = false })
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -611,6 +614,9 @@ fun CodeBlock(lang: String, code: String, modifier: Modifier = Modifier) {
                 color = NineColors.FaintText,
                 modifier = Modifier.weight(1f)
             )
+            if (previewable) {
+                GhostButton(text = "Pratinjau", onClick = { preview = true }, icon = NineIcons.Eye)
+            }
             IconCircleButton(
                 icon = if (copied) NineIcons.Check else NineIcons.Copy,
                 contentDescription = "Salin kode",

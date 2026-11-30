@@ -64,7 +64,8 @@ private data class LocalState(
     val importing: Boolean = false,
     val approval: PendingApproval? = null,
     val searchQuery: String = "",
-    val searchHits: Set<String>? = null
+    val searchHits: Set<String>? = null,
+    val notice: String? = null
 )
 
 data class ChatUiState(
@@ -86,7 +87,10 @@ data class ChatUiState(
     val searchQuery: String = "",
     /** Sesi yang cocok dengan pencarian (judul atau isi pesan). */
     val filteredSessions: List<ChatSessionEntity> = emptyList(),
-    val speakingMessageId: String? = null
+    val speakingMessageId: String? = null,
+    /** id -> nama router group, untuk "Buat ulang dengan…". */
+    val routerGroups: Map<String, String> = emptyMap(),
+    val notice: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -150,7 +154,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             filteredSessions = if (q.isEmpty()) sessions else sessions.filter {
                 it.title.lowercase().contains(q) || st.searchHits?.contains(it.id) == true
             },
-            speakingMessageId = extra.speakingId
+            speakingMessageId = extra.speakingId,
+            routerGroups = extra.groupNames,
+            notice = st.notice
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatUiState())
 
@@ -361,6 +367,88 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun deleteMessage(id: String) {
         viewModelScope.launch { chatRepo.deleteMessage(id) }
     }
+
+    /** Hapus pesan dari indeks [keep] ke belakang; ringkasan direset bila mencakup pesan yang dihapus. */
+    private suspend fun truncateFrom(session: ChatSessionEntity, all: List<MessageEntity>, keep: Int): ChatSessionEntity {
+        all.drop(keep).forEach { chatRepo.deleteMessage(it.id) }
+        val keptUsable = all.take(keep).count { !it.isError }
+        return if (session.summarizedCount > keptUsable) {
+            chatRepo.setSummary(session.id, null, 0)
+            session.copy(summary = null, summarizedCount = 0)
+        } else session
+    }
+
+    /** Ubah pesan pengguna lalu kirim ulang; balasan setelahnya diganti. */
+    fun editAndResend(messageId: String, newText: String) {
+        val text = newText.trim()
+        if (text.isEmpty() || local.value.streaming.active) return
+        val sessionId = local.value.sessionId ?: return
+        container.tts.stop()
+        job = viewModelScope.launch {
+            val all = chatRepo.getMessages(sessionId)
+            val idx = all.indexOfFirst { it.id == messageId }
+            if (idx < 0 || all[idx].role != MessageRole.USER) return@launch
+            val original = all[idx]
+            val agent = state.value.selectedAgent ?: agentRepo.getDefault() ?: return@launch
+            val session = truncateFrom(chatRepo.getSession(sessionId) ?: return@launch, all, idx)
+            chatRepo.saveMessage(
+                MessageEntity(
+                    id = chatRepo.newId(),
+                    sessionId = sessionId,
+                    role = MessageRole.USER,
+                    content = text,
+                    attachmentsJson = original.attachmentsJson
+                )
+            )
+            runAgent(session, agent, all.take(idx), text, AttachmentJson.decode(original.attachmentsJson))
+        }
+    }
+
+    /**
+     * Buat ulang jawaban asisten. [routerGroupId] opsional untuk mencoba grup router lain
+     * (provider/key/model berbeda); null = grup bawaan agent.
+     */
+    fun regenerate(messageId: String, routerGroupId: String? = null) {
+        if (local.value.streaming.active) return
+        val sessionId = local.value.sessionId ?: return
+        container.tts.stop()
+        job = viewModelScope.launch {
+            val all = chatRepo.getMessages(sessionId)
+            val idx = all.indexOfFirst { it.id == messageId }
+            if (idx < 0) return@launch
+            val userIdx = all.take(idx + 1).indexOfLast { it.role == MessageRole.USER }
+            if (userIdx < 0) return@launch
+            val base = state.value.selectedAgent ?: agentRepo.getDefault() ?: return@launch
+            val agent = if (routerGroupId != null) base.copy(routerGroupId = routerGroupId, lightRouterGroupId = null) else base
+            val session = truncateFrom(chatRepo.getSession(sessionId) ?: return@launch, all, userIdx + 1)
+            val user = all[userIdx]
+            runAgent(session, agent, all.take(userIdx), user.content, AttachmentJson.decode(user.attachmentsJson))
+        }
+    }
+
+    /** Salin percakapan sampai pesan ini ke sesi baru, lalu buka sesi tersebut. */
+    fun branchFrom(messageId: String) {
+        if (local.value.streaming.active) return
+        val sessionId = local.value.sessionId ?: return
+        viewModelScope.launch {
+            val source = chatRepo.getSession(sessionId) ?: return@launch
+            val all = chatRepo.getMessages(sessionId)
+            val idx = all.indexOfFirst { it.id == messageId }
+            if (idx < 0) return@launch
+            val copied = all.take(idx + 1)
+            val branch = chatRepo.createSession("↳ ${source.title}".take(60), source.agentProfileId)
+            copied.forEach { m -> chatRepo.saveMessage(m.copy(id = chatRepo.newId(), sessionId = branch.id)) }
+            val usable = copied.count { !it.isError }
+            if (source.summary != null && source.summarizedCount <= usable) {
+                chatRepo.setSummary(branch.id, source.summary, source.summarizedCount)
+            }
+            sessionAllowedTools.clear()
+            local.update { it.copy(sessionId = branch.id, error = null) }
+            local.update { it.copy(notice = "Cabang baru dibuat dari pesan ini") }
+        }
+    }
+
+    fun consumeNotice() = local.update { it.copy(notice = null) }
 
     /** Ringkas pesan lama bila riwayat terlalu panjang. Mengembalikan sesi terbaru. */
     private suspend fun maybeSummarize(

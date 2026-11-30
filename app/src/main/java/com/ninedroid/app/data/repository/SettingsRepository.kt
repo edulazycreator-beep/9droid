@@ -18,7 +18,14 @@ data class AppSettings(
     val notifyKeyErrors: Boolean = true,
     val ttsAutoRead: Boolean = false,
     val onboardingDone: Boolean = false,
-    val lastAgentId: String? = null
+    val lastAgentId: String? = null,
+    /** Saat semua key grup gagal karena server/jaringan, coba key dari provider lain. */
+    val crossProviderFallback: Boolean = true,
+    /** Nama repo GitHub private untuk backup konfigurasi. */
+    val backupRepo: String = "9droid-backup",
+    val autoBackup: Boolean = false,
+    val lastBackupAt: Long = 0L,
+    val plannerSeeded: Boolean = false
 )
 
 class SettingsRepository(context: Context) {
@@ -40,7 +47,12 @@ class SettingsRepository(context: Context) {
         notifyKeyErrors = prefs.getBoolean(K_NOTIFY, true),
         ttsAutoRead = prefs.getBoolean(K_TTS, false),
         onboardingDone = prefs.getBoolean(K_ONBOARD, false),
-        lastAgentId = prefs.getString(K_LAST_AGENT, null)
+        lastAgentId = prefs.getString(K_LAST_AGENT, null),
+        crossProviderFallback = prefs.getBoolean(K_CROSS, true),
+        backupRepo = prefs.getString(K_BACKUP_REPO, "9droid-backup") ?: "9droid-backup",
+        autoBackup = prefs.getBoolean(K_AUTO_BACKUP, false),
+        lastBackupAt = prefs.getLong(K_LAST_BACKUP, 0L),
+        plannerSeeded = prefs.getBoolean(K_PLANNER, false)
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -56,6 +68,11 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_TTS, next.ttsAutoRead)
             .putBoolean(K_ONBOARD, next.onboardingDone)
             .putString(K_LAST_AGENT, next.lastAgentId)
+            .putBoolean(K_CROSS, next.crossProviderFallback)
+            .putString(K_BACKUP_REPO, next.backupRepo)
+            .putBoolean(K_AUTO_BACKUP, next.autoBackup)
+            .putLong(K_LAST_BACKUP, next.lastBackupAt)
+            .putBoolean(K_PLANNER, next.plannerSeeded)
             .apply()
         _settings.value = next
     }
@@ -71,5 +88,10 @@ class SettingsRepository(context: Context) {
         private const val K_TTS = "tts_auto_read"
         private const val K_ONBOARD = "onboarding_done"
         private const val K_LAST_AGENT = "last_agent"
+        private const val K_CROSS = "cross_provider_fallback"
+        private const val K_BACKUP_REPO = "backup_repo"
+        private const val K_AUTO_BACKUP = "auto_backup"
+        private const val K_LAST_BACKUP = "last_backup_at"
+        private const val K_PLANNER = "planner_seeded"
     }
 }

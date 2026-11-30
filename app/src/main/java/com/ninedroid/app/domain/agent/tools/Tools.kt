@@ -11,6 +11,7 @@ import com.ninedroid.app.domain.llm.ToolSpec
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -92,7 +93,8 @@ class ResolvedTools(val tools: Map<String, AgentTool>) {
                     )
                 }
             }
-            val out = tool.execute(args)
+            val depth = (coroutineContext[AgentRunContext]?.depth ?: 0) + 1
+            val out = withContext(AgentRunContext(policy.approver, depth)) { tool.execute(args) }
             ToolExecResult(out.take(MAX_OUTPUT), false, System.currentTimeMillis() - started)
         } catch (e: CancellationException) {
             throw e
@@ -126,7 +128,9 @@ class ToolRegistry(
 
     suspend fun resolve(enabled: List<String>): ResolvedTools {
         val map = LinkedHashMap<String, AgentTool>()
-        builtins.filter { it.name in enabled }.forEach { map[it.name] = it }
+        builtins.filter { it.name in enabled }.forEach { tool ->
+            map[tool.name] = if (tool is DelegateAgentTool) tool.snapshot() else tool
+        }
         toolsRepo.getCustomTools()
             .filter { it.enabled && it.name in enabled }
             .forEach { map[it.name] = CustomHttpTool(it, http) }

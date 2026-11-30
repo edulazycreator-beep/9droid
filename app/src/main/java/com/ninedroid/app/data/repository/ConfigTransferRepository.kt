@@ -2,6 +2,8 @@ package com.ninedroid.app.data.repository
 
 import com.ninedroid.app.data.local.entity.AgentProfileEntity
 import com.ninedroid.app.data.local.entity.ApiKeyEntity
+import com.ninedroid.app.data.local.entity.CustomToolEntity
+import com.ninedroid.app.data.local.entity.McpServerEntity
 import com.ninedroid.app.data.local.entity.ProviderEntity
 import com.ninedroid.app.data.local.entity.RouterGroupEntity
 import com.ninedroid.app.data.model.KeyStatus
@@ -21,7 +23,33 @@ data class ConfigBundle(
     val providers: List<ProviderDto> = emptyList(),
     val keys: List<KeyDto> = emptyList(),
     val groups: List<GroupDto> = emptyList(),
-    val agents: List<AgentDto> = emptyList()
+    val agents: List<AgentDto> = emptyList(),
+    val customTools: List<CustomToolDto> = emptyList(),
+    val mcpServers: List<McpServerDto> = emptyList()
+)
+
+@Serializable
+data class CustomToolDto(
+    val id: String,
+    val name: String,
+    val description: String,
+    val method: String = "GET",
+    val urlTemplate: String,
+    /** Kosong bila ekspor tanpa secret (header sering berisi token). */
+    val headersTemplate: String = "",
+    val bodyTemplate: String = "",
+    val paramsJson: String = "[]",
+    val enabled: Boolean = true
+)
+
+@Serializable
+data class McpServerDto(
+    val id: String,
+    val name: String,
+    val url: String,
+    /** Kosong bila ekspor tanpa secret. */
+    val headers: String = "",
+    val enabled: Boolean = true
 )
 
 @Serializable
@@ -32,7 +60,9 @@ data class ProviderDto(
     val baseUrl: String,
     val defaultModel: String,
     val headers: Map<String, String> = emptyMap(),
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val inputPricePerM: Double? = null,
+    val outputPricePerM: Double? = null
 )
 
 @Serializable
@@ -43,7 +73,8 @@ data class KeyDto(
     val modelOverride: String? = null,
     val priority: Int = 0,
     val enabled: Boolean = true,
-    val secret: String? = null
+    val secret: String? = null,
+    val budgetMicros: Long = 0L
 )
 
 @Serializable
@@ -67,7 +98,11 @@ data class AgentDto(
     val maxIterations: Int = 6,
     val temperature: Float = 0.7f,
     val maxTokens: Int = 4096,
-    val isDefault: Boolean = false
+    val isDefault: Boolean = false,
+    val lightRouterGroupId: String? = null,
+    val confirmRiskyTools: Boolean = true,
+    val allowedDomains: String = "",
+    val autoSummarize: Boolean = true
 )
 
 data class ImportResult(
@@ -75,12 +110,15 @@ data class ImportResult(
     val keys: Int,
     val keysWithoutSecret: Int,
     val groups: Int,
-    val agents: Int
+    val agents: Int,
+    val customTools: Int = 0,
+    val mcpServers: Int = 0
 )
 
 class ConfigTransferRepository(
     private val providerRepo: ProviderRepository,
-    private val agentRepo: AgentRepository
+    private val agentRepo: AgentRepository,
+    private val toolsRepo: ToolsRepository
 ) {
     private val json = Json {
         prettyPrint = true
@@ -105,7 +143,9 @@ class ConfigTransferRepository(
                     baseUrl = it.baseUrl,
                     defaultModel = it.defaultModel,
                     headers = ProviderRepository.decodeHeaders(it.customHeadersJson),
-                    enabled = it.enabled
+                    enabled = it.enabled,
+                    inputPricePerM = it.inputPricePerM,
+                    outputPricePerM = it.outputPricePerM
                 )
             },
             keys = keys.map {
@@ -116,7 +156,8 @@ class ConfigTransferRepository(
                     modelOverride = it.modelOverride,
                     priority = it.priority,
                     enabled = it.status != KeyStatus.DISABLED,
-                    secret = if (includeSecrets) providerRepo.getSecret(it.id) else null
+                    secret = if (includeSecrets) providerRepo.getSecret(it.id) else null,
+                    budgetMicros = it.budgetMicros
                 )
             },
             groups = groups.map { g ->
@@ -142,7 +183,33 @@ class ConfigTransferRepository(
                     maxIterations = it.maxIterations,
                     temperature = it.temperature,
                     maxTokens = it.maxTokens,
-                    isDefault = it.isDefault
+                    isDefault = it.isDefault,
+                    lightRouterGroupId = it.lightRouterGroupId,
+                    confirmRiskyTools = it.confirmRiskyTools,
+                    allowedDomains = it.allowedDomains,
+                    autoSummarize = it.autoSummarize
+                )
+            },
+            customTools = toolsRepo.getCustomTools().map {
+                CustomToolDto(
+                    id = it.id,
+                    name = it.name,
+                    description = it.description,
+                    method = it.method,
+                    urlTemplate = it.urlTemplate,
+                    headersTemplate = if (includeSecrets) it.headersTemplate else "",
+                    bodyTemplate = it.bodyTemplate,
+                    paramsJson = it.paramsJson,
+                    enabled = it.enabled
+                )
+            },
+            mcpServers = toolsRepo.getMcpServers().map {
+                McpServerDto(
+                    id = it.id,
+                    name = it.name,
+                    url = it.url,
+                    headers = if (includeSecrets) it.headers else "",
+                    enabled = it.enabled
                 )
             }
         )
@@ -163,7 +230,9 @@ class ConfigTransferRepository(
                     baseUrl = p.baseUrl,
                     defaultModel = p.defaultModel,
                     customHeadersJson = ProviderRepository.encodeHeaders(p.headers),
-                    enabled = p.enabled
+                    enabled = p.enabled,
+                    inputPricePerM = p.inputPricePerM,
+                    outputPricePerM = p.outputPricePerM
                 )
             )
         }
@@ -197,7 +266,8 @@ class ConfigTransferRepository(
                     status = status,
                     lastError = if (!hasSecret) "Secret tidak disertakan di file impor" else null,
                     requestCount = prev?.requestCount ?: 0,
-                    tokenCount = prev?.tokenCount ?: 0
+                    tokenCount = prev?.tokenCount ?: 0,
+                    budgetMicros = k.budgetMicros
                 ),
                 k.secret
             )
@@ -232,8 +302,42 @@ class ConfigTransferRepository(
                     maxIterations = a.maxIterations,
                     temperature = a.temperature,
                     maxTokens = a.maxTokens,
-                    isDefault = a.isDefault
+                    isDefault = a.isDefault,
+                    lightRouterGroupId = a.lightRouterGroupId?.takeIf { it in groupIds },
+                    confirmRiskyTools = a.confirmRiskyTools,
+                    allowedDomains = a.allowedDomains,
+                    autoSummarize = a.autoSummarize
                 )
+            )
+        }
+
+        // Tool kustom: cocokkan berdasarkan nama; header lama dipertahankan bila file tidak membawanya.
+        val existingTools = toolsRepo.getCustomTools()
+        bundle.customTools.forEach { t ->
+            val prev = existingTools.firstOrNull { it.name == t.name || it.id == t.id }
+            toolsRepo.saveCustomTool(
+                CustomToolEntity(
+                    id = prev?.id ?: t.id,
+                    name = t.name,
+                    description = t.description,
+                    method = t.method,
+                    urlTemplate = t.urlTemplate,
+                    headersTemplate = t.headersTemplate.ifBlank { prev?.headersTemplate.orEmpty() },
+                    bodyTemplate = t.bodyTemplate,
+                    paramsJson = t.paramsJson,
+                    enabled = t.enabled
+                )
+            )
+        }
+
+        // Server MCP: cocokkan berdasarkan URL agar server yang sudah ada (dengan token) tidak terduplikasi.
+        val existingServers = toolsRepo.getMcpServers()
+        bundle.mcpServers.forEach { m ->
+            val prev = existingServers.firstOrNull { it.id == m.id || it.url.trimEnd('/') == m.url.trimEnd('/') }
+            val headers = m.headers.ifBlank { prev?.headers.orEmpty() }
+            toolsRepo.saveMcpServer(
+                prev?.copy(name = m.name, url = m.url, headers = headers, enabled = m.enabled)
+                    ?: McpServerEntity(id = m.id, name = m.name, url = m.url, headers = headers, enabled = m.enabled)
             )
         }
 
@@ -242,7 +346,9 @@ class ConfigTransferRepository(
             keys = importedKeys,
             keysWithoutSecret = missingSecret,
             groups = bundle.groups.size,
-            agents = bundle.agents.size
+            agents = bundle.agents.size,
+            customTools = bundle.customTools.size,
+            mcpServers = bundle.mcpServers.size
         )
     }
 }

@@ -29,6 +29,33 @@ class AgentRepository(
 
     suspend fun getDefault(): AgentProfileEntity? = dao.getAll().firstOrNull()
 
+    /**
+     * Tambahkan agent "Planner" (mode multi-agent) satu kali. Mengembalikan true bila dibuat.
+     * Dipanggil sekali per instalasi (dijaga flag di pengaturan).
+     */
+    suspend fun ensurePlannerAgent(): Boolean {
+        val all = dao.getAll()
+        if (all.any { "delegate_to_agent" in it.toolList() }) return false
+        val groupId = all.firstNotNullOfOrNull { it.routerGroupId } ?: DEFAULT_GROUP_ID
+        dao.upsert(
+            AgentProfileEntity(
+                id = UUID.randomUUID().toString(),
+                name = "Planner",
+                emoji = "🧭",
+                systemPrompt = "Kamu adalah Planner yang memimpin tim agent. Untuk tugas besar: " +
+                    "1) pecah menjadi langkah-langkah jelas, 2) delegasikan tiap langkah ke agent yang paling cocok " +
+                    "dengan tool delegate_to_agent (tulis instruksi lengkap dan mandiri, karena agent tujuan tidak " +
+                    "melihat percakapan ini), 3) periksa hasilnya dan delegasikan ulang bila kurang, " +
+                    "4) gabungkan semua hasil menjadi jawaban akhir yang rapi. Tugas kecil kerjakan sendiri tanpa delegasi.",
+                routerGroupId = groupId,
+                enabledTools = "delegate_to_agent,calculator,local_notes",
+                maxIterations = 12,
+                temperature = 0.4f
+            )
+        )
+        return true
+    }
+
     /** Seed profil default & router group default saat instalasi pertama. */
     suspend fun seedIfEmpty() {
         if (dao.count() > 0) return

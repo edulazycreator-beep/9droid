@@ -274,6 +274,33 @@ object NineIcons {
         }
     }
 
+    val Eye: ImageVector by lazy {
+        icon("Eye") {
+            moveTo(2.5f, 12f)
+            curveTo(5f, 7f, 8.5f, 5f, 12f, 5f)
+            curveTo(15.5f, 5f, 19f, 7f, 21.5f, 12f)
+            curveTo(19f, 17f, 15.5f, 19f, 12f, 19f)
+            curveTo(8.5f, 19f, 5f, 17f, 2.5f, 12f)
+            close()
+            moveTo(9f, 12f)
+            arcTo(3f, 3f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 15f, y1 = 12f)
+            arcTo(3f, 3f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 9f, y1 = 12f)
+        }
+    }
+
+    val Branch: ImageVector by lazy {
+        icon("Branch") {
+            line(7f, 4f, 7f, 20f)
+            moveTo(5f, 6f)
+            arcTo(2f, 2f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 9f, y1 = 6f)
+            moveTo(17f, 4f)
+            arcTo(2f, 2f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 17f, y1 = 8f)
+            arcTo(2f, 2f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 17f, y1 = 4f)
+            moveTo(17f, 8f)
+            curveTo(17f, 13f, 7f, 11f, 7f, 16f)
+        }
+    }
+
     val Search: ImageVector by lazy {
         icon("Search") {
             moveTo(4f, 10.5f)

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.ninedroid.app.data.model.ThemeMode
 import com.ninedroid.app.data.repository.AppSettings
 import com.ninedroid.app.di.AppContainer
+import com.ninedroid.app.system.BackupScheduler
 import com.ninedroid.app.system.HealthScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,6 +45,47 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun replayOnboarding() = container.settingsRepository.update { it.copy(onboardingDone = false) }
 
     fun setTimeout(sec: Int) = container.settingsRepository.update { it.copy(requestTimeoutSec = sec.coerceIn(15, 600)) }
+
+    fun setCrossProviderFallback(enabled: Boolean) =
+        container.settingsRepository.update { it.copy(crossProviderFallback = enabled) }
+
+    fun setBackupRepo(name: String) = container.settingsRepository.update { it.copy(backupRepo = name.trim()) }
+
+    fun setAutoBackup(enabled: Boolean) {
+        container.settingsRepository.update { it.copy(autoBackup = enabled) }
+        BackupScheduler.apply(container.appContext, enabled)
+    }
+
+    fun backupToGitHub() {
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                _message.value = container.gitHubBackup.backup()
+            } catch (e: Exception) {
+                _message.value = "Backup gagal: ${e.message}"
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    fun restoreFromGitHub() {
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                val r = container.gitHubBackup.restore()
+                _message.value = buildString {
+                    append("Dipulihkan: ${r.providers} provider, ${r.groups} group, ${r.agents} agent, ")
+                    append("${r.customTools} tool kustom, ${r.mcpServers} server MCP.")
+                    if (r.keysWithoutSecret > 0) append(" ${r.keysWithoutSecret} key perlu diisi ulang di tab Keys.")
+                }
+            } catch (e: Exception) {
+                _message.value = "Pemulihan gagal: ${e.message}"
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
 
     fun consumeMessage() {
         _message.value = null

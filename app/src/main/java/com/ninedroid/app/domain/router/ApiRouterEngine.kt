@@ -9,6 +9,7 @@ import com.ninedroid.app.data.local.entity.RouterGroupEntity
 import com.ninedroid.app.data.model.KeyStatus
 import com.ninedroid.app.data.model.RoutingEvent
 import com.ninedroid.app.data.model.RoutingStrategy
+import com.ninedroid.app.data.model.WireFormat
 import com.ninedroid.app.data.repository.ProviderRepository
 import com.ninedroid.app.data.repository.RoutingLogRepository
 import com.ninedroid.app.core.security.KeyVault
@@ -66,7 +67,9 @@ class ApiRouterEngine(
     private val vault: KeyVault,
     private val client: StreamingLlmClient,
     private val logs: RoutingLogRepository,
-    private val cooldown: CooldownTracker
+    private val cooldown: CooldownTracker,
+    /** Dibaca tiap request: izinkan fallback lintas provider. */
+    private val crossProviderFallback: () -> Boolean = { false }
 ) {
     private val roundRobin = ConcurrentHashMap<String, AtomicInteger>()
 
@@ -170,7 +173,33 @@ class ApiRouterEngine(
         val failures = mutableListOf<String>()
         var previous: RouteInfo? = null
 
-        for ((index, candidate) in candidates.take(maxAttempts).withIndex()) {
+        val queue = candidates.take(maxAttempts).toMutableList()
+        var allCrossable = true
+        var extended = false
+        var index = -1
+        while (true) {
+            index++
+            if (index >= queue.size) {
+                if (!extended && allCrossable && failures.isNotEmpty() && crossProviderFallback()) {
+                    extended = true
+                    val triedKeys = queue.map { it.key.id }.toSet()
+                    val triedProviders = queue.map { it.provider.id }.toSet()
+                    val extra = orderedCandidates(null).second
+                        .filter { it.key.id !in triedKeys && it.provider.id !in triedProviders && it.key.status != KeyStatus.ERROR }
+                        .distinctBy { it.provider.id }
+                        .take(CROSS_PROVIDER_MAX)
+                    if (extra.isNotEmpty()) {
+                        logs.log(
+                            RoutingEvent.FALLBACK,
+                            "Semua key grup gagal → coba provider lain: ${extra.joinToString { it.provider.name }}",
+                            group?.id
+                        )
+                        queue += extra
+                    }
+                }
+                if (index >= queue.size) break
+            }
+            val candidate = queue[index]
             val endpoint = resolve(candidate)
             if (endpoint == null) {
                 apiKeyDao.setHealth(candidate.key.id, KeyStatus.ERROR, 0L, "Secret tidak ditemukan di vault", null, 0)
@@ -231,7 +260,7 @@ class ApiRouterEngine(
                 val failure = FailureClassifier.classify(e)
                 // Server sibuk / jaringan putus & tidak ada key lain: ulangi key yang sama dengan jeda.
                 val transient = failure.kind == FailureKind.SERVER || failure.kind == FailureKind.NETWORK
-                if (transient && !emittedContent && index + 1 >= maxAttempts && sameKeyRetries < SAME_KEY_RETRIES) {
+                if (transient && !emittedContent && index + 1 >= queue.size && sameKeyRetries < SAME_KEY_RETRIES) {
                     sameKeyRetries++
                     logs.log(
                         RoutingEvent.FALLBACK,
@@ -268,7 +297,8 @@ class ApiRouterEngine(
                         endpoint.keyAlias, endpoint.providerName, failure.httpCode, latency)
                     throw e
                 }
-                val hasNext = index + 1 < maxAttempts
+                if (!failure.penalizesKey) allCrossable = false
+                val hasNext = index + 1 < queue.size
                 logs.log(
                     if (hasNext) RoutingEvent.FALLBACK else RoutingEvent.ERROR,
                     if (hasNext) "Fallback dari ${endpoint.keyAlias} → $reason" else reason,
@@ -320,28 +350,44 @@ class ApiRouterEngine(
     // ---------------- Health Check ----------------
 
     suspend fun testKey(key: ApiKeyEntity): KeyTestResult {
-        val provider = providerDao.getById(key.providerId)
+        var provider = providerDao.getById(key.providerId)
             ?: return KeyTestResult(key.id, key.alias, "?", null, false, 0, "Provider tidak ditemukan")
-        val endpoint = resolve(Candidate(key, provider))
+        var endpoint = resolve(Candidate(key, provider))
         if (endpoint == null) {
             apiKeyDao.setHealth(key.id, KeyStatus.ERROR, 0L, "Secret tidak ditemukan", null, 0)
             return KeyTestResult(key.id, key.alias, provider.name, null, false, 0, "Secret tidak ditemukan")
         }
         val started = System.currentTimeMillis()
         val result = try {
-            val (code, msg) = client.testKey(endpoint)
+            var probe = client.probe(endpoint)
+            var note = ""
+            if (!probe.ok && probe.wrongBaseUrl) {
+                // Coba perbaiki Base URL otomatis (mis. lupa /v1).
+                val fixed = repairBaseUrl(endpoint)
+                if (fixed != null) {
+                    val (newBase, newProbe) = fixed
+                    provider = provider.copy(baseUrl = newBase)
+                    providerDao.upsert(provider)
+                    endpoint = endpoint.copy(baseUrl = newBase)
+                    probe = newProbe
+                    note = " · Base URL diperbaiki otomatis ke $newBase"
+                    logs.log(RoutingEvent.TEST, "Base URL ${provider.name} diperbaiki → $newBase",
+                        null, key.id, key.alias, provider.name, newProbe.code, 0)
+                }
+            }
+            val code = probe.code
             val latency = System.currentTimeMillis() - started
-            val ok = code in 200..299
+            val ok = probe.ok
+            val msg = if (ok) "OK$note" else probe.message
             val (status, until) = when {
                 ok -> KeyStatus.ACTIVE to 0L
                 code == 429 -> KeyStatus.COOLDOWN to System.currentTimeMillis() + 60_000
-                code == 401 || code == 402 || code == 403 -> KeyStatus.ERROR to 0L
                 else -> KeyStatus.ERROR to 0L
             }
             if (key.status != KeyStatus.DISABLED) {
                 apiKeyDao.setHealth(key.id, status, until, if (ok) null else msg, code, latency)
             }
-            KeyTestResult(key.id, key.alias, provider.name, code, ok, latency, if (ok) "OK" else msg)
+            KeyTestResult(key.id, key.alias, provider.name, code, ok, latency, msg)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -360,6 +406,15 @@ class ApiRouterEngine(
         return result
     }
 
+    /** Mencoba variasi Base URL umum; mengembalikan yang pertama berhasil. */
+    private suspend fun repairBaseUrl(endpoint: ResolvedEndpoint): Pair<String, StreamingLlmClient.ProbeResult>? {
+        for (candidate in baseUrlCandidates(endpoint.baseUrl, endpoint.providerType.wireFormat)) {
+            val r = runCatching { client.probe(endpoint.copy(baseUrl = candidate)) }.getOrNull() ?: continue
+            if (r.ok || (!r.wrongBaseUrl && r.code in listOf(401, 403, 429))) return candidate to r
+        }
+        return null
+    }
+
     suspend fun testAllKeys(): List<KeyTestResult> = coroutineScope {
         val semaphore = Semaphore(4)
         apiKeyDao.getAll()
@@ -368,8 +423,30 @@ class ApiRouterEngine(
             .awaitAll()
     }
 
-    private companion object {
-        const val SAME_KEY_RETRIES = 2
-        const val SAME_KEY_DELAY_MS = 2000L
-    }
+    companion object {
+        private const val SAME_KEY_RETRIES = 2
+        private const val SAME_KEY_DELAY_MS = 2000L
+        private const val CROSS_PROVIDER_MAX = 2
+
+        /** Variasi Base URL yang umum dipakai provider. */
+        fun baseUrlCandidates(baseUrl: String, format: WireFormat): List<String> {
+            val raw = baseUrl.trim().trimEnd('/')
+            if (raw.isBlank()) return emptyList()
+            val uri = runCatching { java.net.URI(raw) }.getOrNull() ?: return emptyList()
+            val origin = "${uri.scheme}://${uri.authority}"
+            val suffixes = when (format) {
+                WireFormat.GEMINI -> listOf("/v1beta", "/v1")
+                WireFormat.ANTHROPIC -> listOf("/v1")
+                WireFormat.OPENAI -> listOf("/v1", "/api/v1", "/openai/v1", "/api/openai/v1", "/v1/openai")
+            }
+            val out = LinkedHashSet<String>()
+            suffixes.forEach { out += raw + it }
+            suffixes.forEach { out += origin + it }
+            // Host "api." sering terpisah dari website.
+            if (!uri.authority.orEmpty().startsWith("api.")) {
+                suffixes.take(2).forEach { out += "${uri.scheme}://api.${uri.authority}$it" }
+            }
+            out.remove(raw)
+            return out.toList()
+        }
 }

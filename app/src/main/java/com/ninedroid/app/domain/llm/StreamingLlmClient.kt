@@ -96,7 +96,19 @@ class StreamingLlmClient(
     }.flowOn(Dispatchers.IO)
 
     /** Health check ringan (GET /models) tanpa memakan token. */
-    suspend fun testKey(endpoint: ResolvedEndpoint): Pair<Int, String> = withContext(Dispatchers.IO) {
+    suspend fun testKey(endpoint: ResolvedEndpoint): Pair<Int, String> {
+        val r = probe(endpoint)
+        return r.code to r.message
+    }
+
+    /** Hasil probe lengkap, termasuk apakah server membalas halaman web (HTML). */
+    data class ProbeResult(val code: Int, val message: String, val html: Boolean) {
+        val ok: Boolean get() = code in 200..299 && !html
+        /** Tanda kuat bahwa Base URL salah (bukan masalah key). */
+        val wrongBaseUrl: Boolean get() = html || code == 404 || code == 405
+    }
+
+    suspend fun probe(endpoint: ResolvedEndpoint): ProbeResult = withContext(Dispatchers.IO) {
         val adapter = WireAdapter.forFormat(endpoint.providerType.wireFormat)
         val req = adapter.buildTestRequest(endpoint)
         val testClient = baseClient.newBuilder()
@@ -105,8 +117,15 @@ class StreamingLlmClient(
             .build()
         testClient.newCall(req).execute().use { resp ->
             val body = runCatching { resp.body?.string() }.getOrNull().orEmpty()
-            val msg = if (resp.isSuccessful) "OK" else LlmHttpException.extractMessage(body)
-            resp.code to msg
+            val contentType = resp.header("Content-Type").orEmpty().lowercase()
+            val head = body.trimStart().take(64).lowercase()
+            val html = contentType.contains("text/html") || head.startsWith("<!doctype") || head.startsWith("<html")
+            val msg = when {
+                html -> "Server membalas halaman web (HTML) — Base URL kemungkinan salah"
+                resp.isSuccessful -> "OK"
+                else -> LlmHttpException.extractMessage(body)
+            }
+            ProbeResult(resp.code, msg, html)
         }
     }
 

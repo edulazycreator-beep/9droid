@@ -155,7 +155,14 @@ class KeyPoolViewModel(private val container: AppContainer) : ViewModel() {
                         .sortedBy { it.position }.map { it.keyId }
                     if (members.isNotEmpty()) repo.saveGroup(defaultGroup, members + newId)
                 }
-                message.value = "API key ditambahkan & dienkripsi"
+                message.value = "API key ditambahkan · mengetes koneksi…"
+                // Tes langsung; Base URL yang salah (mis. lupa /v1) diperbaiki otomatis.
+                val added = repo.getKeys().firstOrNull { it.id == newId }
+                if (added != null) {
+                    val r = container.routerEngine.testKey(added)
+                    message.value = if (r.ok) "API key ditambahkan · ${r.message} (${r.latencyMs} ms)"
+                    else "API key ditambahkan, tapi tes gagal: ${r.message}"
+                }
             } else {
                 repo.updateKey(keyId, alias, secret.ifBlank { null }, modelOverride, priority, budgetMicros)
                 message.value = "API key diperbarui"

@@ -144,7 +144,10 @@ data class ChatActions(
     val onRemoveAttachment: (String) -> Unit = {},
     val onVoice: () -> Unit = {},
     val onSpeak: (MessageEntity) -> Unit = {},
-    val onApproval: (ApprovalChoice) -> Unit = {}
+    val onApproval: (ApprovalChoice) -> Unit = {},
+    val onEditMessage: (String, String) -> Unit = { _, _ -> },
+    val onRegenerate: (String, String?) -> Unit = { _, _ -> },
+    val onBranch: (String) -> Unit = {}
 )
 
 @Composable
@@ -202,6 +205,12 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
             viewModel.dismissError()
         }
     }
+    LaunchedEffect(state.notice) {
+        state.notice?.let {
+            viewModel.consumeNotice()
+            snackbar.showSnackbar(it)
+        }
+    }
     LaunchedEffect(inbox) {
         val p = inbox ?: return@LaunchedEffect
         if (p.openRouter) return@LaunchedEffect
@@ -242,7 +251,10 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
             onRemoveAttachment = viewModel::removeAttachment,
             onVoice = startVoice,
             onSpeak = viewModel::toggleSpeak,
-            onApproval = viewModel::respondApproval
+            onApproval = viewModel::respondApproval,
+            onEditMessage = viewModel::editAndResend,
+            onRegenerate = viewModel::regenerate,
+            onBranch = viewModel::branchFrom
         )
     )
 }
@@ -630,12 +642,14 @@ private fun MessageList(state: ChatUiState, actions: ChatActions) {
         items(state.messages, key = { it.id }) { msg ->
             Box(Modifier.animateItem()) {
                 when (msg.role) {
-                    MessageRole.USER -> UserBubble(msg)
+                    MessageRole.USER -> UserBubble(msg, busy = streaming.active, actions = actions)
                     else -> AssistantMessage(
                         message = msg,
                         showMeta = state.showRouteBadge,
                         isLast = msg.id == state.messages.lastOrNull()?.id && !streaming.active,
                         speaking = state.speakingMessageId == msg.id,
+                        busy = streaming.active,
+                        routerGroups = state.routerGroups,
                         actions = actions
                     )
                 }
@@ -772,8 +786,11 @@ private fun AttachmentThumb(a: Attachment, size: Dp, onRemove: (() -> Unit)? = n
 }
 
 @Composable
-private fun UserBubble(message: MessageEntity) {
+private fun UserBubble(message: MessageEntity, busy: Boolean, actions: ChatActions) {
     val atts = remember(message.attachmentsJson) { AttachmentJson.decode(message.attachmentsJson) }
+    val clipboard = LocalClipboardManager.current
+    var showActions by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (atts.isNotEmpty()) {
             Row(
@@ -786,10 +803,122 @@ private fun UserBubble(message: MessageEntity) {
                 Modifier
                     .widthIn(max = 300.dp)
                     .background(NineColors.Elevated, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp))
+                    .pressable(scaleTo = 0.98f, onClick = { showActions = !showActions })
                     .padding(horizontal = 16.dp, vertical = 11.dp)
             ) {
-                SelectionContainer {
-                    Text(message.content, style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
+                Text(message.content, style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
+            }
+        }
+        AnimatedVisibility(visible = showActions) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconCircleButton(
+                    NineIcons.Edit, "Edit & kirim ulang", { editing = true; showActions = false },
+                    size = 34.dp, iconSize = 15.dp, tint = NineColors.TertiaryText, enabled = !busy
+                )
+                IconCircleButton(
+                    NineIcons.Branch, "Cabangkan dari sini", { actions.onBranch(message.id); showActions = false },
+                    size = 34.dp, iconSize = 15.dp, tint = NineColors.TertiaryText, enabled = !busy
+                )
+                IconCircleButton(
+                    NineIcons.Copy, "Salin", {
+                        clipboard.setText(AnnotatedString(message.content))
+                        showActions = false
+                    },
+                    size = 34.dp, iconSize = 15.dp, tint = NineColors.TertiaryText
+                )
+            }
+        }
+    }
+    if (editing) {
+        EditMessageDialog(
+            initial = message.content,
+            onSend = {
+                actions.onEditMessage(message.id, it)
+                editing = false
+            },
+            onDismiss = { editing = false }
+        )
+    }
+}
+
+@Composable
+private fun EditMessageDialog(initial: String, onSend: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .widthIn(max = 420.dp)
+                .background(NineColors.Elevated, Radius.Panel)
+                .padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text("Edit pesan", style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText)
+            Text(
+                "Balasan setelah pesan ini akan diganti dengan jawaban baru.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NineColors.TertiaryText
+            )
+            SoftTextField(value = text, onValueChange = { text = it }, label = "Pesan", singleLine = false, minLines = 3, maxLines = 10)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton("Batal", onClick = onDismiss, modifier = Modifier.weight(1f))
+                PrimaryButton("Kirim ulang", onClick = { onSend(text) }, enabled = text.isNotBlank(), modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantMenu(
+    message: MessageEntity,
+    isLast: Boolean,
+    routerGroups: Map<String, String>,
+    actions: ChatActions,
+    onDismiss: () -> Unit
+) {
+    var pickGroup by remember { mutableStateOf(false) }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .widthIn(max = 400.dp)
+                .background(NineColors.Elevated, Radius.Panel)
+                .padding(vertical = 14.dp)
+        ) {
+            if (pickGroup) {
+                Text(
+                    "Buat ulang dengan router group",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = NineColors.PrimaryText,
+                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)
+                )
+                routerGroups.forEach { (id, name) ->
+                    MenuRow(NineIcons.Router, name) {
+                        actions.onRegenerate(message.id, id)
+                        onDismiss()
+                    }
+                }
+            } else {
+                if (!isLast) {
+                    Text(
+                        "Membuat ulang akan menghapus pesan setelah jawaban ini.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NineColors.TertiaryText,
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
+                    )
+                }
+                MenuRow(NineIcons.Refresh, "Buat ulang jawaban") {
+                    actions.onRegenerate(message.id, null)
+                    onDismiss()
+                }
+                if (routerGroups.size > 1) {
+                    MenuRow(NineIcons.Swap, "Buat ulang dengan grup lain…") { pickGroup = true }
+                }
+                MenuRow(NineIcons.Branch, "Cabangkan dari sini") {
+                    actions.onBranch(message.id)
+                    onDismiss()
+                }
+                MenuRow(NineIcons.Trash, "Hapus pesan") {
+                    actions.onDeleteMessage(message.id)
+                    onDismiss()
                 }
             }
         }
@@ -802,8 +931,12 @@ private fun AssistantMessage(
     showMeta: Boolean,
     isLast: Boolean,
     speaking: Boolean,
+    busy: Boolean,
+    routerGroups: Map<String, String>,
     actions: ChatActions
 ) {
+    var menu by remember { mutableStateOf(false) }
+    if (menu) AssistantMenu(message, isLast, routerGroups, actions, onDismiss = { menu = false })
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
     val steps = remember(message.stepsJson) { AgentSteps.decode(message.stepsJson) }
@@ -864,9 +997,9 @@ private fun AssistantMessage(
                 size = 34.dp, iconSize = 15.dp, tint = NineColors.FaintText
             )
             if (isLast && !message.isError) {
-                IconCircleButton(NineIcons.Refresh, "Ulangi", actions.onRetry, size = 34.dp, iconSize = 15.dp, tint = NineColors.FaintText)
+                IconCircleButton(NineIcons.Refresh, "Buat ulang", { actions.onRegenerate(message.id, null) }, size = 34.dp, iconSize = 15.dp, tint = NineColors.FaintText)
             }
-            IconCircleButton(NineIcons.Trash, "Hapus", { actions.onDeleteMessage(message.id) }, size = 34.dp, iconSize = 15.dp, tint = NineColors.FaintText)
+            IconCircleButton(NineIcons.More, "Lainnya", { menu = true }, size = 34.dp, iconSize = 15.dp, tint = NineColors.FaintText, enabled = !busy)
         }
     }
 }

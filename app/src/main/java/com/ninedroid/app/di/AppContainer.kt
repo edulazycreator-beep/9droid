@@ -18,10 +18,14 @@ import com.ninedroid.app.domain.agent.ConversationSummarizer
 import com.ninedroid.app.domain.agent.mcp.McpClient
 import com.ninedroid.app.domain.attachments.AttachmentStore
 import com.ninedroid.app.system.HealthScheduler
+import com.ninedroid.app.system.BackupScheduler
+import com.ninedroid.app.system.GitHubBackup
+import com.ninedroid.app.domain.github.GitHubApi
 import com.ninedroid.app.system.KeyNotifier
 import com.ninedroid.app.system.SharedInbox
 import com.ninedroid.app.system.TtsController
 import com.ninedroid.app.domain.agent.tools.CalculatorTool
+import com.ninedroid.app.domain.agent.tools.DelegateAgentTool
 import com.ninedroid.app.domain.agent.tools.GitHubPagesTool
 import com.ninedroid.app.domain.agent.tools.HttpRequestTool
 import com.ninedroid.app.domain.agent.tools.LocalNotesTool
@@ -87,7 +91,7 @@ class AppContainer(context: Context) {
     val routingLogRepository: RoutingLogRepository by lazy { RoutingLogRepository(database.routingLogDao()) }
     val notesRepository: NotesRepository by lazy { NotesRepository(database.noteDao()) }
     val configTransferRepository: ConfigTransferRepository by lazy {
-        ConfigTransferRepository(providerRepository, agentRepository)
+        ConfigTransferRepository(providerRepository, agentRepository, toolsRepository)
     }
 
     // ---------- Domain ----------
@@ -105,7 +109,8 @@ class AppContainer(context: Context) {
             vault = keyVault,
             client = llmClient,
             logs = routingLogRepository,
-            cooldown = cooldownTracker
+            cooldown = cooldownTracker,
+            crossProviderFallback = { settingsRepository.current.crossProviderFallback }
         ).also { it.alertSink = keyNotifier }
     }
 
@@ -114,6 +119,9 @@ class AppContainer(context: Context) {
     }
     val mcpClient: McpClient by lazy { McpClient(okHttpClient) }
     val attachmentStore: AttachmentStore by lazy { AttachmentStore(appContext) }
+    val gitHubApi: GitHubApi by lazy { GitHubApi(okHttpClient, toolsRepository) }
+    val gitHubBackup: GitHubBackup by lazy { GitHubBackup(gitHubApi, configTransferRepository, settingsRepository) }
+
     val summarizer: ConversationSummarizer by lazy { ConversationSummarizer(routerEngine) }
     val keyNotifier: KeyNotifier by lazy { KeyNotifier(appContext) }
     val tts: TtsController by lazy { TtsController(appContext) }
@@ -126,7 +134,8 @@ class AppContainer(context: Context) {
                 WebFetchTool(okHttpClient),
                 CalculatorTool(),
                 LocalNotesTool(notesRepository),
-                GitHubPagesTool(okHttpClient, toolsRepository)
+                GitHubPagesTool(okHttpClient, toolsRepository),
+                DelegateAgentTool(agentRepository, { agentOrchestrator })
             ),
             toolsRepository,
             mcpClient,
@@ -142,8 +151,15 @@ class AppContainer(context: Context) {
     fun start() {
         appScope.launch {
             runCatching { agentRepository.seedIfEmpty() }
+            runCatching {
+                if (!settingsRepository.current.plannerSeeded) {
+                    agentRepository.ensurePlannerAgent()
+                    settingsRepository.update { it.copy(plannerSeeded = true) }
+                }
+            }
             cooldownTracker.start()
             runCatching { HealthScheduler.apply(appContext, settingsRepository.current.healthIntervalMin) }
+            runCatching { BackupScheduler.apply(appContext, settingsRepository.current.autoBackup) }
             // Pengguna lama yang sudah punya key tidak perlu melihat onboarding.
             runCatching {
                 if (!settingsRepository.current.onboardingDone && providerRepository.getKeys().isNotEmpty()) {

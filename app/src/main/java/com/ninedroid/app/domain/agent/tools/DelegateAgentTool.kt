@@ -1,0 +1,118 @@
+package com.ninedroid.app.domain.agent.tools
+
+import com.ninedroid.app.data.local.entity.AgentProfileEntity
+import com.ninedroid.app.data.repository.AgentRepository
+import com.ninedroid.app.domain.agent.AgentListener
+import com.ninedroid.app.domain.agent.AgentOrchestrator
+import com.ninedroid.app.domain.agent.AgentStep
+import com.ninedroid.app.domain.agent.StepStatus
+import com.ninedroid.app.domain.agent.StepType
+import com.ninedroid.app.domain.llm.Schema
+import com.ninedroid.app.domain.router.RouteInfo
+import kotlinx.serialization.json.JsonObject
+import java.io.IOException
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
+
+/**
+ * Konteks eksekusi tool: membawa approver agent pemanggil dan kedalaman delegasi,
+ * supaya sub-agent tetap meminta konfirmasi dan delegasi tidak berulang tanpa batas.
+ */
+class AgentRunContext(val approver: ToolApprover?, val depth: Int) :
+    AbstractCoroutineContextElement(AgentRunContext) {
+    companion object Key : CoroutineContext.Key<AgentRunContext>
+}
+
+/**
+ * Mode multi-agent: agent "perencana" mendelegasikan sub-tugas ke agent lain
+ * (mis. Coding Assistant, Research Agent) lalu memakai hasilnya.
+ */
+class DelegateAgentTool(
+    private val agentRepo: AgentRepository,
+    private val orchestrator: () -> AgentOrchestrator,
+    private val agents: List<AgentProfileEntity> = emptyList()
+) : AgentTool {
+
+    override val name = NAME
+    override val displayName = "Delegasi ke Agent"
+    override val description: String
+        get() = buildString {
+            append("Delegasikan sub-tugas ke agent lain lalu terima hasil akhirnya. ")
+            append("Pakai untuk memecah pekerjaan besar: rencanakan dulu, lalu kirim tiap bagian ke agent yang paling cocok. ")
+            append("Tulis 'task' lengkap dan mandiri (agent tujuan tidak melihat percakapan ini).")
+            val usable = agents
+            if (usable.isNotEmpty()) {
+                append(" Agent tersedia: ")
+                append(usable.joinToString("; ") { a ->
+                    val tools = a.toolList().filterNot { it == NAME }
+                    "${a.name}" + if (tools.isNotEmpty()) " (tool: ${tools.take(6).joinToString()})" else ""
+                })
+                append('.')
+            }
+        }
+
+    override val parameters: JsonObject
+        get() = Schema.obj(
+            listOf("agent", "task"),
+            "agent" to if (agents.isNotEmpty()) Schema.string("Nama agent tujuan", agents.map { it.name })
+            else Schema.string("Nama agent tujuan"),
+            "task" to Schema.string("Instruksi lengkap untuk agent tujuan, termasuk konteks & format hasil yang diinginkan")
+        )
+
+    /** Salinan dengan daftar agent terbaru (dipanggil saat tool di-resolve). */
+    suspend fun snapshot(): DelegateAgentTool = DelegateAgentTool(agentRepo, orchestrator, agentRepo.getAll())
+
+    override fun risk(args: JsonObject): ToolRisk = ToolRisk(false)
+
+    override suspend fun execute(args: JsonObject): String {
+        val ctx = coroutineContext[AgentRunContext]
+        val depth = ctx?.depth ?: 1
+        if (depth > MAX_DEPTH) {
+            throw IOException("Delegasi bertingkat tidak diizinkan. Kerjakan tugas ini langsung.")
+        }
+        val target = args.string("agent") ?: throw IllegalArgumentException("Parameter 'agent' wajib diisi")
+        val task = args.string("task") ?: throw IllegalArgumentException("Parameter 'task' wajib diisi")
+        val all = if (agents.isEmpty()) agentRepo.getAll() else agents
+        val profile = all.firstOrNull { it.name.equals(target, true) || it.id == target }
+            ?: all.firstOrNull { it.name.contains(target, true) }
+            ?: throw IOException("Agent '$target' tidak ditemukan. Pilihan: ${all.joinToString { it.name }}")
+
+        // Sub-agent tidak boleh mendelegasikan lagi.
+        val subProfile = profile.copy(
+            enabledTools = profile.toolList().filterNot { it == NAME }.joinToString(",")
+        )
+        val collector = object : AgentListener {
+            var steps: List<AgentStep> = emptyList()
+            var route: RouteInfo? = null
+            override fun onRoute(route: RouteInfo) { this.route = route }
+            override fun onTextDelta(fullText: String) = Unit
+            override fun onReasoningDelta(fullReasoning: String) = Unit
+            override fun onStepsChanged(steps: List<AgentStep>) { this.steps = steps }
+            override fun onIterationStart(iteration: Int) = Unit
+        }
+        val result = orchestrator().run(
+            profile = subProfile,
+            history = emptyList(),
+            userInput = task,
+            listener = collector,
+            approver = ctx?.approver
+        )
+        val toolSteps = result.steps.filter { it.type == StepType.TOOL_CALL }
+        return buildString {
+            append("Hasil dari ${profile.emoji} ${profile.name}")
+            result.route?.let { append(" (${it.providerName} · ${it.keyAlias})") }
+            append(":\n\n")
+            append(result.text.ifBlank { "(tanpa teks)" })
+            if (toolSteps.isNotEmpty()) {
+                append("\n\n— ${toolSteps.size} tool dipakai: ")
+                append(toolSteps.joinToString { s -> s.title + if (s.status == StepStatus.ERROR) " (gagal)" else "" })
+            }
+        }
+    }
+
+    companion object {
+        const val NAME = "delegate_to_agent"
+        private const val MAX_DEPTH = 1
+    }
+}
