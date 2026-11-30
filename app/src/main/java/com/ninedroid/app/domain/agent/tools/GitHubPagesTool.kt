@@ -1,5 +1,6 @@
 package com.ninedroid.app.domain.agent.tools
 
+import com.ninedroid.app.core.text.Clean
 import com.ninedroid.app.data.repository.ToolsRepository
 import com.ninedroid.app.domain.llm.LlmJson
 import com.ninedroid.app.domain.llm.Schema
@@ -130,7 +131,7 @@ class GitHubPagesTool(
         val reqBody = body?.toRequestBody("application/json".toMediaType())
         val request = Request.Builder()
             .url(API + path)
-            .header("Authorization", "Bearer $token")
+            .header("Authorization", "Bearer ${Clean.secret(token)}")
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .method(method, reqBody)

@@ -1,5 +1,6 @@
 package com.ninedroid.app.core.security
 
+import com.ninedroid.app.core.text.Clean
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
@@ -41,6 +42,11 @@ class KeyVault(context: Context) {
 
     fun put(keyId: String, secret: String) {
         prefs.edit().putString(PREFIX + keyId, secret.trim()).apply()
+    }
+
+    /** Secret API key: dibersihkan dari karakter tak terlihat hasil copy-paste. */
+    fun putSecret(keyId: String, secret: String) {
+        put(keyId, Clean.secret(secret))
     }
 
     fun get(keyId: String): String? = prefs.getString(PREFIX + keyId, null)

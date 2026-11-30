@@ -1,5 +1,6 @@
 package com.ninedroid.app.data.repository
 
+import com.ninedroid.app.core.text.Clean
 import com.ninedroid.app.core.security.KeyVault
 import com.ninedroid.app.data.local.dao.ApiKeyDao
 import com.ninedroid.app.data.local.dao.ProviderDao
@@ -55,7 +56,7 @@ class ProviderRepository(
             id = existing?.id ?: UUID.randomUUID().toString(),
             name = name.ifBlank { type.displayName },
             type = type,
-            baseUrl = baseUrl.trim().trimEnd('/').ifBlank { type.defaultBaseUrl },
+            baseUrl = Clean.secret(baseUrl).trimEnd('/').ifBlank { type.defaultBaseUrl },
             defaultModel = defaultModel.trim().ifBlank { type.defaultModel },
             customHeadersJson = encodeHeaders(headers),
             enabled = enabled,
@@ -90,7 +91,7 @@ class ProviderRepository(
         budgetMicros: Long = 0L
     ): String {
         val id = UUID.randomUUID().toString()
-        vault.put(id, secret)
+        vault.putSecret(id, secret)
         val count = apiKeyDao.getByProvider(providerId).size
         apiKeyDao.upsert(
             ApiKeyEntity(
@@ -118,7 +119,7 @@ class ProviderRepository(
         var masked = existing.maskedKey
         var status = existing.status
         if (!newSecret.isNullOrBlank()) {
-            vault.put(keyId, newSecret)
+            vault.putSecret(keyId, newSecret)
             masked = KeyVault.mask(newSecret)
             status = KeyStatus.ACTIVE
         }
@@ -136,7 +137,7 @@ class ProviderRepository(
     }
 
     suspend fun upsertKeyRaw(key: ApiKeyEntity, secret: String?) {
-        if (!secret.isNullOrBlank()) vault.put(key.id, secret)
+        if (!secret.isNullOrBlank()) vault.putSecret(key.id, secret)
         apiKeyDao.upsert(key)
     }
 
@@ -204,7 +205,7 @@ class ProviderRepository(
                 .mapNotNull { line ->
                     val idx = line.indexOf(':')
                     if (idx <= 0) null
-                    else line.substring(0, idx).trim() to line.substring(idx + 1).trim()
+                    else Clean.headerName(line.substring(0, idx)) to Clean.headerValue(line.substring(idx + 1))
                 }
                 .filter { it.first.isNotEmpty() }
                 .toMap()

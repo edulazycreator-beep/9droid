@@ -1,5 +1,6 @@
 package com.ninedroid.app.domain.github
 
+import com.ninedroid.app.core.text.Clean
 import com.ninedroid.app.data.local.entity.McpServerEntity
 import com.ninedroid.app.data.repository.ProviderRepository
 import com.ninedroid.app.data.repository.ToolsRepository
@@ -55,7 +56,7 @@ class GitHubApi(baseClient: OkHttpClient, private val toolsRepo: ToolsRepository
             val reqBody = body?.toRequestBody("application/json".toMediaType())
             val request = Request.Builder()
                 .url(API + path)
-                .header("Authorization", "Bearer $token")
+                .header("Authorization", "Bearer ${Clean.secret(token)}")
                 .header("Accept", accept)
                 .header("X-GitHub-Api-Version", "2022-11-28")
                 .method(method, reqBody)

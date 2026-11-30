@@ -1,5 +1,6 @@
 package com.ninedroid.app.domain.agent.tools
 
+import com.ninedroid.app.core.text.Clean
 import com.ninedroid.app.data.local.entity.CustomToolEntity
 import com.ninedroid.app.data.repository.ToolJson
 import com.ninedroid.app.data.repository.ToolParam
@@ -81,7 +82,10 @@ class CustomHttpTool(
             else -> (bodyText ?: "").toRequestBody(contentType.toMediaTypeOrNull())
         }
         val builder = Request.Builder().url(url).method(method, body).header("User-Agent", "9droid-agent/1.0")
-        headers.forEach { (k, v) -> if (k.isNotBlank()) builder.header(k, v) }
+        headers.forEach { (k, v) ->
+            val name = Clean.headerName(k)
+            if (name.isNotBlank()) builder.header(name, Clean.headerValue(v))
+        }
         client.newCall(builder.build()).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             buildString {

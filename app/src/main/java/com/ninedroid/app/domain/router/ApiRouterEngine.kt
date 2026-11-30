@@ -1,5 +1,6 @@
 package com.ninedroid.app.domain.router
 
+import com.ninedroid.app.core.text.Clean
 import com.ninedroid.app.data.local.dao.ApiKeyDao
 import com.ninedroid.app.data.local.dao.ProviderDao
 import com.ninedroid.app.data.local.dao.RouterGroupDao
@@ -140,11 +141,14 @@ class ApiRouterEngine(
             providerId = p.id,
             providerName = p.name,
             providerType = p.type,
-            baseUrl = p.baseUrl.ifBlank { p.type.defaultBaseUrl },
-            apiKey = secret,
-            model = candidate.key.modelOverride?.takeIf { it.isNotBlank() }
-                ?: p.defaultModel.ifBlank { p.type.defaultModel },
+            baseUrl = Clean.secret(p.baseUrl).ifBlank { p.type.defaultBaseUrl },
+            apiKey = Clean.secret(secret),
+            model = Clean.token(
+                candidate.key.modelOverride?.takeIf { it.isNotBlank() }
+                    ?: p.defaultModel.ifBlank { p.type.defaultModel }
+            ),
             headers = ProviderRepository.decodeHeaders(p.customHeadersJson)
+                .mapKeys { Clean.headerName(it.key) }.mapValues { Clean.headerValue(it.value) }
         )
     }
 
