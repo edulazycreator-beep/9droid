@@ -1,5 +1,10 @@
 package com.ninedroid.app
 
+import android.widget.Toast
+import androidx.lifecycle.lifecycleScope
+import com.ninedroid.app.di.AppContainer
+import com.ninedroid.app.domain.agent.mcp.McpOAuth
+import kotlinx.coroutines.launch
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -55,7 +60,13 @@ class MainActivity : ComponentActivity() {
     /** Terjemahkan intent share / tile / widget / notifikasi ke [SharedInbox]. */
     private fun handleIntent(intent: Intent?) {
         intent ?: return
-        val inbox = (application as NineDroidApplication).container.sharedInbox
+        val container = (application as NineDroidApplication).container
+        val inbox = container.sharedInbox
+        val data = intent.dataString
+        if (intent.action == Intent.ACTION_VIEW && McpOAuth.isCallback(data)) {
+            finishOAuth(container, data!!)
+            return
+        }
         when (intent.action) {
             Intent.ACTION_SEND -> {
                 val text = listOfNotNull(
@@ -77,6 +88,29 @@ class MainActivity : ComponentActivity() {
             ACTION_NEW_CHAT -> inbox.post(SharedInbox.Payload(newChat = true))
             ACTION_VOICE -> inbox.post(SharedInbox.Payload(newChat = true, startVoice = true))
             ACTION_OPEN_ROUTER -> inbox.post(SharedInbox.Payload(openRouter = true))
+        }
+    }
+
+    /** Selesaikan login OAuth MCP dari redirect browser, lalu sinkronkan tool server. */
+    private fun finishOAuth(container: AppContainer, callback: String) {
+        lifecycleScope.launch {
+            val message = try {
+                val serverId = container.mcpOAuth.complete(callback)
+                container.mcpClient.reset(serverId)
+                val server = container.toolsRepository.getMcpServer(serverId)
+                if (server == null) "Login berhasil"
+                else try {
+                    val tools = container.mcpClient.listTools(server)
+                    container.toolsRepository.updateMcpSync(serverId, tools, null)
+                    "Login ${server.name} berhasil · ${tools.size} tool tersedia"
+                } catch (e: Exception) {
+                    container.toolsRepository.updateMcpSync(serverId, emptyList(), e.message)
+                    "Login berhasil, tapi sinkron gagal: ${e.message}"
+                }
+            } catch (e: Exception) {
+                "Login OAuth gagal: ${e.message}"
+            }
+            Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
         }
     }
 

@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -84,7 +85,10 @@ data class AgentActions(
     val onSaveMcp: (String?, String, String, String) -> Unit = { _, _, _, _ -> },
     val onSyncMcp: (String) -> Unit = {},
     val onToggleMcp: (McpServerEntity) -> Unit = {},
-    val onDeleteMcp: (McpServerEntity) -> Unit = {}
+    val onDeleteMcp: (McpServerEntity) -> Unit = {},
+    val hasOAuth: (String) -> Boolean = { false },
+    val onLoginOAuth: (String?, String, String, String, (String) -> Unit) -> Unit = { _, _, _, _, _ -> },
+    val onLogoutOAuth: (String) -> Unit = {}
 )
 
 @Composable
@@ -110,6 +114,9 @@ fun AgentConfigRoute(viewModel: AgentConfigViewModel) {
             onDeleteTool = viewModel::deleteCustomTool,
             onSaveMcp = viewModel::saveMcpServer,
             onSyncMcp = viewModel::syncMcp,
+            hasOAuth = viewModel::hasOAuth,
+            onLoginOAuth = viewModel::loginMcpOAuth,
+            onLogoutOAuth = viewModel::logoutMcpOAuth,
             onToggleMcp = viewModel::toggleMcp,
             onDeleteMcp = viewModel::deleteMcp
         )
@@ -281,6 +288,11 @@ fun AgentConfigScreen(
                 if (e.existingId == null) editor = null
             },
             onSync = { e.existingId?.let(actions.onSyncMcp) },
+            oauthConnected = e.existingId?.let(actions.hasOAuth) ?: false,
+            onLogin = { name, url, headers, open ->
+                actions.onLoginOAuth(e.existingId, name, url, headers, open)
+            },
+            onLogout = { e.existingId?.let(actions.onLogoutOAuth) },
             onDelete = e.existingId?.let { id ->
                 {
                     val server = state.mcpServers.firstOrNull { it.id == id }
@@ -340,7 +352,8 @@ private fun AgentForm(
     var lightGroupId by remember(initial.id) { mutableStateOf(initial.lightRouterGroupId) }
     var iterations by remember(initial.id) { mutableFloatStateOf(initial.maxIterations.toFloat()) }
     var temperature by remember(initial.id) { mutableFloatStateOf(initial.temperature) }
-    var maxTokens by remember(initial.id) { mutableStateOf(initial.maxTokens.toString()) }
+    var autoTokens by remember(initial.id) { mutableStateOf(initial.maxTokens <= 0) }
+    var maxTokens by remember(initial.id) { mutableStateOf(if (initial.maxTokens > 0) initial.maxTokens.toString() else "8192") }
     var isDefault by remember(initial.id) { mutableStateOf(initial.isDefault) }
     var confirmRisky by remember(initial.id) { mutableStateOf(initial.confirmRiskyTools) }
     var domains by remember(initial.id) { mutableStateOf(initial.allowedDomains) }
@@ -373,7 +386,7 @@ private fun AgentForm(
                             enabledTools = enabled.joinToString(","),
                             maxIterations = iterations.toInt(),
                             temperature = temperature,
-                            maxTokens = (maxTokens.toIntOrNull() ?: 4096).coerceIn(256, 200_000),
+                            maxTokens = if (autoTokens) 0 else (maxTokens.toIntOrNull() ?: 8192).coerceIn(256, 200_000),
                             isDefault = isDefault,
                             confirmRiskyTools = confirmRisky,
                             allowedDomains = domains.trim(),
@@ -468,7 +481,7 @@ private fun AgentForm(
 
         FormGroup("Perilaku") {
             Column(Modifier.background(NineColors.Surface, Radius.Panel)) {
-                StepperRow("Iterasi maksimum", "Batas loop tool-calling", iterations, { iterations = it }, 1f..20f, 1f, horizontalPadding = 18.dp)
+                StepperRow("Iterasi maksimum", "Batas loop tool-calling", iterations, { iterations = it }, 1f..50f, 1f, horizontalPadding = 18.dp)
                 Divider(inset = 18.dp)
                 StepperRow(
                     "Temperature", "Rendah = presisi, tinggi = kreatif",
@@ -480,13 +493,27 @@ private fun AgentForm(
                 Divider(inset = 18.dp)
                 SwitchRow("Agent default", "Dipakai saat chat baru dibuka", isDefault, { isDefault = it }, horizontalPadding = 18.dp)
             }
-            SoftTextField(
-                value = maxTokens,
-                onValueChange = { v -> maxTokens = v.filter { it.isDigit() }.take(6) },
-                label = "Token output maksimum",
-                keyboardType = KeyboardType.Number,
-                modifier = Modifier.padding(top = 10.dp)
-            )
+            Column(
+                Modifier
+                    .padding(top = 10.dp)
+                    .background(NineColors.Surface, Radius.Panel)
+            ) {
+                SwitchRow(
+                    "Token output otomatis",
+                    "Mengikuti batas model yang dipakai (maks 32k), jadi jawaban panjang tidak terpotong",
+                    autoTokens, { autoTokens = it }, horizontalPadding = 18.dp
+                )
+            }
+            if (!autoTokens) {
+                SoftTextField(
+                    value = maxTokens,
+                    onValueChange = { v -> maxTokens = v.filter { it.isDigit() }.take(6) },
+                    label = "Token output maksimum",
+                    supportingText = "Otomatis diturunkan bila melebihi batas model",
+                    keyboardType = KeyboardType.Number,
+                    modifier = Modifier.padding(top = 10.dp)
+                )
+            }
         }
 
         if (!isNew) {
@@ -638,8 +665,13 @@ private fun McpForm(
     onDismiss: () -> Unit,
     onSave: (String, String, String) -> Unit,
     onSync: () -> Unit,
+    oauthConnected: Boolean = false,
+    onLogin: (String, String, String, (String) -> Unit) -> Unit = { _, _, _, _ -> },
+    onLogout: () -> Unit = {},
     onDelete: (() -> Unit)?
 ) {
+    val uriHandler = LocalUriHandler.current
+    var loggedIn by remember(existing?.id, oauthConnected) { mutableStateOf(oauthConnected) }
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var url by remember { mutableStateOf(existing?.url ?: "https://") }
     var headers by remember { mutableStateOf(existing?.headers ?: "") }
@@ -668,8 +700,39 @@ private fun McpForm(
         SoftTextField(
             value = headers, onValueChange = { headers = it }, label = "Header",
             placeholder = "Authorization: Bearer xxx", singleLine = false, minLines = 2, monospace = true,
-            supportingText = "Token disimpan di database lokal perangkat."
+            supportingText = "Token disimpan di database lokal perangkat. Kosongkan bila memakai login OAuth."
         )
+        FormGroup("Login OAuth") {
+            Column(Modifier.background(NineColors.Surface, Radius.Panel).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    if (loggedIn) "Terhubung lewat OAuth. Token diperbarui otomatis."
+                    else "Untuk server yang memakai login akun (Notion, Linear, Supabase, dll.). Browser akan terbuka, " +
+                        "lalu kamu kembali ke 9droid otomatis setelah mengizinkan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NineColors.TertiaryText
+                )
+                if (loggedIn) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SecondaryButton("Login ulang", icon = NineIcons.Refresh, onClick = {
+                            onLogin(name, url, headers) { uriHandler.openUri(it) }
+                        })
+                        GhostButton("Logout", onClick = {
+                            onLogout()
+                            loggedIn = false
+                        }, icon = NineIcons.Close, color = NineColors.TertiaryText)
+                    }
+                } else {
+                    SecondaryButton(
+                        "Login dengan OAuth",
+                        icon = NineIcons.Key,
+                        enabled = url.length > 8 && !syncing,
+                        loading = syncing,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { onLogin(name, url, headers) { uriHandler.openUri(it) } }
+                    )
+                }
+            }
+        }
         if (existing != null) {
             FormGroup("Tool tersedia") {
                 when {

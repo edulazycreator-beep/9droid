@@ -4,7 +4,16 @@ import com.ninedroid.app.data.local.entity.AgentProfileEntity
 import com.ninedroid.app.data.local.entity.MessageEntity
 import com.ninedroid.app.data.model.MessageRole
 import com.ninedroid.app.data.repository.SettingsRepository
+import com.ninedroid.app.domain.agent.tools.ApprovalRequest
 import com.ninedroid.app.domain.agent.tools.ToolApprover
+import com.ninedroid.app.domain.agent.tools.ToolExecResult
+import com.ninedroid.app.domain.agent.tools.ToolProgress
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import com.ninedroid.app.domain.agent.tools.ToolLimits
 import com.ninedroid.app.domain.agent.tools.ToolPolicy
 import com.ninedroid.app.domain.agent.tools.ToolRegistry
@@ -41,7 +50,9 @@ data class AgentStep(
     val output: String = "",
     val status: StepStatus = StepStatus.DONE,
     val durationMs: Long = 0L,
-    val iteration: Int = 1
+    val iteration: Int = 1,
+    /** Langkah sub-agent (mode multi-agent), ditampilkan bertingkat. */
+    val children: List<AgentStep> = emptyList()
 )
 
 object AgentSteps {
@@ -97,7 +108,7 @@ class AgentOrchestrator(
         ToolLimits.maxOutput = (settings.current.toolOutputK.coerceIn(4, 200)) * 1000
         val resolved = tools.resolve(profile.toolList())
         val toolSpecs = resolved.specs()
-        val policy = ToolPolicy(profile.domainList(), profile.confirmRiskyTools, approver)
+        val policy = ToolPolicy(profile.domainList(), profile.confirmRiskyTools, approver?.let { SerialApprover(it) })
         val useLight = profile.lightRouterGroupId != null &&
             TaskClassifier.isLight(userInput, userAttachments.isNotEmpty())
         val groupId = if (useLight) profile.lightRouterGroupId else profile.routerGroupId
@@ -227,28 +238,52 @@ class AgentOrchestrator(
                 break
             }
 
-            for (call in calls) {
-                val running = AgentStep(
+            val runningSteps = calls.map { call ->
+                AgentStep(
                     type = StepType.TOOL_CALL,
                     title = call.name,
                     input = prettyArgs(call.arguments),
                     status = StepStatus.RUNNING,
                     iteration = iteration
                 )
-                steps += running
-                listener.onStepsChanged(steps.toList())
+            }
+            synchronized(steps) { steps += runningSteps }
+            listener.onStepsChanged(snapshot(steps))
 
-                val result = resolved.execute(call.name, call.arguments, policy)
-                val idx = steps.indexOfFirst { it.id == running.id }
-                if (idx >= 0) {
-                    steps[idx] = running.copy(
-                        output = result.output,
-                        status = if (result.isError) StepStatus.ERROR else StepStatus.DONE,
-                        durationMs = result.durationMs
-                    )
+            suspend fun runOne(i: Int): ToolExecResult {
+                val call = calls[i]
+                val stepId = runningSteps[i].id
+                val progress = ToolProgress { children ->
+                    synchronized(steps) {
+                        val idx = steps.indexOfFirst { it.id == stepId }
+                        if (idx >= 0) steps[idx] = steps[idx].copy(children = children)
+                    }
+                    listener.onStepsChanged(snapshot(steps))
                 }
-                listener.onStepsChanged(steps.toList())
-                messages += LlmMessage.ToolResult(call.id, call.name, result.output)
+                val result = withContext(progress) { resolved.execute(call.name, call.arguments, policy) }
+                synchronized(steps) {
+                    val idx = steps.indexOfFirst { it.id == stepId }
+                    if (idx >= 0) {
+                        steps[idx] = steps[idx].copy(
+                            output = result.output,
+                            status = if (result.isError) StepStatus.ERROR else StepStatus.DONE,
+                            durationMs = result.durationMs
+                        )
+                    }
+                }
+                listener.onStepsChanged(snapshot(steps))
+                return result
+            }
+
+            // Sub-agent & tool baca-saja yang dipanggil bersamaan dijalankan paralel.
+            val parallel = calls.size > 1 && calls.all { it.name in PARALLEL_SAFE }
+            val results: List<ToolExecResult> = if (parallel) {
+                coroutineScope { calls.indices.map { i -> async { runOne(i) } }.awaitAll() }
+            } else {
+                calls.indices.map { runOne(it) }
+            }
+            calls.forEachIndexed { i, call ->
+                messages += LlmMessage.ToolResult(call.id, call.name, results[i].output)
             }
 
             if (iteration == maxIter - 1) {
@@ -312,4 +347,15 @@ class AgentOrchestrator(
         private const val MAX_HISTORY = 30
         private val prettyJson = Json { prettyPrint = true }
     }
+}
+
+private fun snapshot(steps: MutableList<AgentStep>): List<AgentStep> = synchronized(steps) { steps.toList() }
+
+/** Nama tool yang aman dijalankan bersamaan. */
+private val PARALLEL_SAFE = setOf("delegate_to_agent", "web_fetch", "calculator", "github_read_file")
+
+/** Menjamin dialog konfirmasi muncul satu per satu walau tool berjalan paralel. */
+private class SerialApprover(private val inner: ToolApprover) : ToolApprover {
+    private val mutex = Mutex()
+    override suspend fun approve(request: ApprovalRequest): Boolean = mutex.withLock { inner.approve(request) }
 }

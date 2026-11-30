@@ -44,13 +44,19 @@ class GitHubApi(baseClient: OkHttpClient, private val toolsRepo: ToolsRepository
             "di menu Agents → Server MCP."
     )
 
-    suspend fun call(token: String, method: String, path: String, body: String? = null): Res =
+    suspend fun call(
+        token: String,
+        method: String,
+        path: String,
+        body: String? = null,
+        accept: String = "application/vnd.github+json"
+    ): Res =
         withContext(Dispatchers.IO) {
             val reqBody = body?.toRequestBody("application/json".toMediaType())
             val request = Request.Builder()
                 .url(API + path)
                 .header("Authorization", "Bearer $token")
-                .header("Accept", "application/vnd.github+json")
+                .header("Accept", accept)
                 .header("X-GitHub-Api-Version", "2022-11-28")
                 .method(method, reqBody)
                 .build()

@@ -97,7 +97,10 @@ fun ReasoningCard(
             Spacer(Modifier.width(8.dp))
             Text(
                 buildString {
-                    if (busy && current != null) append(current.title)
+                    if (busy && current != null) {
+                        append(current.title)
+                        current.children.lastOrNull()?.let { c -> append(" › ").append(c.title) }
+                    }
                     else {
                         append("Berpikir")
                         if (toolCount > 0) append(" · $toolCount tool")
@@ -208,6 +211,19 @@ private fun TraceStep(step: AgentStep, isLast: Boolean) {
                     Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (step.input.isNotBlank()) MonoPanel(step.input)
                         if (step.output.isNotBlank()) MonoPanel(step.output)
+                    }
+                }
+            }
+            if (step.children.isNotEmpty()) {
+                Column(
+                    Modifier
+                        .padding(top = 10.dp)
+                        .fillMaxWidth()
+                        .background(NineColors.Surface, Radius.Small)
+                        .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 10.dp)
+                ) {
+                    step.children.forEachIndexed { i, child ->
+                        TraceStep(child, isLast = i == step.children.lastIndex)
                     }
                 }
             }

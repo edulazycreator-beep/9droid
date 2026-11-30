@@ -42,6 +42,10 @@ class McpClient(baseClient: OkHttpClient) {
         .callTimeout(120, TimeUnit.SECONDS)
         .build()
 
+    /** Diset AppContainer; menyediakan token OAuth bila server login via OAuth. */
+    @Volatile
+    var oauth: McpOAuth? = null
+
     private val sessions = ConcurrentHashMap<String, String>()
     private val nextId = AtomicLong(1)
 
@@ -137,7 +141,8 @@ class McpClient(baseClient: OkHttpClient) {
         server: McpServerEntity,
         method: String,
         params: JsonObject,
-        includeSession: Boolean
+        includeSession: Boolean,
+        allowRefresh: Boolean = true
     ): Pair<JsonObject, String?> {
         val id = nextId.getAndIncrement()
         val payload = buildJsonObject {
@@ -151,6 +156,19 @@ class McpClient(baseClient: OkHttpClient) {
             .build()
         client.newCall(request).execute().use { resp ->
             if (resp.code == 404 && includeSession && !sessions[server.id].isNullOrEmpty()) throw SessionExpired()
+            if (resp.code == 401) {
+                val auth = oauth
+                if (allowRefresh && auth != null && auth.refresh(server.id)) {
+                    resp.close()
+                    return rpcRaw(server, method, params, includeSession, allowRefresh = false)
+                }
+                val hasHeaderAuth = ProviderRepository.parseHeaderLines(server.headers).keys.any { it.equals("Authorization", true) }
+                throw IOException(
+                    if (auth?.hasToken(server.id) == true) "Sesi OAuth kedaluwarsa. Login ulang lewat tombol 'Login OAuth'."
+                    else if (hasHeaderAuth) "Token di header ditolak (401). Periksa token atau izinnya."
+                    else "Server ini butuh login. Tekan 'Login OAuth', atau isi token di kolom Header."
+                )
+            }
             if (!resp.isSuccessful) {
                 val body = runCatching { resp.body?.string() }.getOrNull().orEmpty()
                 throw LlmHttpException(resp.code, body)
@@ -187,6 +205,7 @@ class McpClient(baseClient: OkHttpClient) {
             sessions[server.id]?.takeIf { it.isNotEmpty() }?.let { b.header("Mcp-Session-Id", it) }
         }
         ProviderRepository.parseHeaderLines(server.headers).forEach { (k, v) -> b.header(k, v) }
+        oauth?.authorizationHeader(server.id)?.let { b.header("Authorization", it) }
         return b
     }
 

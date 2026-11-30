@@ -211,14 +211,18 @@ class ApiRouterEngine(
             listener.onAttempt(route)
 
             var sameKeyRetries = 0
+            var tokenCap: Int? = null
             attempt@ while (true) {
+            val effective = PricingCatalog.effectiveMaxTokens(endpoint.model, request.maxTokens, estimatePromptTokens(request))
+                .let { v -> tokenCap?.let { minOf(it, v) } ?: v }
+            val attemptRequest = request.copy(maxTokens = effective)
             val started = System.currentTimeMillis()
             var emittedContent = false
             var prompt = 0
             var completion = 0
             var outChars = 0
             try {
-                client.stream(endpoint, request).collect { ev ->
+                client.stream(endpoint, attemptRequest).collect { ev ->
                     when (ev) {
                         is StreamEvent.TextDelta -> { emittedContent = true; outChars += ev.text.length }
                         is StreamEvent.ReasoningDelta -> { emittedContent = true; outChars += ev.text.length }
@@ -258,6 +262,16 @@ class ApiRouterEngine(
             } catch (e: Exception) {
                 val latency = System.currentTimeMillis() - started
                 val failure = FailureClassifier.classify(e)
+                // max_tokens terlalu besar untuk model ini: turunkan lalu ulangi key yang sama.
+                if (!emittedContent && tokenCap == null && isTokenLimitError(failure.message) && effective > 1_024) {
+                    tokenCap = suggestedCap(failure.message, effective)
+                    logs.log(
+                        RoutingEvent.FALLBACK,
+                        "max_tokens $effective ditolak model ${endpoint.model} → coba $tokenCap",
+                        group?.id, endpoint.keyId, endpoint.keyAlias, endpoint.providerName, failure.httpCode, latency
+                    )
+                    continue@attempt
+                }
                 // Server sibuk / jaringan putus & tidak ada key lain: ulangi key yang sama dengan jeda.
                 val transient = failure.kind == FailureKind.SERVER || failure.kind == FailureKind.NETWORK
                 if (transient && !emittedContent && index + 1 >= queue.size && sameKeyRetries < SAME_KEY_RETRIES) {
@@ -427,6 +441,26 @@ class ApiRouterEngine(
         private const val SAME_KEY_RETRIES = 2
         private const val SAME_KEY_DELAY_MS = 2000L
         private const val CROSS_PROVIDER_MAX = 2
+
+        private val TOKEN_LIMIT_HINTS = listOf(
+            "max_tokens", "max_completion_tokens", "maxoutputtokens", "max_output_tokens",
+            "output tokens", "maximum context", "context length", "context_length", "too many tokens"
+        )
+
+        fun isTokenLimitError(message: String): Boolean {
+            val m = message.lowercase()
+            return TOKEN_LIMIT_HINTS.any { it in m }
+        }
+
+        /** Ambil angka batas dari pesan error bila ada; jika tidak, turunkan ke seperempat. */
+        fun suggestedCap(message: String, current: Int): Int {
+            val numbers = Regex("\\d[\\d,_.]*").findAll(message)
+                .mapNotNull { it.value.replace(",", "").replace("_", "").replace(".", "").toIntOrNull() }
+                .filter { it in 256 until current }
+                .toList()
+            val fromMsg = numbers.maxOrNull()
+            return (fromMsg ?: (current / 4)).coerceIn(1_024, current - 1)
+        }
 
         /** Variasi Base URL yang umum dipakai provider. */
         fun baseUrlCandidates(baseUrl: String, format: WireFormat): List<String> {

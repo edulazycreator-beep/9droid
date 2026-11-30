@@ -24,6 +24,12 @@ class AgentRunContext(val approver: ToolApprover?, val depth: Int) :
     companion object Key : CoroutineContext.Key<AgentRunContext>
 }
 
+/** Penerima progres tool yang berjalan lama (mis. langkah sub-agent) untuk ditampilkan live. */
+class ToolProgress(val onChildren: (List<AgentStep>) -> Unit) :
+    AbstractCoroutineContextElement(ToolProgress) {
+    companion object Key : CoroutineContext.Key<ToolProgress>
+}
+
 /**
  * Mode multi-agent: agent "perencana" mendelegasikan sub-tugas ke agent lain
  * (mis. Coding Assistant, Research Agent) lalu memakai hasilnya.
@@ -40,7 +46,8 @@ class DelegateAgentTool(
         get() = buildString {
             append("Delegasikan sub-tugas ke agent lain lalu terima hasil akhirnya. ")
             append("Pakai untuk memecah pekerjaan besar: rencanakan dulu, lalu kirim tiap bagian ke agent yang paling cocok. ")
-            append("Tulis 'task' lengkap dan mandiri (agent tujuan tidak melihat percakapan ini).")
+            append("Tulis 'task' lengkap dan mandiri (agent tujuan tidak melihat percakapan ini). ")
+            append("Sub-tugas yang tidak saling bergantung: panggil beberapa delegate_to_agent sekaligus dalam satu respons agar berjalan paralel.")
             val usable = agents
             if (usable.isNotEmpty()) {
                 append(" Agent tersedia: ")
@@ -82,13 +89,38 @@ class DelegateAgentTool(
         val subProfile = profile.copy(
             enabledTools = profile.toolList().filterNot { it == NAME }.joinToString(",")
         )
+        val progress = coroutineContext[ToolProgress]
         val collector = object : AgentListener {
-            var steps: List<AgentStep> = emptyList()
-            var route: RouteInfo? = null
-            override fun onRoute(route: RouteInfo) { this.route = route }
-            override fun onTextDelta(fullText: String) = Unit
-            override fun onReasoningDelta(fullReasoning: String) = Unit
-            override fun onStepsChanged(steps: List<AgentStep>) { this.steps = steps }
+            @Volatile var steps: List<AgentStep> = emptyList()
+            @Volatile var route: RouteInfo? = null
+            @Volatile var live: String = ""
+            @Volatile var lastPush = 0L
+
+            fun push(force: Boolean) {
+                val now = System.currentTimeMillis()
+                if (!force && now - lastPush < 400) return
+                lastPush = now
+                val extra = buildList {
+                    route?.let {
+                        if (steps.isEmpty() && live.isBlank()) add(
+                            AgentStep(id = "sub-route", type = StepType.ROUTING, title = "Memakai ${it.providerName} · ${it.keyAlias}",
+                                output = "${profile.name} mulai bekerja", status = StepStatus.RUNNING)
+                        )
+                    }
+                    if (live.isNotBlank()) add(
+                        AgentStep(id = "sub-live", type = StepType.REASONING, title = "Menulis",
+                            output = live.takeLast(400), status = StepStatus.RUNNING)
+                    )
+                }
+                progress?.onChildren(steps + extra)
+            }
+
+            override fun onRoute(route: RouteInfo) { this.route = route; push(true) }
+            override fun onTextDelta(fullText: String) { live = fullText; push(fullText.isEmpty()) }
+            override fun onReasoningDelta(fullReasoning: String) {
+                if (fullReasoning.isNotBlank()) { live = fullReasoning; push(false) }
+            }
+            override fun onStepsChanged(steps: List<AgentStep>) { this.steps = steps; push(true) }
             override fun onIterationStart(iteration: Int) = Unit
         }
         val result = orchestrator().run(
@@ -98,6 +130,8 @@ class DelegateAgentTool(
             listener = collector,
             approver = ctx?.approver
         )
+        collector.live = ""
+        progress?.onChildren(result.steps)
         val toolSteps = result.steps.filter { it.type == StepType.TOOL_CALL }
         return buildString {
             append("Hasil dari ${profile.emoji} ${profile.name}")

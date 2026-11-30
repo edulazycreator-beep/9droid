@@ -56,6 +56,11 @@ class AgentRepository(
         return true
     }
 
+    /** Agent dengan nilai bawaan lama (4096) dialihkan ke mode token otomatis. */
+    suspend fun migrateDefaultTokensToAuto() {
+        dao.getAll().filter { it.maxTokens == 4096 }.forEach { dao.upsert(it.copy(maxTokens = 0)) }
+    }
+
     /** Seed profil default & router group default saat instalasi pertama. */
     suspend fun seedIfEmpty() {
         if (dao.count() > 0) return

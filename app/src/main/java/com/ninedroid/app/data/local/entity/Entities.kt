@@ -117,7 +117,8 @@ data class AgentProfileEntity(
     val enabledTools: String = "",
     val maxIterations: Int = 6,
     val temperature: Float = 0.7f,
-    val maxTokens: Int = 4096,
+    /** 0 = otomatis mengikuti batas model. */
+    val maxTokens: Int = 0,
     val isDefault: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     /** Router group untuk tugas ringan (null = selalu pakai routerGroupId). */

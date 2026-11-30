@@ -125,6 +125,9 @@ class ResolvedTools(val tools: Map<String, AgentTool>) {
     }
 }
 
+/** Tool bawaan yang otomatis aktif bila server MCP GitHub terhubung. */
+private val GITHUB_COMPANIONS = setOf("github_pages", "github_read_file")
+
 /**
  * Registry tool: built-in + custom tool + tool dari server MCP.
  * Profil agent mengaktifkan tool lewat nama; server MCP lewat token `mcp:<serverId>`.
@@ -154,9 +157,9 @@ class ToolRegistry(
                         val tool = McpTool(server, info, mcp)
                         map[tool.name] = tool
                     }
-                    // Server MCP GitHub aktif -> tool GitHub Pages ikut tersedia otomatis.
+                    // Server MCP GitHub aktif -> tool GitHub tambahan ikut tersedia otomatis.
                     if (server.url.contains("github", true) || server.name.contains("github", true)) {
-                        builtins.firstOrNull { it.name == "github_pages" }?.let { map.putIfAbsent(it.name, it) }
+                        builtins.filter { it.name in GITHUB_COMPANIONS }.forEach { map.putIfAbsent(it.name, it) }
                     }
                 }
         }
@@ -270,7 +273,8 @@ class WebFetchTool(baseClient: OkHttpClient) : AgentTool {
     override val parameters = Schema.obj(
         listOf("url"),
         "url" to Schema.string("URL halaman (http/https)"),
-        "max_chars" to Schema.number("Jumlah karakter maksimum hasil, default 12000")
+        "max_chars" to Schema.number("Jumlah karakter maksimum hasil, default 12000"),
+        "offset" to Schema.number("Mulai dari karakter ke-berapa (untuk membaca halaman panjang per bagian). Default 0.")
     )
 
     override fun targetUrl(args: JsonObject): String? = args.string("url")
@@ -297,7 +301,14 @@ class WebFetchTool(baseClient: OkHttpClient) : AgentTool {
                 appendLine("URL: ${resp.request.url}")
                 if (title.isNotBlank()) appendLine("Judul: $title")
                 appendLine()
-                append(if (text.length > maxChars) text.take(maxChars) + "\n…[dipotong]" else text)
+                val offset = (args.number("offset")?.toInt() ?: 0).coerceIn(0, text.length)
+                val part = text.substring(offset).take(maxChars)
+                if (offset > 0) appendLine("[mulai dari karakter $offset dari ${text.length}]")
+                append(part)
+                val next = offset + part.length
+                if (next < text.length) {
+                    append("\n…[masih ada ${text.length - next} karakter. Lanjutkan dengan offset=$next]")
+                }
             }
         }
     }

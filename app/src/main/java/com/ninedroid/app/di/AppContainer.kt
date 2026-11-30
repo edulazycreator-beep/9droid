@@ -16,6 +16,7 @@ import com.ninedroid.app.data.repository.ToolsRepository
 import com.ninedroid.app.domain.agent.AgentOrchestrator
 import com.ninedroid.app.domain.agent.ConversationSummarizer
 import com.ninedroid.app.domain.agent.mcp.McpClient
+import com.ninedroid.app.domain.agent.mcp.McpOAuth
 import com.ninedroid.app.domain.attachments.AttachmentStore
 import com.ninedroid.app.system.HealthScheduler
 import com.ninedroid.app.system.BackupScheduler
@@ -27,6 +28,7 @@ import com.ninedroid.app.system.TtsController
 import com.ninedroid.app.domain.agent.tools.CalculatorTool
 import com.ninedroid.app.domain.agent.tools.DelegateAgentTool
 import com.ninedroid.app.domain.agent.tools.GitHubPagesTool
+import com.ninedroid.app.domain.agent.tools.GitHubReadFileTool
 import com.ninedroid.app.domain.agent.tools.HttpRequestTool
 import com.ninedroid.app.domain.agent.tools.LocalNotesTool
 import com.ninedroid.app.domain.agent.tools.ToolRegistry
@@ -117,7 +119,8 @@ class AppContainer(context: Context) {
     val toolsRepository: ToolsRepository by lazy {
         ToolsRepository(database.customToolDao(), database.mcpServerDao())
     }
-    val mcpClient: McpClient by lazy { McpClient(okHttpClient) }
+    val mcpOAuth: McpOAuth by lazy { McpOAuth(okHttpClient, keyVault) }
+    val mcpClient: McpClient by lazy { McpClient(okHttpClient).also { it.oauth = mcpOAuth } }
     val attachmentStore: AttachmentStore by lazy { AttachmentStore(appContext) }
     val gitHubApi: GitHubApi by lazy { GitHubApi(okHttpClient, toolsRepository) }
     val gitHubBackup: GitHubBackup by lazy { GitHubBackup(gitHubApi, configTransferRepository, settingsRepository) }
@@ -135,7 +138,8 @@ class AppContainer(context: Context) {
                 CalculatorTool(),
                 LocalNotesTool(notesRepository),
                 GitHubPagesTool(okHttpClient, toolsRepository),
-                DelegateAgentTool(agentRepository, { agentOrchestrator })
+                DelegateAgentTool(agentRepository, { agentOrchestrator }),
+                GitHubReadFileTool(gitHubApi)
             ),
             toolsRepository,
             mcpClient,
@@ -152,6 +156,10 @@ class AppContainer(context: Context) {
         appScope.launch {
             runCatching { agentRepository.seedIfEmpty() }
             runCatching {
+                if (!settingsRepository.current.autoTokensMigrated) {
+                    agentRepository.migrateDefaultTokensToAuto()
+                    settingsRepository.update { it.copy(autoTokensMigrated = true) }
+                }
                 if (!settingsRepository.current.plannerSeeded) {
                     agentRepository.ensurePlannerAgent()
                     settingsRepository.update { it.copy(plannerSeeded = true) }

@@ -175,6 +175,44 @@ class AgentConfigViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun hasOAuth(id: String): Boolean = container.mcpOAuth.hasToken(id)
+
+    /** Simpan server (tanpa sinkron) lalu mulai login OAuth; [onUrl] membuka browser. */
+    fun loginMcpOAuth(id: String?, name: String, url: String, headers: String, onUrl: (String) -> Unit) {
+        if (!url.trim().startsWith("https://") && !url.trim().startsWith("http://")) {
+            ui.update { it.copy(message = "URL server MCP harus http(s)") }
+            return
+        }
+        viewModelScope.launch {
+            val existing = id?.let { toolsRepo.getMcpServer(it) }
+            val server = (existing ?: McpServerEntity(
+                id = UUID.randomUUID().toString(),
+                name = name.trim().ifBlank { "MCP" },
+                url = url.trim(),
+                headers = headers
+            )).copy(name = name.trim().ifBlank { "MCP" }, url = url.trim(), headers = headers)
+            toolsRepo.saveMcpServer(server)
+            container.mcpClient.reset(server.id)
+            ui.update { it.copy(syncing = server.id, message = "Menyiapkan login ${server.name}…") }
+            try {
+                val authUrl = container.mcpOAuth.begin(server)
+                onUrl(authUrl)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ui.update { it.copy(message = "Login OAuth gagal: ${e.message}") }
+            } finally {
+                ui.update { it.copy(syncing = null) }
+            }
+        }
+    }
+
+    fun logoutMcpOAuth(id: String) {
+        container.mcpOAuth.logout(id)
+        container.mcpClient.reset(id)
+        ui.update { it.copy(message = "Logout OAuth berhasil") }
+    }
+
     fun syncMcp(id: String) {
         viewModelScope.launch {
             toolsRepo.getMcpServer(id)?.let {

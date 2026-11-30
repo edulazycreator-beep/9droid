@@ -16,42 +16,45 @@ object PricingCatalog {
         val inputPerM: Double,
         val outputPerM: Double,
         val contextTokens: Int,
-        val vision: Boolean = true
+        val vision: Boolean = true,
+        /** Batas token output maksimum model (perkiraan konservatif). */
+        val maxOutput: Int = 8_192
     )
 
     // Urutan penting: prefix yang lebih spesifik harus lebih dulu.
     private val models = listOf(
         // OpenAI
-        ModelInfo("gpt-5-nano", 0.05, 0.40, 400_000),
-        ModelInfo("gpt-5-mini", 0.25, 2.00, 400_000),
-        ModelInfo("gpt-5", 1.25, 10.0, 400_000),
-        ModelInfo("gpt-4.1-nano", 0.10, 0.40, 1_000_000),
-        ModelInfo("gpt-4.1-mini", 0.40, 1.60, 1_000_000),
-        ModelInfo("gpt-4.1", 2.00, 8.00, 1_000_000),
-        ModelInfo("gpt-4o-mini", 0.15, 0.60, 128_000),
-        ModelInfo("gpt-4o", 2.50, 10.0, 128_000),
-        ModelInfo("o4-mini", 1.10, 4.40, 200_000),
-        ModelInfo("o3-mini", 1.10, 4.40, 200_000, vision = false),
-        ModelInfo("o3", 2.00, 8.00, 200_000),
+        ModelInfo("gpt-5-nano", 0.05, 0.40, 400_000, maxOutput = 128000),
+        ModelInfo("gpt-5-mini", 0.25, 2.00, 400_000, maxOutput = 128000),
+        ModelInfo("gpt-5", 1.25, 10.0, 400_000, maxOutput = 128000),
+        ModelInfo("gpt-4.1-nano", 0.10, 0.40, 1_000_000, maxOutput = 32768),
+        ModelInfo("gpt-4.1-mini", 0.40, 1.60, 1_000_000, maxOutput = 32768),
+        ModelInfo("gpt-4.1", 2.00, 8.00, 1_000_000, maxOutput = 32768),
+        ModelInfo("gpt-4o-mini", 0.15, 0.60, 128_000, maxOutput = 16384),
+        ModelInfo("gpt-4o", 2.50, 10.0, 128_000, maxOutput = 16384),
+        ModelInfo("o4-mini", 1.10, 4.40, 200_000, maxOutput = 100000),
+        ModelInfo("o3-mini", 1.10, 4.40, 200_000, vision = false, maxOutput = 100000),
+        ModelInfo("o3", 2.00, 8.00, 200_000, maxOutput = 100000),
         // Anthropic
-        ModelInfo("claude-opus-4", 15.0, 75.0, 200_000),
-        ModelInfo("claude-sonnet-4", 3.00, 15.0, 200_000),
-        ModelInfo("claude-haiku-4", 1.00, 5.00, 200_000),
-        ModelInfo("claude-3-7-sonnet", 3.00, 15.0, 200_000),
-        ModelInfo("claude-3-5-haiku", 0.80, 4.00, 200_000),
+        ModelInfo("claude-opus-4", 15.0, 75.0, 200_000, maxOutput = 32000),
+        ModelInfo("claude-sonnet-4", 3.00, 15.0, 200_000, maxOutput = 64000),
+        ModelInfo("claude-haiku-4", 1.00, 5.00, 200_000, maxOutput = 64000),
+        ModelInfo("claude-3-7-sonnet", 3.00, 15.0, 200_000, maxOutput = 64000),
+        ModelInfo("claude-3-5-haiku", 0.80, 4.00, 200_000, maxOutput = 8192),
         // Google
-        ModelInfo("gemini-2.5-pro", 1.25, 10.0, 1_000_000),
-        ModelInfo("gemini-2.5-flash-lite", 0.10, 0.40, 1_000_000),
-        ModelInfo("gemini-2.5-flash", 0.30, 2.50, 1_000_000),
-        ModelInfo("gemini-2.0-flash", 0.10, 0.40, 1_000_000),
+        ModelInfo("gemini-3", 2.00, 12.0, 1_000_000, maxOutput = 65_536),
+        ModelInfo("gemini-2.5-pro", 1.25, 10.0, 1_000_000, maxOutput = 65536),
+        ModelInfo("gemini-2.5-flash-lite", 0.10, 0.40, 1_000_000, maxOutput = 65536),
+        ModelInfo("gemini-2.5-flash", 0.30, 2.50, 1_000_000, maxOutput = 65536),
+        ModelInfo("gemini-2.0-flash", 0.10, 0.40, 1_000_000, maxOutput = 8192),
         // DeepSeek
-        ModelInfo("deepseek-reasoner", 0.55, 2.19, 64_000, vision = false),
-        ModelInfo("deepseek-chat", 0.27, 1.10, 64_000, vision = false),
+        ModelInfo("deepseek-reasoner", 0.55, 2.19, 64_000, vision = false, maxOutput = 32768),
+        ModelInfo("deepseek-chat", 0.27, 1.10, 64_000, vision = false, maxOutput = 8192),
         // Groq / open models
-        ModelInfo("llama-3.3-70b", 0.59, 0.79, 128_000, vision = false),
-        ModelInfo("llama-3.1-8b", 0.05, 0.08, 128_000, vision = false),
-        ModelInfo("qwen", 0.30, 0.90, 128_000, vision = false),
-        ModelInfo("mixtral", 0.24, 0.24, 32_000, vision = false)
+        ModelInfo("llama-3.3-70b", 0.59, 0.79, 128_000, vision = false, maxOutput = 32768),
+        ModelInfo("llama-3.1-8b", 0.05, 0.08, 128_000, vision = false, maxOutput = 8192),
+        ModelInfo("qwen", 0.30, 0.90, 128_000, vision = false, maxOutput = 8192),
+        ModelInfo("mixtral", 0.24, 0.24, 32_000, vision = false, maxOutput = 8192)
     )
 
     private val fallback = ModelInfo("*", 1.00, 3.00, 32_000)
@@ -76,6 +79,26 @@ object PricingCatalog {
     }
 
     fun contextWindow(model: String): Int = info(model).contextTokens
+
+    fun isKnown(model: String): Boolean = info(model) !== fallback
+
+    /**
+     * Token output efektif untuk request. [requested] <= 0 berarti otomatis:
+     * pakai batas model (maks 32k) dan sisakan ruang untuk prompt di context window.
+     * Nilai manual dipotong ke batas model bila modelnya dikenal.
+     */
+    fun effectiveMaxTokens(model: String, requested: Int, promptTokens: Int): Int {
+        val i = info(model)
+        val known = i !== fallback
+        val room = (i.contextTokens - promptTokens - 1_024).coerceAtLeast(1_024)
+        return if (requested <= 0) {
+            minOf(i.maxOutput, AUTO_CAP, room)
+        } else if (known) {
+            minOf(requested, i.maxOutput, room).coerceAtLeast(256)
+        } else requested
+    }
+
+    private const val AUTO_CAP = 32_768
 
     fun supportsVision(model: String): Boolean = info(model).vision
 
