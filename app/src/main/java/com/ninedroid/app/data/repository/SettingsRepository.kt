@@ -34,7 +34,8 @@ data class AppSettings(
     val allowedScopes: Set<String> = emptySet(),
     val creatorAgentsV2: Boolean = false,
     val agentsV3: Boolean = false,
-    val agentsV4: Boolean = false
+    val agentsV4: Boolean = false,
+    val smartAssistantSeeded: Boolean = false
 )
 
 class SettingsRepository(context: Context) {
@@ -68,7 +69,8 @@ class SettingsRepository(context: Context) {
         allowedScopes = prefs.getStringSet(K_SCOPES, emptySet())?.toSet() ?: emptySet(),
         creatorAgentsV2 = prefs.getBoolean(K_CREATORS_V2, false),
         agentsV3 = prefs.getBoolean(K_AGENTS_V3, false),
-        agentsV4 = prefs.getBoolean(K_AGENTS_V4, false)
+        agentsV4 = prefs.getBoolean(K_AGENTS_V4, false),
+        smartAssistantSeeded = prefs.getBoolean(K_SMART, false)
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -96,6 +98,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_CREATORS_V2, next.creatorAgentsV2)
             .putBoolean(K_AGENTS_V3, next.agentsV3)
             .putBoolean(K_AGENTS_V4, next.agentsV4)
+            .putBoolean(K_SMART, next.smartAssistantSeeded)
             .apply()
         _settings.value = next
     }
@@ -123,5 +126,6 @@ class SettingsRepository(context: Context) {
         private const val K_CREATORS_V2 = "creator_agents_v2"
         private const val K_AGENTS_V3 = "agents_v3"
         private const val K_AGENTS_V4 = "agents_v4"
+        private const val K_SMART = "smart_assistant_seeded"
     }
 }

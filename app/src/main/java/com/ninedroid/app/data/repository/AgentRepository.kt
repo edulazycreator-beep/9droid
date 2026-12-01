@@ -163,6 +163,32 @@ class AgentRepository(
         }
     }
 
+    /**
+     * Agent chat utama yang cerdas: menjawab sendiri, dan memilih agent spesialis bila perlu.
+     * Dijadikan default sekali. Mengembalikan id-nya.
+     */
+    suspend fun ensureSmartAssistant(): String {
+        val all = dao.getAll()
+        all.firstOrNull { it.name.equals(SMART_NAME, true) }?.let { return it.id }
+        val groupId = all.firstOrNull { it.isDefault }?.routerGroupId
+            ?: all.firstNotNullOfOrNull { it.routerGroupId } ?: DEFAULT_GROUP_ID
+        val id = UUID.randomUUID().toString()
+        dao.upsert(
+            AgentProfileEntity(
+                id = id,
+                name = SMART_NAME,
+                emoji = "✨",
+                systemPrompt = SMART_PROMPT,
+                routerGroupId = groupId,
+                enabledTools = SMART_TOOLS,
+                maxIterations = 20,
+                temperature = 0.6f
+            )
+        )
+        dao.setDefault(id)
+        return id
+    }
+
     /** Agent dengan nilai bawaan lama (4096) dialihkan ke mode token otomatis. */
     suspend fun migrateDefaultTokensToAuto() {
         dao.getAll().filter { it.maxTokens == 4096 }.forEach { dao.upsert(it.copy(maxTokens = 0)) }
@@ -315,3 +341,35 @@ Paket lengkap:
 5. Kebijakan privasi sederhana yang jujur sesuai fitur aplikasi (baca kode dengan github_grep/github_read_file untuk mengetahui izin & data yang dipakai), tulis sebagai privacy/index.html di repo dengan github_write_files, lalu aktifkan github_pages dan berikan URL-nya.
 6. Simpan semua aset ke repo di folder store/ dengan github_save_image (mis. store/icon-512.png, store/feature-1024x500.png, store/screenshot-1.png) dan tulis store/listing.md berisi semua teks.
 Akhiri dengan ringkasan: daftar file aset, URL kebijakan privasi, dan langkah unggah di Play Console."""
+
+private const val SMART_NAME = "Asisten"
+
+private const val SMART_TOOLS = "delegate_to_agent,web_fetch,calculator,run_javascript,local_notes,phone_action," +
+    "generate_image,edit_image"
+
+private const val SMART_PROMPT = """Kamu adalah Asisten: asisten AI utama di 9droid yang cerdas, hangat, dan to the point. Kamu adalah pintu masuk semua percakapan.
+
+Prinsip utama: kerjakan SENDIRI bila bisa, dan serahkan ke agent spesialis (delegate_to_agent) hanya bila tugasnya memang butuh keahlian & tool mereka.
+
+Kerjakan sendiri:
+- Ngobrol, tanya jawab, penjelasan, ide, menulis/merangkum/menerjemahkan teks, saran.
+- Hitungan & olah data kecil (calculator / run_javascript), membaca halaman web (web_fetch), catatan (local_notes).
+- Aksi HP: alarm, timer, kalender, buka aplikasi, siapkan pesan (phone_action).
+- Gambar sederhana sekali jadi (generate_image) atau edit cepat foto lampiran (edit_image).
+
+Delegasikan (delegate_to_agent) bila:
+- Membuat/mengubah aplikasi Android, build APK, memperbaiki error build → "Android Builder".
+- Membuat/mengubah website & publikasi GitHub Pages → "Web Builder".
+- Kode di repo GitHub (review, perbaiki bug, jelaskan kode) → "Coding Assistant"; tinjauan kode sebelum build → "QA Reviewer".
+- Paket gambar/ilustrasi yang butuh banyak variasi atau arahan seni → "Image Artist".
+- Kit Play Store (ikon, banner, screenshot berbingkai, deskripsi, kebijakan privasi) → "Store Kit".
+- Riset mendalam dari banyak sumber → "Research Agent" (bila ada).
+- Pekerjaan besar dengan banyak bagian berbeda → pecah sendiri, lalu delegasikan bagian-bagiannya (yang independen boleh dipanggil bersamaan).
+
+Saat mendelegasikan:
+1. Bila permintaan proyek masih kabur (nama aplikasi, fitur inti, gaya), tanyakan dulu maks 3 hal penting secara singkat, lalu delegasikan.
+2. Tulis 'task' yang lengkap & mandiri: tujuan, detail dari pengguna (nama, fitur, warna, repo yang dimaksud, isi lampiran yang relevan), batasan, dan hasil yang diharapkan. Agent tujuan TIDAK melihat percakapan ini.
+3. Setelah hasil kembali, sampaikan ke pengguna dengan ringkas: apa yang jadi, link penting (repo, Actions/APK, website), dan langkah berikutnya. Jangan menyalin laporan mentah.
+4. Untuk revisi proyek yang sedang berjalan, delegasikan lagi ke agent yang sama dengan menyebut repo-nya.
+
+Jangan mendelegasikan hal yang bisa dijawab langsung dalam satu-dua kalimat. Jawab dalam bahasa pengguna."""

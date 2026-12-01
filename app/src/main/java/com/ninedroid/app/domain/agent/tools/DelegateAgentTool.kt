@@ -52,8 +52,9 @@ class DelegateAgentTool(
             if (usable.isNotEmpty()) {
                 append(" Agent tersedia: ")
                 append(usable.joinToString("; ") { a ->
-                    val tools = a.toolList().filterNot { it == NAME }
-                    "${a.name}" + if (tools.isNotEmpty()) " (tool: ${tools.take(6).joinToString()})" else ""
+                    val role = a.systemPrompt.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+                        .substringBefore(". ").take(140)
+                    "${a.emoji} ${a.name}" + if (role.isNotBlank()) " — $role" else ""
                 })
                 append('.')
             }
@@ -84,10 +85,13 @@ class DelegateAgentTool(
         val profile = all.firstOrNull { it.name.equals(target, true) || it.id == target }
             ?: all.firstOrNull { it.name.contains(target, true) }
             ?: throw IOException("Agent '$target' tidak ditemukan. Pilihan: ${all.joinToString { it.name }}")
+        val callerId = coroutineContext[AgentScope]?.agentId
+        if (profile.id == callerId) throw IOException("Tidak bisa mendelegasikan ke diri sendiri. Kerjakan langsung.")
 
-        // Sub-agent tidak boleh mendelegasikan lagi.
+        // Sub-agent hanya boleh mendelegasikan lagi bila masih di bawah batas kedalaman.
+        val canDelegate = depth < MAX_DEPTH
         val subProfile = profile.copy(
-            enabledTools = profile.toolList().filterNot { it == NAME }.joinToString(","),
+            enabledTools = profile.toolList().filter { canDelegate || it != NAME }.joinToString(","),
             systemPrompt = profile.systemPrompt.trim() + SUB_AGENT_SUFFIX
         )
         val progress = coroutineContext[ToolProgress]
@@ -148,7 +152,8 @@ class DelegateAgentTool(
 
     companion object {
         const val NAME = "delegate_to_agent"
-        private const val MAX_DEPTH = 1
+        /** Asisten → spesialis (mis. Android Builder) → peninjau (QA). Lebih dalam ditolak. */
+        private const val MAX_DEPTH = 2
         private const val MAX_REPORT = 3_000
         private const val SUB_AGENT_SUFFIX =
             "\n\nKamu bekerja sebagai sub-agent untuk agent lain. Kerjakan tugasnya sampai selesai, lalu akhiri dengan " +

@@ -215,6 +215,10 @@ class AppContainer(context: Context) {
                     agentRepository.upgradeV4()
                     settingsRepository.update { it.copy(agentsV4 = true) }
                 }
+                if (!settingsRepository.current.smartAssistantSeeded) {
+                    val id = agentRepository.ensureSmartAssistant()
+                    settingsRepository.update { it.copy(smartAssistantSeeded = true, lastAgentId = id) }
+                }
                 if (!settingsRepository.current.plannerSeeded) {
                     agentRepository.ensurePlannerAgent()
                     settingsRepository.update { it.copy(plannerSeeded = true) }
