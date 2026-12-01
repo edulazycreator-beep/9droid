@@ -180,7 +180,7 @@ private fun TraceStep(step: AgentStep, isLast: Boolean) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    if (step.type == StepType.TOOL_CALL) step.title else kind,
+                    if (step.type == StepType.REASONING) kind else step.title.ifBlank { kind },
                     style = MaterialTheme.typography.labelMedium,
                     color = NineColors.SecondaryText,
                     modifier = Modifier.weight(1f)

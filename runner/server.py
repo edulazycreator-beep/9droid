@@ -1535,6 +1535,20 @@ def engine_call(run, messages, tools, temperature):
     return data
 
 
+def msgs_size(messages) -> int:
+    """Perkiraan ukuran konteks dalam karakter (gambar dihitung ±1500, bukan panjang base64-nya)."""
+    total = 0
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, list):
+            total += sum(len(p.get("text", "")) if p.get("type") == "text" else 1500 for p in c if isinstance(p, dict))
+        else:
+            total += len(str(c or ""))
+        for tc in m.get("tool_calls") or []:
+            total += len(tc.get("function", {}).get("arguments") or "")
+    return total
+
+
 def summarize_middle(run, messages):
     """Ringkas langkah lama bila konteks membengkak (seperti compaction)."""
     if len(messages) < 8:
@@ -1678,15 +1692,21 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
     final = ""
     carry = ""
     continuations = 0
+    last_summary = -99
     for it in range(1, max_iter + 1):
         if run.get("_cancel"):
             raise RuntimeError("Dihentikan pengguna")
-        total = sum(len(str(m.get("content") or "")) for m in messages)
-        if total > 120_000:
+        # Hanya screenshot terbaru yang dikirim ke model; yang lama diganti catatan teks.
+        img_msgs = [m for m in messages if isinstance(m.get("content"), list)]
+        for m in img_msgs[:-1]:
+            m["content"] = "[Screenshot lama dihapus dari konteks]"
+        if msgs_size(messages) > 120_000:
             for m in messages[1:-6]:
                 if m.get("role") == "tool" and len(m.get("content") or "") > 1500:
                     m["content"] = m["content"][:1500] + "\n…[hasil lama dipangkas]"
-            if sum(len(str(m.get("content") or "")) for m in messages) > 240_000:
+            # Ringkas paling sering tiap 6 langkah agar tidak berulang terus.
+            if msgs_size(messages) > 240_000 and it - last_summary >= 6:
+                last_summary = it
                 summarize_middle(run, messages)
         if it == max_iter:
             messages.append({"role": "user", "content": "[Sistem] Ini langkah terakhir. Berikan jawaban akhir sekarang tanpa memanggil tool."})
