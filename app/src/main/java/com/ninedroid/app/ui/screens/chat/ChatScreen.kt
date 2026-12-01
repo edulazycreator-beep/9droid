@@ -1273,7 +1273,15 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ThinkChip(state.deepThink, actions.onToggleThink)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ThinkChip(state.deepThink, actions.onToggleThink)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (state.vpsActive) "🖥️ VPS" else "📱 HP",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NineColors.FaintText
+                )
+            }
             val label = if (tokens > 40) {
                 "~${TokenEstimator.format(tokens)} token konteks" +
                     if (tokens > ConversationSummarizer.THRESHOLD_TOKENS) " · akan diringkas" else ""

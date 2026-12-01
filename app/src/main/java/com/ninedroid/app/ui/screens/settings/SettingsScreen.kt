@@ -217,12 +217,14 @@ fun SettingsScreen(
             SectionHeader("Integrasi", Modifier.padding(top = 28.dp))
             Group {
                 ListRow(
-                    title = "GitHub & server lain",
-                    subtitle = "Hubungkan di tab Agent → Server MCP (GitHub, Notion, dll.). Dipakai untuk membuat aplikasi & website.",
+                    title = "Server MCP lain",
+                    subtitle = "Notion, Google, dll. — tambahkan di tab Agent → Server MCP.",
                     subtitleMaxLines = 3,
                     leading = { IconBadge(NineIcons.Agents) },
                     horizontalPadding = 18.dp
                 )
+                Divider(inset = 68.dp)
+                GitHubRow()
                 Divider(inset = 68.dp)
                 RunnerRow()
                 Divider(inset = 68.dp)

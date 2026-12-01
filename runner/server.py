@@ -27,7 +27,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.2.2"
+VERSION = "1.3.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -1132,7 +1132,7 @@ Akhiri dengan laporan ringkas dalam bahasa pengguna: apa yang dikerjakan, hasil,
 LLM_UA = "okhttp/4.12.0"
 
 
-def call_llm(endpoints: list, messages: list, tools: list, temperature: float = 0.3, deep=False, cancel=None) -> dict:
+def call_llm(endpoints: list, messages: list, tools: list, temperature: float = 0.3, deep=False, cancel=None, on_text=None) -> dict:
     last = "tidak ada endpoint model"
     for ep in endpoints:
         if cancel and cancel():
@@ -1161,9 +1161,12 @@ def call_llm(endpoints: list, messages: list, tools: list, temperature: float = 
             if cancel and cancel():
                 raise RuntimeError("Dihentikan pengguna")
             try:
-                req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
-                with urllib.request.urlopen(req, timeout=300) as r:
-                    data = json.loads(r.read().decode())
+                if on_text is not None:
+                    data = stream_llm(ep, body, headers, url, on_text, cancel)
+                else:
+                    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
+                    with urllib.request.urlopen(req, timeout=300) as r:
+                        data = json.loads(r.read().decode())
                 if data.get("choices"):
                     return data
                 last = f"respons tanpa choices: {str(data)[:300]}"
@@ -1256,6 +1259,175 @@ def run_agent_task(t, endpoints=None, system=None):
 # ---------------------------------------------------------------------------
 # Mesin chat VPS: seluruh percakapan 9droid dikerjakan di VPS (tetap jalan walau HP mati)
 # ---------------------------------------------------------------------------
+
+# ---- Streaming model (teks mengalir di Mode VPS) ----------------------------
+
+
+def stream_llm(ep: dict, body: dict, headers: dict, url: str, on_text, cancel) -> dict:
+    """Panggil chat/completions dengan stream=true; rakit kembali menjadi respons gaya non-stream."""
+    b = dict(body, stream=True)
+    req = urllib.request.Request(url, data=json.dumps(b).encode(), headers=dict(headers, Accept="text/event-stream"), method="POST")
+    content, reasoning, finish, model, usage = [], [], None, None, None
+    calls: dict = {}
+    with urllib.request.urlopen(req, timeout=300) as r:
+        ctype = r.headers.get("Content-Type", "")
+        if "event-stream" not in ctype:
+            data = json.loads(r.read().decode())  # penyedia mengabaikan stream
+            if data.get("choices"):
+                return data
+            raise RuntimeError(f"respons tanpa choices: {str(data)[:300]}")
+        for raw in r:
+            if cancel and cancel():
+                raise RuntimeError("Dihentikan pengguna")
+            line = raw.decode("utf-8", errors="replace").strip()
+            if not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if payload == "[DONE]":
+                break
+            try:
+                chunk = json.loads(payload)
+            except ValueError:
+                continue
+            if chunk.get("error"):
+                raise RuntimeError(str(chunk["error"])[:300])
+            model = chunk.get("model") or model
+            usage = chunk.get("usage") or usage
+            for ch in chunk.get("choices") or []:
+                d = ch.get("delta") or {}
+                if d.get("content"):
+                    content.append(d["content"])
+                    on_text("".join(content))
+                rc = d.get("reasoning_content") or d.get("reasoning")
+                if isinstance(rc, str) and rc:
+                    reasoning.append(rc)
+                for tc in d.get("tool_calls") or []:
+                    slot = calls.setdefault(tc.get("index", len(calls)), {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                    if tc.get("id"):
+                        slot["id"] = tc["id"]
+                    fn = tc.get("function") or {}
+                    if fn.get("name"):
+                        slot["function"]["name"] += fn["name"]
+                    if fn.get("arguments"):
+                        slot["function"]["arguments"] += fn["arguments"]
+                if ch.get("finish_reason"):
+                    finish = ch["finish_reason"]
+    msg = {"role": "assistant", "content": "".join(content)}
+    if reasoning:
+        msg["reasoning_content"] = "".join(reasoning)
+    if calls:
+        msg["tool_calls"] = [dict(v, id=v["id"] or f"call_{i}") for i, v in sorted(calls.items())]
+    return {"choices": [{"message": msg, "finish_reason": finish}], "usage": usage or {}, "model": model}
+
+
+# ---- Klien MCP (server MCP milik pengguna, dipakai di Mode VPS) ------------
+
+_mcp_sessions: dict = {}
+
+
+def mcp_rpc(server: dict, method: str, params: dict, notify: bool = False):
+    url = server["url"]
+    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+               "User-Agent": LLM_UA, "MCP-Protocol-Version": "2025-06-18"}
+    headers.update(server.get("headers") or {})
+    sid = _mcp_sessions.get(url)
+    if sid and method != "initialize":
+        headers["Mcp-Session-Id"] = sid
+    msg = {"jsonrpc": "2.0", "method": method, "params": params}
+    if not notify:
+        msg["id"] = secrets.randbelow(10 ** 9)
+    req = urllib.request.Request(url, data=json.dumps(msg).encode(), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=120) as r:
+        if r.headers.get("Mcp-Session-Id"):
+            _mcp_sessions[url] = r.headers["Mcp-Session-Id"]
+        if notify:
+            return None
+        body = r.read().decode(errors="replace")
+        if "event-stream" in (r.headers.get("Content-Type") or ""):
+            for line in body.splitlines():
+                if line.startswith("data:"):
+                    try:
+                        obj = json.loads(line[5:].strip())
+                    except ValueError:
+                        continue
+                    if obj.get("id") == msg["id"]:
+                        body = json.dumps(obj)
+                        break
+        obj = json.loads(body)
+    if obj.get("error"):
+        raise RuntimeError(f"MCP error: {obj['error'].get('message', obj['error'])}")
+    return obj.get("result") or {}
+
+
+def mcp_call(server: dict, tool: str, args: dict):
+    url = server["url"]
+    for attempt in range(2):
+        try:
+            if url not in _mcp_sessions:
+                mcp_rpc(server, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                               "clientInfo": {"name": "9droid-vps", "version": VERSION}})
+                _mcp_sessions.setdefault(url, "")
+                mcp_rpc(server, "notifications/initialized", {}, notify=True)
+            res = mcp_rpc(server, "tools/call", {"name": tool, "arguments": args})
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 404 and attempt == 0:
+                _mcp_sessions.pop(url, None)  # sesi kedaluwarsa
+                continue
+            raise RuntimeError(f"HTTP {e.code}: {friendly_http(e.code, e.read().decode(errors='replace'))}")
+    parts, images = [], []
+    for c in res.get("content") or []:
+        if c.get("type") == "text":
+            parts.append(c.get("text", ""))
+        elif c.get("type") == "image" and c.get("data"):
+            images.append({"mime": c.get("mimeType", "image/png"), "data": c["data"]})
+        elif c.get("type") == "resource":
+            parts.append(str((c.get("resource") or {}).get("text") or ""))
+    text = "\n".join(parts).strip() or (json.dumps(res.get("structuredContent"))[:8000] if res.get("structuredContent") else "(tanpa output)")
+    if res.get("isError"):
+        raise RuntimeError(text)
+    return {"text": text, "images": images}
+
+
+# ---- Dokumen pengetahuan (dikirim 9droid, dicari di VPS) -------------------
+
+def _tokens(s: str) -> list:
+    return [t for t in re.findall(r"[a-z0-9à-ÿ]+", s.lower()) if len(t) > 1]
+
+
+def knowledge_search(chunks: list, query: str, k: int = 5) -> str:
+    import math
+    q = set(_tokens(query))
+    if not q or not chunks:
+        return "Tidak ada dokumen pengetahuan."
+    n = len(chunks)
+    df = {t: sum(1 for c in chunks if t in c["_tok"]) for t in q}
+    scored = []
+    for c in chunks:
+        tf = c["_tf"]
+        score = sum((tf.get(t, 0) / (tf.get(t, 0) + 1.2)) * math.log(1 + n / (1 + df[t])) for t in q)
+        if score > 0:
+            scored.append((score, c))
+    scored.sort(key=lambda x: -x[0])
+    if not scored:
+        return f"Tidak ada bagian dokumen yang cocok dengan \"{query}\"."
+    return "\n\n".join(f"[{c['doc']}, hal. {c['page']}]\n{c['text'][:1500]}" for _, c in scored[:k])
+
+
+def prepare_knowledge(raw: list) -> list:
+    out = []
+    for c in raw or []:
+        toks = _tokens(c.get("text", ""))
+        tf: dict = {}
+        for t in toks:
+            tf[t] = tf.get(t, 0) + 1
+        out.append({"doc": c.get("doc", ""), "page": c.get("page", 0), "text": c.get("text", ""), "_tok": set(toks), "_tf": tf})
+    return out
+
+
+KNOWLEDGE_DEF = {"name": "search_knowledge", "description": "Cari di dokumen pengetahuan agent (PDF/teks yang diunggah pengguna). Kutip sumbernya [nama, hal. N].",
+                 "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}
+
 
 CHAT_DIR = DATA / "chat"
 CHAT_DIR.mkdir(parents=True, exist_ok=True)
@@ -1516,10 +1688,11 @@ def wait_user(run, kind: str, payload: dict, timeout: int = 1800):
     return ans
 
 
-def engine_call(run, messages, tools, temperature):
+def engine_call(run, messages, tools, temperature, on_text=None):
     eps = run["endpoints"]
     try:
-        data = call_llm(eps, messages, tools, temperature=temperature, deep=run.get("deep_think"), cancel=lambda: run.get("_cancel"))
+        data = call_llm(eps, messages, tools, temperature=temperature, deep=run.get("deep_think"),
+                        cancel=lambda: run.get("_cancel"), on_text=on_text)
     except RuntimeError:
         # Model tanpa dukungan gambar: buang screenshot lalu coba sekali lagi.
         if not any(isinstance(m.get("content"), list) for m in messages):
@@ -1527,7 +1700,8 @@ def engine_call(run, messages, tools, temperature):
         for m in messages:
             if isinstance(m.get("content"), list):
                 m["content"] = "[Screenshot tidak bisa dikirim ke model ini (tidak mendukung gambar)]"
-        data = call_llm(eps, messages, tools, temperature=temperature, deep=run.get("deep_think"), cancel=lambda: run.get("_cancel"))
+        data = call_llm(eps, messages, tools, temperature=temperature, deep=run.get("deep_think"),
+                        cancel=lambda: run.get("_cancel"), on_text=on_text)
     u = data.get("usage") or {}
     run["usage"]["prompt"] += int(u.get("prompt_tokens") or 0)
     run["usage"]["completion"] += int(u.get("completion_tokens") or 0)
@@ -1572,6 +1746,14 @@ def summarize_middle(run, messages):
 
 
 def exec_tool(run, agent, name, args, depth, parent_step):
+    mcp = (run.get("_mcp_map") or {}).get(name)
+    if mcp:
+        out = mcp_call(mcp["server"], mcp["tool"], args)
+        for im in out.get("images", [])[:2]:
+            run.setdefault("_vision", []).append(im)
+        return out["text"]
+    if name == "search_knowledge":
+        return knowledge_search(run.get("_knowledge") or [], str(args.get("query") or ""))
     if name in HANDLERS and name in CORE_RUNNER:
         if "workspace" not in args and name not in ("job_status", "database", "schedule"):
             args["workspace"] = run["workspace"]
@@ -1677,6 +1859,11 @@ def tools_for(agent, depth, run):
     defs = [d for d in TOOLS if d["name"] in names] + [d for d in ENGINE_TOOL_DEFS if d["name"] in names]
     if depth == 0:
         defs.append(ASK_DEF)
+        if run.get("_knowledge"):
+            defs.append(KNOWLEDGE_DEF)
+    for exposed, m in (run.get("_mcp_map") or {}).items():
+        defs.append({"name": exposed, "description": m["description"] or f"Tool {m['tool']} dari {m['server']['name']}",
+                     "inputSchema": m["schema"] if isinstance(m.get("schema"), dict) else {"type": "object", "properties": {}}})
     if depth < 2 and len(run.get("agents") or []) > 1:
         roster = "; ".join(f"{x['name']}: {x.get('role', '')[:90]}" for x in run["agents"] if x["name"] != agent["name"])
         defs.append(dict(DELEGATE_DEF, description=DELEGATE_DEF["description"] + " Agent: " + roster))
@@ -1710,7 +1897,16 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                 summarize_middle(run, messages)
         if it == max_iter:
             messages.append({"role": "user", "content": "[Sistem] Ini langkah terakhir. Berikan jawaban akhir sekarang tanpa memanggil tool."})
-        data = engine_call(run, messages, tools if it < max_iter else [], float(agent.get("temperature") or 0.5))
+        stream_cb = None
+        if depth == 0:
+            last_push = [0.0]
+
+            def stream_cb(partial, _carry=carry):
+                run["text"] = _carry + partial
+                if time.time() - last_push[0] > 0.6:
+                    last_push[0] = time.time()
+                    persist_run(run)
+        data = engine_call(run, messages, tools if it < max_iter else [], float(agent.get("temperature") or 0.5), stream_cb)
         choice = data["choices"][0]
         msg = choice.get("message") or {}
         content = msg.get("content") or ""
@@ -1734,6 +1930,8 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
             break
         if content.strip():
             new_step(run, "REASONING", f"Pemikiran (iterasi {it})", output=content, iteration=it, parent=parent_step)
+        if depth == 0:
+            run["text"] = carry  # teks tadi menjadi langkah "Pemikiran"
         messages.append({"role": "assistant", "content": content, "tool_calls": calls})
         # Delegasi paralel; tool lain berurutan.
         results = {}
@@ -1773,6 +1971,9 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
             started = time.time()
             out, is_err = "", False
             level = risk_of(name, args)
+            mm = (run.get("_mcp_map") or {}).get(name)
+            if mm and not mm.get("read_only"):
+                level = "write"
             mode = run.get("approval_mode", "auto")
             allowed = run.setdefault("allowed_tools", [])
             need = (level == "destructive" and mode != "full") or (level == "write" and mode == "ask" and name not in allowed)
@@ -1840,6 +2041,21 @@ def chat_run_thread(run):
         RUNS.pop(run["id"], None)
 
 
+def build_mcp_map(servers: list) -> dict:
+    out = {}
+    for srv in servers:
+        if not srv.get("url"):
+            continue
+        slug = re.sub(r"[^a-z0-9]+", "_", str(srv.get("name") or "mcp").lower()).strip("_")[:16] or "mcp"
+        for t in srv.get("tools") or []:
+            tool = str(t.get("name") or "")
+            exposed = f"{slug}__{re.sub(r'[^a-zA-Z0-9_-]', '_', tool)}"[:64]
+            out[exposed] = {"server": {"name": srv.get("name"), "url": srv["url"], "headers": srv.get("headers") or {}},
+                            "tool": tool, "description": str(t.get("description") or "")[:800], "schema": t.get("inputSchema"),
+                            "read_only": bool(t.get("readOnly"))}
+    return out
+
+
 def start_chat_run(data: dict) -> dict:
     if not data.get("endpoints"):
         raise ValueError("endpoints kosong")
@@ -1860,6 +2076,8 @@ def start_chat_run(data: dict) -> dict:
         "steps": [], "text": "", "pending": None, "usage": {"prompt": 0, "completion": 0}, "model": "",
         "images": [], "memory_ops": [], "canvas_ops": [], "canvases": {c["id"]: c for c in data.get("canvases") or [] if c.get("id")},
         "_history": data.get("history") or [],
+        "_knowledge": prepare_knowledge(data.get("knowledge")),
+        "_mcp_map": build_mcp_map(data.get("mcp_servers") or []),
     }
     with _run_lock:
         RUNS[run["id"]] = run

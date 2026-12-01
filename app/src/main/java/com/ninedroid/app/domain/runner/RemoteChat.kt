@@ -48,7 +48,10 @@ class RemoteChat(
     private val memory: MemoryStore,
     private val canvases: CanvasStore,
     private val attachments: AttachmentStore,
-    private val github: GitHubApi
+    private val github: GitHubApi,
+    private val tools: com.ninedroid.app.data.repository.ToolsRepository,
+    private val oauth: com.ninedroid.app.domain.agent.mcp.McpOAuth,
+    private val knowledge: com.ninedroid.app.domain.knowledge.KnowledgeStore
 ) {
     private val prefs = context.getSharedPreferences("ninedroid_remote_chat", Context.MODE_PRIVATE)
     private val mutex = Mutex()
@@ -101,6 +104,8 @@ class RemoteChat(
             "deep_think" to deepThink,
             "memory_enabled" to s.memoryEnabled,
             "skills" to skills.all().map { mapOf("name" to it.name, "instructions" to it.instructions) },
+            "mcp_servers" to withContext(Dispatchers.IO) { runCatching { mcpServersFor(agent) }.getOrDefault(emptyList()) },
+            "knowledge" to withContext(Dispatchers.IO) { runCatching { knowledge.exportChunks(agent.id) }.getOrDefault(emptyList()) },
             "canvases" to canvases.forSession(session.id).takeLast(6).map {
                 mapOf("id" to it.id, "title" to it.title, "type" to it.type, "language" to it.language,
                     "content" to canvases.content(it.id).orEmpty().take(60_000))
@@ -110,6 +115,27 @@ class RemoteChat(
         prefs.edit().putString("r_$id", session.id).apply()
         VpsTasks.Scheduler.apply(context, true)
         return id
+    }
+
+    /** Server MCP milik agent (selain VPS Runner) beserta header login & daftar tool-nya. */
+    private suspend fun mcpServersFor(agent: AgentProfileEntity): List<Map<String, Any?>> {
+        val wanted = agent.toolList().filter { it.startsWith("mcp:") }.map { it.removePrefix("mcp:") }.toSet()
+        return tools.getMcpServers().filter { it.enabled && it.id in wanted && it.id != RunnerConnector.SERVER_ID }.map { s ->
+            val headers = com.ninedroid.app.data.repository.ProviderRepository.parseHeaderLines(s.headers).toMutableMap()
+            oauth.authorizationHeader(s.id)?.let { headers["Authorization"] = it }
+            mapOf(
+                "name" to s.name, "url" to s.url.trim(), "headers" to headers,
+                "tools" to com.ninedroid.app.data.repository.ToolJson.decodeMcpTools(s.toolsJson).map {
+                    mapOf("name" to it.name, "description" to it.description, "inputSchema" to it.inputSchema, "readOnly" to it.readOnly)
+                }
+            )
+        }
+    }
+
+    /** Buang run (mis. sebelum dikerjakan ulang di HP). */
+    suspend fun discard(runId: String) {
+        prefs.edit().remove("r_$runId").remove("n_$runId").apply()
+        runCatching { api.rpc("POST", "/api/chat/runs/$runId/ack", emptyMap<String, Any?>()) }
     }
 
     /** null = tidak berubah sejak [rev]. */

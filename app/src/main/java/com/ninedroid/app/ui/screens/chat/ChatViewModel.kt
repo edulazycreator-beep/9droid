@@ -114,7 +114,9 @@ data class ChatUiState(
     val question: PendingQuestion? = null,
     val deepThink: Boolean = false,
     /** Untuk saran perintah "/" di kolom chat. */
-    val skills: List<SkillStore.Skill> = emptyList()
+    val skills: List<SkillStore.Skill> = emptyList(),
+    /** Mode VPS aktif (runner terhubung & Mode VPS menyala). */
+    val vpsActive: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -137,15 +139,20 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         container.providerRepository.keys,
         container.providerRepository.groups,
         container.tts.speakingId,
-        container.skillStore.skills
-    ) { s, k, g, speaking, skills -> Extras(s.showRouteBadge, k.isNotEmpty(), g.associate { it.id to it.name }, speaking, skills) }
+        combine(container.skillStore.skills, container.toolsRepository.mcpServers) { sk, servers ->
+            sk to servers.any { it.id == com.ninedroid.app.domain.runner.RunnerConnector.SERVER_ID && it.enabled }
+        }
+    ) { s, k, g, speaking, skv ->
+        Extras(s.showRouteBadge, k.isNotEmpty(), g.associate { it.id to it.name }, speaking, skv.first, s.vpsMode && skv.second)
+    }
 
     private data class Extras(
         val showBadge: Boolean,
         val hasKeys: Boolean,
         val groupNames: Map<String, String>,
         val speakingId: String?,
-        val skills: List<SkillStore.Skill>
+        val skills: List<SkillStore.Skill>,
+        val vpsActive: Boolean
     )
 
     val state: StateFlow<ChatUiState> = combine(
@@ -185,7 +192,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             notice = st.notice,
             question = st.question,
             deepThink = st.deepThink,
-            skills = listOf(SkillStore.Skill("vps", "Kerjakan di VPS — tetap jalan walau HP mati", "")) + extra.skills
+            skills = listOf(SkillStore.Skill("vps", "Kerjakan di VPS — tetap jalan walau HP mati", "")) + extra.skills,
+            vpsActive = extra.vpsActive
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatUiState())
 
@@ -446,20 +454,20 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             local.update { it.copy(streaming = StreamingState()) }
             throw e
         } catch (e: Exception) {
-            chatRepo.saveMessage(
-                MessageEntity(
-                    id = chatRepo.newId(), sessionId = session.id, role = MessageRole.ASSISTANT, isError = true,
-                    content = "Gagal mengirim ke VPS: ${e.message}. Cek koneksi VPS Runner, atau matikan Mode VPS di Pengaturan agar dikerjakan di HP."
-                )
-            )
-            local.update { it.copy(streaming = StreamingState()) }
+            // VPS tidak terjangkau: kerjakan di HP agar chat tidak gagal.
+            local.update { it.copy(streaming = StreamingState(), notice = "VPS tidak terjangkau — dikerjakan di HP") }
+            runAgent(session, agent, history, input, attachments, forceLocal = true)
             return
         }
-        followRemote(runId)
+        followRemote(runId) {
+            // Penyedia API menolak permintaan dari VPS (mis. IP diblokir): ulangi di HP.
+            local.update { it.copy(notice = "Model menolak permintaan dari VPS — dikerjakan di HP") }
+            runAgent(session, agent, history, input, attachments, forceLocal = true)
+        }
     }
 
     /** Ikuti progres run di VPS (juga dipakai saat membuka ulang aplikasi). */
-    private suspend fun followRemote(runId: String) {
+    private suspend fun followRemote(runId: String, retryLocal: (suspend () -> Unit)? = null) {
         val remote = container.remoteChat
         local.update { it.copy(streaming = StreamingState(active = true, status = "Dikerjakan di VPS…"), error = null) }
         var rev: Long? = null
@@ -502,6 +510,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         )
                     }
                     if (remote.isFinished(run)) {
+                        val providerFail = run.str("status") == "error" && remote.steps(run).isEmpty() &&
+                            run.str("error").orEmpty().contains("Semua model gagal")
+                        if (providerFail && retryLocal != null) {
+                            remote.discard(runId)
+                            local.update { it.copy(streaming = StreamingState()) }
+                            retryLocal()
+                            return
+                        }
                         remote.finalize(runId, run)
                         return
                     }
@@ -520,7 +536,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         rev = null
                     }
                 }
-                delay(1_200)
+                delay(if (run != null) 500 else 900)
             }
         } catch (e: CancellationException) {
             if (userStopped) {
@@ -806,10 +822,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         agent: AgentProfileEntity,
         history: List<MessageEntity>,
         input: String,
-        attachments: List<Attachment>
+        attachments: List<Attachment>,
+        forceLocal: Boolean = false
     ) {
         val sessionId = initialSession.id
-        if (runCatching { container.remoteChat.enabled() }.getOrDefault(false)) {
+        if (!forceLocal && runCatching { container.remoteChat.enabled() }.getOrDefault(false)) {
             runRemote(initialSession, agent, history, input, attachments)
             return
         }

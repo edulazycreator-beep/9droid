@@ -111,9 +111,11 @@ private fun RunnerSheet(
                             val n = connector.connect(code, autoAllow)
                             val container = (context.applicationContext as NineDroidApplication).container
                             runCatching { container.vpsTasks.pushDefaultConfig() }
+                            // Utamakan VPS: Mode VPS langsung aktif setelah tersambung (bisa dimatikan di Kecerdasan agent).
+                            container.settingsRepository.update { it.copy(vpsMode = true) }
                             com.ninedroid.app.domain.runner.VpsTasks.Scheduler.apply(context, true)
                             isError = false
-                            message = "Terhubung · $n tool siap. Asisten, Android Builder, Web Builder & Asisten Kode sudah bisa memakainya."
+                            message = "Terhubung · $n tool siap. Mode VPS aktif: chat dikerjakan di VPS (otomatis pindah ke HP bila VPS tidak terjangkau)."
                             code = ""
                             onChanged()
                         } catch (e: CancellationException) {
@@ -173,6 +175,7 @@ private fun RunnerSheet(
                 GhostButton("Putuskan runner", icon = NineIcons.Trash, color = NineColors.TertiaryText, onClick = {
                     scope.launch {
                         connector.disconnect()
+                        (context.applicationContext as NineDroidApplication).container.settingsRepository.update { it.copy(vpsMode = false) }
                         com.ninedroid.app.domain.runner.VpsTasks.Scheduler.apply(context, false)
                         onChanged()
                         onDismiss()

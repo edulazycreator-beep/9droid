@@ -171,7 +171,8 @@ class AppContainer(context: Context) {
     val remoteChat: RemoteChat by lazy {
         RemoteChat(
             appContext, runnerApi, okHttpClient, chatRepository, agentRepository, settingsRepository, agentOrchestrator,
-            vpsTasks, skillStore, memoryStore, canvasStore, attachmentStore, gitHubApi
+            vpsTasks, skillStore, memoryStore, canvasStore, attachmentStore, gitHubApi,
+            toolsRepository, mcpOAuth, knowledgeStore
         )
     }
     val runnerConnector: RunnerConnector by lazy {

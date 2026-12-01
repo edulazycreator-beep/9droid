@@ -109,6 +109,18 @@ class KnowledgeStore(private val context: Context) {
         return loaded
     }
 
+    /** Semua potongan dokumen (untuk Mode VPS), dibatasi total karakter. */
+    fun exportChunks(agentId: String, maxChars: Int = 1_500_000): List<Map<String, Any>> {
+        var total = 0
+        val out = mutableListOf<Map<String, Any>>()
+        for (d in docs(agentId)) for (c in d.chunks) {
+            if (total + c.text.length > maxChars) return out
+            total += c.text.length
+            out += mapOf("doc" to d.name, "page" to c.page, "text" to c.text)
+        }
+        return out
+    }
+
     /** Cari potongan paling relevan dengan BM25. */
     fun search(agentId: String, query: String, k: Int = 5): List<Hit> {
         val all = docs(agentId).flatMap { d -> d.chunks.map { d.name to it } }
