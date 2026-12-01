@@ -14,6 +14,9 @@ DOMAIN="${DOMAIN:-}"
 # Ingat domain dari pemasangan sebelumnya (untuk "9runner update").
 if [ -z "$DOMAIN" ] && [ -f "$ETC/env" ]; then DOMAIN="$(sed -n 's/^RUNNER_DOMAIN=//p' "$ETC/env")"; fi
 
+# Jangan biarkan apt/needrestart menampilkan dialog tersembunyi yang menunggu input.
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1
+
 say() { printf '\n\033[1;32m▶ %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33m! %s\033[0m\n' "$*"; }
 
@@ -21,9 +24,9 @@ warn() { printf '\033[1;33m! %s\033[0m\n' "$*"; }
 command -v apt-get >/dev/null || { echo "Butuh Ubuntu/Debian"; exit 1; }
 
 say "Memasang paket dasar (Docker, Python)…"
-apt-get update -qq
-apt-get install -y -qq python3 curl ca-certificates ufw openssl >/dev/null
-command -v docker >/dev/null || apt-get install -y -qq docker.io >/dev/null
+apt-get update -qq </dev/null
+apt-get install -y -qq python3 curl ca-certificates ufw openssl </dev/null >/dev/null
+command -v docker >/dev/null || apt-get install -y -qq docker.io </dev/null >/dev/null
 systemctl enable --now docker >/dev/null 2>&1 || true
 
 say "Menyiapkan folder…"
@@ -97,7 +100,7 @@ UNIT
 
 if [ -n "$DOMAIN" ]; then
   say "Memasang HTTPS untuk $DOMAIN (Caddy)…"
-  apt-get install -y -qq caddy >/dev/null
+  apt-get install -y -qq caddy </dev/null >/dev/null
   cat > /etc/caddy/Caddyfile <<CADDY
 $DOMAIN {
     encode gzip
