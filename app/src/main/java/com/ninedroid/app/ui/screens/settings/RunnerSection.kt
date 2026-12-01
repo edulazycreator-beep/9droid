@@ -26,6 +26,7 @@ import com.ninedroid.app.ui.components.GhostButton
 import com.ninedroid.app.ui.components.IconBadge
 import com.ninedroid.app.ui.components.ListRow
 import com.ninedroid.app.ui.components.PrimaryButton
+import com.ninedroid.app.ui.components.SecondaryButton
 import com.ninedroid.app.ui.components.Sheet
 import com.ninedroid.app.ui.components.SoftTextField
 import com.ninedroid.app.ui.components.SwitchRow
@@ -91,7 +92,35 @@ private fun RunnerSheet(
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
+    var showCode by remember { mutableStateOf(false) }
     val connected = status?.connected == true
+    val container = (context.applicationContext as NineDroidApplication).container
+
+    /** Pindai QR dari `9runner` (UI kamera Google Play services — tanpa izin kamera di aplikasi). */
+    fun scanQr() {
+        runCatching {
+            com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context)
+                .startScan()
+                .addOnSuccessListener { b ->
+                    val v = b.rawValue.orEmpty()
+                    if (v.contains("/mcp")) {
+                        code = v
+                        isError = false
+                        message = "QR terbaca. Ketuk ${if (connected) "Sambungkan ulang" else "Hubungkan"}."
+                    } else {
+                        isError = true
+                        message = "QR ini bukan kode sambung 9runner."
+                    }
+                }
+                .addOnFailureListener {
+                    isError = true
+                    message = "Gagal memindai: ${it.message ?: "pemindai tidak tersedia"}"
+                }
+        }.onFailure {
+            isError = true
+            message = "Pemindai QR butuh Google Play services."
+        }
+    }
 
     Sheet(
         title = "VPS Runner",
@@ -145,16 +174,22 @@ private fun RunnerSheet(
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("2. Tempel kode sambung", style = MaterialTheme.typography.titleSmall, color = NineColors.PrimaryText)
+            SecondaryButton("Pindai QR dari 9runner", icon = NineIcons.Qr, onClick = { scanQr() }, modifier = Modifier.fillMaxWidth())
+            // Kunci setelah tanda # disamarkan agar tidak ikut terlihat di screenshot.
             SoftTextField(
                 value = code,
                 onValueChange = { code = it },
-                label = "Kode sambung",
-                placeholder = "https://….trycloudflare.com/mcp#token",
-                singleLine = false,
+                label = "atau tempel kode sambung",
+                placeholder = "https://…/mcp#kunci",
+                singleLine = showCode.not(),
                 maxLines = 4,
                 monospace = true,
-                supportingText = if (connected) "Sekarang: ${status?.url}" else null
+                isSecret = !showCode && code.isNotBlank(),
+                supportingText = if (connected) "Sekarang: ${status?.url} · kunci ••••" else null
             )
+            if (code.isNotBlank()) {
+                GhostButton(if (showCode) "Sembunyikan kunci" else "Tampilkan kode", onClick = { showCode = !showCode }, icon = NineIcons.Eye, color = NineColors.TertiaryText)
+            }
             SwitchRow(
                 title = "Izinkan tanpa bertanya",
                 subtitle = "Perintah berjalan di container terisolasi, jadi agent tidak perlu minta izin setiap kali. Bisa dicabut di Izin tersimpan.",
@@ -169,9 +204,33 @@ private fun RunnerSheet(
         if (connected) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    "Alamat trycloudflare berubah bila VPS restart. Jalankan 9runner di VPS lalu tempel kode barunya di sini. Punya domain? Pasang ulang dengan DOMAIN=runner.domainmu.com agar alamatnya tetap.",
+                    "Alamat trycloudflare bisa berubah bila VPS restart — jalankan 9runner di VPS lalu pindai QR-nya lagi. " +
+                        "Agar alamat tetap: pasang ulang dengan ngrok (NGROK_DOMAIN) atau domain sendiri lewat Cloudflare Tunnel (CF_TOKEN + CF_HOST).",
                     style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
                 )
+                GhostButton("Buat kunci baru", icon = NineIcons.Key, color = NineColors.TertiaryText, onClick = {
+                    // Ganti kunci VPS dari aplikasi (mis. setelah kode sambung terlihat orang lain).
+                    busy = true
+                    scope.launch {
+                        try {
+                            val newToken = container.runnerApi.action("rotate_token").let { r ->
+                                (r["token"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: error(r.toString())
+                            }
+                            val url = status?.url ?: error("alamat runner tidak diketahui")
+                            connector.connect("$url#$newToken", autoAllow = true)
+                            isError = false
+                            message = "Kunci baru aktif. Kode sambung lama (termasuk yang ada di screenshot) tidak berlaku lagi."
+                            onChanged()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            isError = true
+                            message = "Gagal membuat kunci baru: ${e.message}. Di VPS bisa juga: 9runner token-baru"
+                        } finally {
+                            busy = false
+                        }
+                    }
+                })
                 GhostButton("Putuskan runner", icon = NineIcons.Trash, color = NineColors.TertiaryText, onClick = {
                     scope.launch {
                         connector.disconnect()
@@ -183,6 +242,7 @@ private fun RunnerSheet(
                 })
             }
         }
+        if (connected) SyncCard()
         GhostButton("Panduan lengkap", icon = NineIcons.ChevronRight, color = NineColors.TertiaryText, onClick = {
             runCatching { uri.openUri("https://github.com/edulazycreator-beep/9droid/tree/main/runner#readme") }
         })

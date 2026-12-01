@@ -329,7 +329,9 @@ fun SwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     leading: (@Composable () -> Unit)? = null,
-    horizontalPadding: Dp = NineSpacing.ScreenH
+    horizontalPadding: Dp = NineSpacing.ScreenH,
+    /** Aksi saat baris (bukan sakelar) diketuk; bawaan = membalik sakelar. */
+    onClick: (() -> Unit)? = null
 ) {
     ListRow(
         title = title,
@@ -338,7 +340,7 @@ fun SwitchRow(
         leading = leading,
         modifier = modifier,
         horizontalPadding = horizontalPadding,
-        onClick = { onCheckedChange(!checked) },
+        onClick = onClick ?: { onCheckedChange(!checked) },
         trailing = { SoftSwitch(checked = checked, onCheckedChange = onCheckedChange) }
     )
 }

@@ -44,6 +44,10 @@ import com.ninedroid.app.ui.components.HtmlPreviewDialog
 import com.ninedroid.app.ui.components.ImageViewer
 import com.ninedroid.app.ui.components.ScreenHeader
 import com.ninedroid.app.ui.components.SecondaryButton
+import com.ninedroid.app.ui.components.PrimaryButton
+import com.ninedroid.app.ui.components.SoftTextField
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import com.ninedroid.app.ui.components.pressable
 import com.ninedroid.app.ui.screens.chat.installApkMessage
 import com.ninedroid.app.ui.screens.settings.GalleryThumb
@@ -85,7 +89,7 @@ fun ProjectsScreen(onOpenChat: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     /** Buka chat milik proyek; bila belum ada, buat sesi baru dan kaitkan ke proyek. */
-    fun continueInChat(p: ProjectsRepository.Project, web: Boolean) {
+    fun continueInChat(p: ProjectsRepository.Project, web: Boolean, ask: String? = null) {
         val agentName = if (web) "Web Builder" else "Android Builder"
         scope.launch {
             val existing = p.sessionId.takeIf { it.isNotBlank() }?.let { container.chatRepository.getSession(it) }
@@ -101,7 +105,7 @@ fun ProjectsScreen(onOpenChat: () -> Unit) {
             }
             container.sharedInbox.post(
                 SharedInbox.Payload(
-                    text = if (existing == null) "Lanjutkan proyek ${p.repo}: " else null,
+                    text = ask ?: if (existing == null) "Lanjutkan proyek ${p.repo}: " else null,
                     agentName = agentName,
                     sessionId = sessionId
                 )
@@ -110,15 +114,38 @@ fun ProjectsScreen(onOpenChat: () -> Unit) {
         }
     }
 
+    var query by remember { mutableStateOf("") }
+    var byName by remember { mutableStateOf(false) }
+    val shown = remember(projects, query, byName) {
+        projects
+            .filter { query.isBlank() || it.repo.contains(query, true) || it.appName.contains(query, true) }
+            .let { l -> if (byName) l.sortedBy { it.appName.ifBlank { it.repo.substringAfter('/') }.lowercase() } else l.sortedByDescending { it.createdAt } }
+    }
+    val appCount = projects.count { it.type != "web" }
+    val webCount = projects.count { it.type == "web" }
+
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(title = "Proyek", subtitle = "Aplikasi, website & gambar buatan agent")
+        if (tab != 2 && projects.size > 3) {
+            Row(
+                Modifier.padding(start = NineSpacing.ScreenH, end = NineSpacing.ScreenH, top = 10.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+            ) {
+                SoftTextField(
+                    value = query, onValueChange = { query = it }, label = "Cari proyek",
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                GhostButton(if (byName) "A–Z" else "Terbaru", onClick = { byName = !byName }, icon = NineIcons.Sliders)
+            }
+        }
         Row(
             Modifier
                 .padding(horizontal = NineSpacing.ScreenH, vertical = 14.dp)
                 .background(NineColors.Surface, Radius.Pill)
                 .padding(4.dp)
         ) {
-            listOf("Aplikasi", "Website", "Gambar").forEachIndexed { i, label ->
+            listOf("Aplikasi" + if (appCount > 0) " $appCount" else "", "Website" + if (webCount > 0) " $webCount" else "", "Gambar").forEachIndexed { i, label ->
                 val selected = tab == i
                 Box(
                     Modifier
@@ -133,18 +160,20 @@ fun ProjectsScreen(onOpenChat: () -> Unit) {
                 }
             }
         }
+        androidx.compose.runtime.CompositionLocalProvider(LocalStartChat provides onOpenChat) {
         when (tab) {
             0 -> AppsList(
-                projects.filter { it.type != "web" },
+                shown.filter { it.type != "web" },
                 onChanged = { version++ },
                 onContinue = { continueInChat(it, web = false) },
+                onFix = { continueInChat(it, web = false, ask = "Build terakhir ${it.repo} gagal. Baca log error-nya lalu perbaiki sampai build berhasil.") },
                 onMove = { p ->
                     container.projectsRepository.setType(p.repo, "web")
                     version++
                 }
             )
             1 -> WebsList(
-                projects.filter { it.type == "web" },
+                shown.filter { it.type == "web" },
                 onChanged = { version++ },
                 onContinue = { continueInChat(it, web = true) },
                 onMove = { p ->
@@ -154,13 +183,23 @@ fun ProjectsScreen(onOpenChat: () -> Unit) {
             )
             else -> ImagesGrid()
         }
+        }
     }
 }
 
+/** Aksi "Mulai di Chat" untuk status kosong (diisi oleh [ProjectsScreen]). */
+private val LocalStartChat = androidx.compose.runtime.staticCompositionLocalOf<() -> Unit> { {} }
+
 @Composable
 private fun EmptyHint(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = NineColors.TertiaryText,
-        modifier = Modifier.padding(horizontal = NineSpacing.ScreenH, vertical = 24.dp))
+    val start = LocalStartChat.current
+    Column(
+        Modifier.padding(horizontal = NineSpacing.ScreenH, vertical = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = NineColors.TertiaryText)
+        PrimaryButton("Mulai di Chat", icon = NineIcons.Chat, onClick = start)
+    }
 }
 
 @Composable
@@ -168,7 +207,8 @@ private fun AppsList(
     projects: List<ProjectsRepository.Project>,
     onChanged: () -> Unit,
     onContinue: (ProjectsRepository.Project) -> Unit,
-    onMove: (ProjectsRepository.Project) -> Unit
+    onMove: (ProjectsRepository.Project) -> Unit,
+    onFix: (ProjectsRepository.Project) -> Unit = {}
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as NineDroidApplication).container
@@ -210,7 +250,8 @@ private fun AppsList(
                     onChanged()
                 },
                 onContinue = { onContinue(p) },
-                onMoveToWeb = { onMove(p) }
+                onMoveToWeb = { onMove(p) },
+                onFix = { onFix(p) }
             )
         }
     }

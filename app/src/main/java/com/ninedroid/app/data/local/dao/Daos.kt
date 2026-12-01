@@ -201,6 +201,9 @@ interface ChatDao {
     @Query("SELECT * FROM chat_sessions")
     suspend fun allSessions(): List<ChatSessionEntity>
 
+    @Query("SELECT COALESCE(SUM(costMicros), 0) FROM messages WHERE createdAt >= :since")
+    suspend fun costSince(since: Long): Long
+
     @Upsert
     suspend fun upsertSession(session: ChatSessionEntity)
 

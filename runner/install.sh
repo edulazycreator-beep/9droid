@@ -40,7 +40,7 @@ command -v apt-get >/dev/null || { echo "Butuh Ubuntu/Debian"; exit 1; }
 
 say "Memasang paket dasar (Docker, Python)…"
 apt-get update -qq </dev/null
-apt-get install -y -qq python3 curl ca-certificates ufw openssl </dev/null >/dev/null
+apt-get install -y -qq python3 curl ca-certificates ufw openssl qrencode </dev/null >/dev/null
 command -v docker >/dev/null || apt-get install -y -qq docker.io </dev/null >/dev/null
 systemctl enable --now docker >/dev/null 2>&1 || true
 
@@ -228,20 +228,26 @@ case "${1:-info}" in
     U="$(url)"
     if [ -z "$U" ]; then echo "Alamat publik belum siap. Coba lagi beberapa detik: 9runner"; exit 1; fi
     echo
-    echo "Kode sambung (salin seluruh baris ini ke 9droid → Pengaturan → VPS Runner):"
+    echo "Kode sambung — di 9droid → Pengaturan → VPS Runner, ketuk \"Pindai QR\" atau salin baris ini:"
     echo
     echo "  $U/mcp#$RUNNER_TOKEN"
     echo
+    if command -v qrencode >/dev/null && [ "${2:-}" != "--no-qr" ]; then
+      qrencode -t ANSIUTF8 -m 1 "$U/mcp#$RUNNER_TOKEN"
+      echo "  (Jangan bagikan screenshot QR/kode ini — isinya kunci VPS-mu. Ganti kunci: 9runner token-baru)"
+      echo
+    fi
     ;;
   status) systemctl --no-pager status 9runner 9runner-tunnel 9runner-ngrok 9runner-cf caddy 2>/dev/null | grep -E "●|Active" ;;
   logs) journalctl -u 9runner -u 9runner-tunnel -u 9runner-ngrok -u 9runner-cf -n 80 --no-pager; tail -n 15 /var/log/9runner-tunnel.log 2>/dev/null ;;
   restart) systemctl restart 9runner; for u in 9runner-tunnel 9runner-ngrok 9runner-cf caddy; do systemctl try-restart "$u" 2>/dev/null; done; sleep 6; exec "$0" info ;;
+  qr) exec "$0" info ;;
   update) curl -fsSL https://raw.githubusercontent.com/edulazycreator-beep/9droid/main/runner/install.sh | bash ;;
   token-baru)
     sed -i "s|^RUNNER_TOKEN=.*|RUNNER_TOKEN=$(openssl rand -hex 24)|" /etc/9runner/env
     systemctl restart 9runner; sleep 1; exec "$0" info ;;
   bersihkan) docker ps -aq --filter "name=^9r-" | xargs -r docker rm -f; docker image prune -f >/dev/null; echo "Container dihapus (file di /srv/9runner/ws tetap)." ;;
-  *) echo "Pakai: 9runner [info|status|logs|restart|update|token-baru|bersihkan]" ;;
+  *) echo "Pakai: 9runner [info|qr|status|logs|restart|update|token-baru|bersihkan]" ;;
 esac
 CLI
 chmod +x /usr/local/bin/9runner

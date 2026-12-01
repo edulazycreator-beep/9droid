@@ -154,7 +154,7 @@ fun KeyPoolEditorScreen(
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp)) {
             item {
                 ScreenHeader(
-                    title = "Key pool",
+                    title = "Daftar API key",
                     subtitle = "${state.providers.size} provider · ${state.allKeys.size} key · terenkripsi di Keystore",
                     leading = { IconCircleButton(NineIcons.Back, "Kembali", onBack) }
                 )
@@ -164,7 +164,7 @@ fun KeyPoolEditorScreen(
                     options = listOf(0, 1),
                     selected = tab,
                     onSelect = { tab = it },
-                    label = { if (it == 0) "Provider" else "Router group" },
+                    label = { if (it == 0) "Provider" else "Grup model" },
                     modifier = Modifier.padding(horizontal = NineSpacing.ScreenH, vertical = 20.dp)
                 )
             }
@@ -238,7 +238,7 @@ fun KeyPoolEditorScreen(
                 }
                 item {
                     PrimaryButton(
-                        "Router group baru",
+                        "Grup model baru",
                         onClick = { editor = Editor.Group(null) },
                         icon = NineIcons.Plus,
                         modifier = Modifier
@@ -282,7 +282,7 @@ fun KeyPoolEditorScreen(
             },
             onDelete = e.existing?.let { k ->
                 {
-                    editor = Editor.Confirm("Hapus ${k.alias}?", "Key akan dihapus dari vault dan semua router group.") {
+                    editor = Editor.Confirm("Hapus ${k.alias}?", "Key akan dihapus dari penyimpanan aman dan semua grup model.") {
                         actions.deleteKey(k.id)
                     }
                 }
@@ -643,7 +643,7 @@ private fun GroupForm(
     val providerMap = providers.associateBy { it.id }
 
     Sheet(
-        title = if (existing == null) "Router group baru" else existing.group.name,
+        title = if (existing == null) "Grup model baru" else existing.group.name,
         subtitle = strategy.description,
         onDismiss = onDismiss,
         footer = {
@@ -672,10 +672,10 @@ private fun GroupForm(
             )
         }
         Column(Modifier.background(NineColors.Surface, Radius.Panel)) {
-            StepperRow("Maks retry", "Percobaan fallback per request", retries, { retries = it }, 0f..10f, 1f, horizontalPadding = 18.dp)
+            StepperRow("Maks percobaan ulang", "Berapa kali pindah ke key cadangan per permintaan", retries, { retries = it }, 0f..10f, 1f, horizontalPadding = 18.dp)
             Divider(inset = 18.dp)
             StepperRow(
-                "Cooldown 429", "Jeda key setelah rate-limit", cooldown, { cooldown = it }, 5f..600f, 15f,
+                "Waktu istirahat key", "Jeda key setelah terkena batas pemakaian (429)", cooldown, { cooldown = it }, 5f..600f, 15f,
                 format = { "${it.toInt()}s" }, horizontalPadding = 18.dp
             )
         }

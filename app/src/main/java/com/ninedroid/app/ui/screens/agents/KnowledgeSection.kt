@@ -84,6 +84,34 @@ fun KnowledgeSection(agentId: String) {
                 }, size = 34.dp, iconSize = 15.dp, tint = NineColors.TertiaryText)
             }
         }
+        if (docs.isNotEmpty()) {
+            // Uji cepat: apa yang akan ditemukan agent untuk sebuah pertanyaan.
+            var q by remember { mutableStateOf("") }
+            var hits by remember { mutableStateOf<List<com.ninedroid.app.domain.knowledge.KnowledgeStore.Hit>?>(null) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                com.ninedroid.app.ui.components.SoftTextField(
+                    value = q, onValueChange = { q = it }, label = "Tes cari di dokumen", modifier = Modifier.weight(1f)
+                )
+                IconCircleButton(NineIcons.Search, "Cari", {
+                    hits = if (q.isBlank()) null else store.search(agentId, q, 3)
+                }, tint = NineColors.SecondaryText)
+            }
+            hits?.let { list ->
+                if (list.isEmpty()) {
+                    Text("Tidak ada yang cocok.", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+                }
+                list.forEach { h ->
+                    Text(
+                        "${h.doc} · hal. ${h.page}",
+                        style = MaterialTheme.typography.labelSmall, color = NineColors.SecondaryText
+                    )
+                    Text(
+                        h.text.replace(Regex("\\s+"), " ").take(220) + "…",
+                        style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText, maxLines = 4
+                    )
+                }
+            }
+        }
         SecondaryButton(
             if (busy) "Memproses dokumen…" else "Tambah dokumen",
             icon = NineIcons.Paperclip,

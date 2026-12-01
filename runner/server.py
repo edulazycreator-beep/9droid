@@ -2380,6 +2380,20 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
             except OSError:
                 subprocess.Popen(["nohup", "/usr/local/bin/9runner", "update"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return 200, {"ok": True, "message": "Update berjalan di latar (±1–10 menit). Runner akan restart sendiri."}
+        if act == "rotate_token":
+            # Kunci baru langsung berlaku; kunci lama ditolak. Disimpan ke env supaya bertahan setelah restart.
+            global TOKEN
+            new = secrets.token_hex(24)
+            env_file = Path(os.environ.get("RUNNER_ENV_FILE", "/etc/9runner/env"))
+            try:
+                txt = env_file.read_text()
+                txt = re.sub(r"(?m)^RUNNER_TOKEN=.*$", f"RUNNER_TOKEN={new}", txt) if "RUNNER_TOKEN=" in txt else txt + f"\nRUNNER_TOKEN={new}\n"
+                env_file.write_text(txt)
+            except OSError as e:
+                if not NO_DOCKER:
+                    return 500, {"error": f"gagal menyimpan kunci baru: {e}"}
+            TOKEN = new
+            return 200, {"ok": True, "token": new, "message": "Kunci baru aktif. Kode sambung lama tidak berlaku lagi."}
         return 400, {"error": "action tidak dikenal"}
     if path == "/api/workspaces" and method == "GET":
         return 200, {"workspaces": ["_uploads"] + sorted(p.name for p in WS_DIR.iterdir() if p.is_dir())}

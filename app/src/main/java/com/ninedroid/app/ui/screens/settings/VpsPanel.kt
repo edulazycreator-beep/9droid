@@ -255,7 +255,6 @@ private fun StatusTab() {
             }
         }
     }
-    SyncCard()
     Card {
         Label("Perawatan")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -287,7 +286,7 @@ private fun StatusTab() {
 
 /** Sinkron data antar-perangkat & notifikasi instan dari VPS (ntfy). */
 @Composable
-private fun SyncCard() {
+internal fun SyncCard() {
     val context = LocalContext.current
     val container = (context.applicationContext as NineDroidApplication).container
     val sync = container.vpsSync
@@ -346,7 +345,7 @@ private fun SyncCard() {
             NineColors.SecondaryText
         )
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryButton(if (notifyOn) "Notifikasi: aktif" else "Aktifkan", icon = NineIcons.Pulse, onClick = {
+            SecondaryButton(if (notifyOn) "Notifikasi: aktif" else "Aktifkan", icon = NineIcons.Bell, onClick = {
                 notifyOn = !notifyOn
                 sync.notifyEnabled = notifyOn
                 run(if (notifyOn) "Mengaktifkan…" else "Mematikan…") {
@@ -520,6 +519,17 @@ private fun FilesTab() {
 // Terminal
 // ---------------------------------------------------------------------------
 
+private val QUICK_COMMANDS = listOf(
+    "Isi folder" to "ls -la",
+    "Status git" to "git status",
+    "5 commit terakhir" to "git log --oneline -5",
+    "Ruang disk" to "df -h /work",
+    "Memori" to "free -h",
+    "Proses berat" to "ps aux --sort=-%cpu | head -8",
+    "Build APK" to "./gradlew assembleDebug --console=plain",
+    "Versi alat" to "java -version 2>&1 | head -1; node -v; python3 -V"
+)
+
 @Composable
 private fun TerminalTab() {
     val api = (LocalContext.current.applicationContext as NineDroidApplication).container.runnerApi
@@ -529,7 +539,14 @@ private fun TerminalTab() {
     var output by remember { mutableStateOf("") }
     var jobId by remember { mutableStateOf<String?>(null) }
     var running by remember { mutableStateOf(false) }
-    val history = remember { mutableListOf<String>() }
+    // Riwayat perintah disimpan, jadi tetap ada saat panel dibuka lagi.
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("ninedroid_vps_term", android.content.Context.MODE_PRIVATE) }
+    val history = remember {
+        androidx.compose.runtime.mutableStateListOf<String>().apply {
+            addAll(prefs.getString("history", "").orEmpty().split('\n').filter { it.isNotBlank() })
+        }
+    }
     LaunchedEffect(jobId, running) {
         val id = jobId ?: return@LaunchedEffect
         while (running) {
@@ -565,7 +582,10 @@ private fun TerminalTab() {
             IconCircleButton(NineIcons.Send, "Jalankan", {
                 val cmd = command.trim()
                 if (cmd.isEmpty()) return@IconCircleButton
+                history.remove(cmd)
                 history.add(0, cmd)
+                while (history.size > 20) history.removeAt(history.lastIndex)
+                prefs.edit().putString("history", history.joinToString("\n")).apply()
                 command = ""
                 output = "$ $cmd\n"
                 scope.launch {
@@ -579,9 +599,21 @@ private fun TerminalTab() {
             }, filled = true)
         }
     }
+    Label("Perintah cepat")
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        QUICK_COMMANDS.forEach { (label, cmd) ->
+            Box(
+                Modifier
+                    .background(NineColors.Surface, Radius.Pill)
+                    .pressable { command = cmd }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) { Text(label, style = MaterialTheme.typography.labelMedium, color = NineColors.SecondaryText) }
+        }
+    }
     if (history.isNotEmpty()) {
+        Label("Riwayat")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            history.distinct().take(8).forEach { h ->
+            history.take(10).forEach { h ->
                 Box(
                     Modifier
                         .background(NineColors.Surface, Radius.Pill)

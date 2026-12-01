@@ -159,7 +159,7 @@ fun RouterDashboardScreen(
 
             if (state.rows.isNotEmpty()) {
                 item {
-                    SectionHeader("Key pool", Modifier.padding(top = 8.dp)) {
+                    SectionHeader("Daftar API key", Modifier.padding(top = 8.dp)) {
                         GhostButton("Kelola", onClick = onOpenKeyPool, icon = NineIcons.ChevronRight, color = NineColors.TertiaryText)
                     }
                 }
@@ -185,7 +185,7 @@ fun RouterDashboardScreen(
             if (state.logs.isEmpty()) {
                 item {
                     Text(
-                        "Perpindahan key, cooldown, dan health check akan muncul di sini.",
+                        "Perpindahan ke key cadangan, key yang istirahat, dan hasil cek kesehatan akan muncul di sini.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = NineColors.FaintText,
                         modifier = Modifier.padding(horizontal = NineSpacing.ScreenH, vertical = 8.dp)
@@ -221,7 +221,7 @@ private fun Hero(state: RouterDashboardState) {
         total == 0 -> KeyStatus.DISABLED to "Belum ada key. Tambahkan satu untuk mulai routing."
         state.error == 0 && state.cooldown == 0 -> KeyStatus.ACTIVE to "Semua rute sehat."
         usable == 0 -> KeyStatus.ERROR to "Tidak ada rute aktif saat ini."
-        else -> KeyStatus.COOLDOWN to "Sebagian key sedang istirahat — fallback aktif."
+        else -> KeyStatus.COOLDOWN to "Sebagian key sedang istirahat — key cadangan dipakai otomatis."
     }
     AmbientGlowBox(
         modifier = Modifier.fillMaxWidth(),
@@ -260,7 +260,7 @@ private fun Stats(state: RouterDashboardState) {
             Stat("Key aktif", state.active.toString(), Modifier.weight(1f), status = KeyStatus.ACTIVE)
         }
         Row {
-            Stat("Cooldown", state.cooldown.toString(), Modifier.weight(1f), status = KeyStatus.COOLDOWN)
+            Stat("Istirahat", state.cooldown.toString(), Modifier.weight(1f), status = KeyStatus.COOLDOWN)
             Stat("Biaya bulan ini", PricingCatalog.formatUsd(state.monthCostMicros), Modifier.weight(1f), caption = "estimasi")
         }
         Row {
@@ -358,8 +358,8 @@ private fun LogItem(log: RoutingLogEntity) {
     }
     val verb = when (log.event) {
         RoutingEvent.SUCCESS -> "Berhasil"
-        RoutingEvent.FALLBACK -> "Fallback"
-        RoutingEvent.COOLDOWN -> "Cooldown"
+        RoutingEvent.FALLBACK -> "Pindah key"
+        RoutingEvent.COOLDOWN -> "Istirahat"
         RoutingEvent.ERROR -> "Gagal"
         RoutingEvent.TEST -> "Health check"
         RoutingEvent.RECOVERED -> "Pulih"

@@ -55,7 +55,7 @@ fun StatusDot(status: KeyStatus, modifier: Modifier = Modifier, size: Dp = 7.dp)
 
 fun KeyStatus.label(remainingSec: Long = 0L): String = when (this) {
     KeyStatus.ACTIVE -> "Aktif"
-    KeyStatus.COOLDOWN -> "Cooldown ${formatClock(remainingSec)}"
+    KeyStatus.COOLDOWN -> "Istirahat ${formatClock(remainingSec)}"
     KeyStatus.ERROR -> "Error"
     KeyStatus.DISABLED -> "Nonaktif"
 }

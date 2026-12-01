@@ -214,7 +214,7 @@ private fun ConnectStep(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Hubungkan API key", style = MaterialTheme.typography.headlineMedium, color = NineColors.PrimaryText)
                 Text(
-                    "Pilih satu untuk memulai. Provider & key lain bisa ditambah nanti di Router → Key pool.",
+                    "Pilih satu untuk memulai. Provider & key lain bisa ditambah nanti di Pengaturan → API key.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = NineColors.TertiaryText
                 )

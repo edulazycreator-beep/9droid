@@ -54,6 +54,9 @@ import com.ninedroid.app.ui.theme.NineDroidTheme
 import com.ninedroid.app.ui.theme.NineIcons
 import com.ninedroid.app.ui.theme.NineSpacing
 import com.ninedroid.app.ui.theme.Radius
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -169,22 +172,60 @@ fun SettingsScreen(
             .fillMaxSize()
             .background(NineColors.PageGround)
     ) {
+        val scroll = rememberScrollState()
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        // Posisi tiap bagian, untuk melompat dari hasil pencarian.
+        val anchors = remember { androidx.compose.runtime.mutableStateMapOf<String, Int>() }
+        var showAdvanced by remember { mutableStateOf(false) }
+        var query by remember { mutableStateOf("") }
+        fun anchor(key: String) = Modifier.onGloballyPositioned { anchors[key] = it.positionInParent().y.toInt() }
+        fun jump(section: String, advanced: Boolean) {
+            query = ""
+            if (advanced) showAdvanced = true
+            scope.launch {
+                kotlinx.coroutines.delay(120)
+                anchors[section]?.let { scroll.animateScrollTo((it - 24).coerceAtLeast(0)) }
+            }
+        }
         Column(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(bottom = 40.dp)
         ) {
             ScreenHeader(title = "Pengaturan", subtitle = "9droid ${BuildConfig.VERSION_NAME}")
+            SoftTextField(
+                value = query, onValueChange = { query = it }, label = "Cari pengaturan",
+                modifier = Modifier.padding(horizontal = NineSpacing.ScreenH).padding(top = 12.dp)
+            )
+            if (query.isNotBlank()) {
+                val hits = SETTINGS_INDEX.filter { (label, _, _) -> label.contains(query, true) }
+                Group {
+                    if (hits.isEmpty()) {
+                        ListRow(title = "Tidak ditemukan", subtitle = "Coba kata lain, mis. \"biaya\", \"suara\", \"backup\"", horizontalPadding = 18.dp)
+                    }
+                    hits.take(8).forEach { (label, section, advanced) ->
+                        ListRow(
+                            title = label,
+                            subtitle = section,
+                            leading = { IconBadge(NineIcons.Search) },
+                            horizontalPadding = 18.dp,
+                            onClick = { jump(section, advanced) }
+                        )
+                    }
+                }
+            }
 
-            SectionHeader("Model & API key", Modifier.padding(top = 28.dp))
+            StatusSummary(onOpenKeys = extra.onOpenKeys)
+
+            SectionHeader("Model & API key", Modifier.padding(top = 28.dp).then(anchor("Model & API key")))
             Group {
                 ActionRow(NineIcons.Key, "API key & provider", "Tambah key, pilih model, harga & budget", false, extra.onOpenKeys)
                 Divider(inset = 68.dp)
-                ActionRow(NineIcons.Router, "Grup model & statistik", "Strategi router, biaya, log & kesehatan key", false, extra.onOpenRouter)
+                ActionRow(NineIcons.Router, "Grup model & pemakaian", "Cara memilih model, biaya, riwayat & kesehatan key", false, extra.onOpenRouter)
                 Divider(inset = 18.dp)
                 SwitchRow(
-                    title = "Fallback lintas provider",
+                    title = "Cadangan lintas provider",
                     subtitle = "Bila semua key grup gagal (server sibuk, limit, kuota), coba key dari provider lain",
                     checked = settings.crossProviderFallback,
                     onCheckedChange = extra.onCrossProviderChange,
@@ -214,7 +255,7 @@ fun SettingsScreen(
                 }
             }
 
-            SectionHeader("Integrasi", Modifier.padding(top = 28.dp))
+            SectionHeader("Integrasi", Modifier.padding(top = 28.dp).then(anchor("Integrasi")))
             Group {
                 ListRow(
                     title = "Server MCP lain",
@@ -243,7 +284,7 @@ fun SettingsScreen(
                     }
                 }
             }
-            SectionHeader("Kecerdasan agent", Modifier.padding(top = 28.dp))
+            SectionHeader("Kecerdasan agent", Modifier.padding(top = 28.dp).then(anchor("Kecerdasan agent")))
             Group {
                 IntelligenceRows()
                 Divider(inset = 18.dp)
@@ -251,7 +292,6 @@ fun SettingsScreen(
             }
 
             // Pengaturan yang jarang diubah disembunyikan agar layar tidak membingungkan.
-            var showAdvanced by remember { mutableStateOf(false) }
             Group {
                 ListRow(
                     title = if (showAdvanced) "Sembunyikan pengaturan lanjutan" else "Pengaturan lanjutan",
@@ -268,12 +308,12 @@ fun SettingsScreen(
                 )
             }
             if (showAdvanced) {
-            SectionHeader("Backup ke GitHub", Modifier.padding(top = 28.dp))
+            SectionHeader("Backup ke GitHub", Modifier.padding(top = 28.dp).then(anchor("Backup ke GitHub")))
             Group {
                 var repoName by remember(settings.backupRepo) { mutableStateOf(settings.backupRepo) }
                 Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Simpan provider, router group, agent, tool kustom & server MCP ke repo private. " +
+                        "Simpan provider, grup model, agent, tool kustom & server MCP ke repo private. " +
                             "API key dan token tidak ikut dicadangkan. Memakai token dari server MCP GitHub.",
                         style = MaterialTheme.typography.bodySmall,
                         color = NineColors.TertiaryText
@@ -317,7 +357,7 @@ fun SettingsScreen(
             }
 
 
-            SectionHeader("Suara & tampilan", Modifier.padding(top = 28.dp))
+            SectionHeader("Suara & tampilan", Modifier.padding(top = 28.dp).then(anchor("Suara & tampilan")))
             Group {
                 SwitchRow(
                     title = "Bacakan balasan otomatis",
@@ -337,7 +377,7 @@ fun SettingsScreen(
                 )
             }
 
-            SectionHeader("Data", Modifier.padding(top = 28.dp))
+            SectionHeader("Data", Modifier.padding(top = 28.dp).then(anchor("Data")))
             Group {
                 ActionRow(NineIcons.Upload, "Ekspor ke .json", if (includeSecrets) "Termasuk API key" else "Tanpa API key", busy, onExport)
                 Divider(inset = 68.dp)
@@ -357,7 +397,7 @@ fun SettingsScreen(
                 }
                 Divider(inset = 68.dp)
                 ActionRow(NineIcons.Pulse, "Hapus log routing", null, false) {
-                    confirm = Triple("Hapus log routing?", "Riwayat fallback dan health check dihapus.", onClearLogs)
+                    confirm = Triple("Hapus log routing?", "Riwayat perpindahan key dan cek kesehatan dihapus.", onClearLogs)
                 }
                 Divider(inset = 68.dp)
                 ListRow(
@@ -369,7 +409,7 @@ fun SettingsScreen(
                 )
             }
 
-            SectionHeader("Lanjutan", Modifier.padding(top = 28.dp))
+            SectionHeader("Lanjutan", Modifier.padding(top = 28.dp).then(anchor("Lanjutan")))
             Group {
                 StepperRow(
                     "Batas iterasi", "Berlaku untuk semua agent",
@@ -469,3 +509,32 @@ private fun SettingsPreview() {
         )
     }
 }
+
+
+/** Indeks pencarian Pengaturan: (label, bagian, ada di "Pengaturan lanjutan"). */
+private val SETTINGS_INDEX = listOf(
+    Triple("API key & provider", "Model & API key", false),
+    Triple("Grup model, biaya & riwayat pemakaian", "Model & API key", false),
+    Triple("Cadangan lintas provider", "Model & API key", false),
+    Triple("Cek kesehatan key otomatis", "Model & API key", false),
+    Triple("GitHub (akun & token)", "Integrasi", false),
+    Triple("VPS Runner (kode sambung)", "Integrasi", false),
+    Triple("Server MCP lain", "Integrasi", false),
+    Triple("Izin tersimpan", "Integrasi", false),
+    Triple("Mode VPS", "Kecerdasan agent", false),
+    Triple("Izin tindakan (tanya / otomatis)", "Kecerdasan agent", false),
+    Triple("Gaya jawaban", "Kecerdasan agent", false),
+    Triple("Lanjut otomatis", "Kecerdasan agent", false),
+    Triple("Batas biaya per jawaban", "Kecerdasan agent", false),
+    Triple("Model ringan", "Kecerdasan agent", false),
+    Triple("Memori", "Kecerdasan agent", false),
+    Triple("Pencarian web (provider)", "Kecerdasan agent", false),
+    Triple("Backup ke GitHub", "Backup ke GitHub", true),
+    Triple("Suara (bicara & dengarkan)", "Suara & tampilan", true),
+    Triple("Tampilan", "Suara & tampilan", true),
+    Triple("Ekspor / impor data", "Data", true),
+    Triple("Hapus semua chat", "Data", true),
+    Triple("Hapus log routing", "Data", true),
+    Triple("Iterasi maksimum & timeout", "Lanjutan", true),
+    Triple("Android Keystore", "Lanjutan", true)
+)

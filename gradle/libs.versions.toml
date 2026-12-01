@@ -15,6 +15,7 @@ securityCrypto = "1.1.0-alpha06"
 work = "2.9.1"
 
 [libraries]
+gms-code-scanner = { group = "com.google.android.gms", name = "play-services-code-scanner", version = "16.1.0" }
 rhino = { group = "org.mozilla", name = "rhino", version = "1.7.15" }
 pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version = "2.0.27.0" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }

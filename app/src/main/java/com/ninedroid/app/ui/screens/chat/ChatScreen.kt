@@ -39,6 +39,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -53,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -161,7 +163,9 @@ data class ChatActions(
     val onAnnotated: (String, ByteArray) -> Unit = { _, _ -> },
     val onAnswer: (String?) -> Unit = {},
     val onToggleThink: () -> Unit = {},
-    val onRetryLocal: () -> Unit = {}
+    val onRetryLocal: () -> Unit = {},
+    /** Kirim teks langsung (mis. umpan balik 👎 "perbaiki jawaban"). */
+    val onSendText: (String) -> Unit = {}
 )
 
 @Composable
@@ -256,6 +260,7 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
             onStop = viewModel::stop,
             onRetry = { viewModel.retryLast() },
             onRetryLocal = { viewModel.retryLast(forceLocal = true) },
+            onSendText = { viewModel.send(it) },
             onDeleteMessage = viewModel::deleteMessage,
             onNewChat = viewModel::newChat,
             onOpenSession = viewModel::openSession,
@@ -327,7 +332,7 @@ fun ChatScreen(
                 onAgent = { showAgents = true },
                 onMore = { showSessionMenu = true },
                 onNewChat = actions.onNewChat,
-                onVps = if (state.vpsActive) ({ showVps = true }) else null
+                showMore = state.currentSession != null || state.vpsActive
             )
             Box(Modifier.weight(1f)) {
                 MessageList(state = state, actions = actions)
@@ -366,9 +371,12 @@ fun ChatScreen(
             onDismiss = { showAgents = false }
         )
     }
-    val session = state.currentSession
-    if (showSessionMenu && session != null) {
-        SessionMenu(session = session, actions = actions, onDismiss = { showSessionMenu = false })
+    if (showSessionMenu) {
+        SessionMenu(
+            session = state.currentSession, actions = actions,
+            onVps = if (state.vpsActive) ({ showVps = true }) else null,
+            onDismiss = { showSessionMenu = false }
+        )
     }
     state.approval?.let { ApprovalDialog(it, actions.onApproval) }
     if (showVps) com.ninedroid.app.ui.screens.settings.VpsPanel(onDismiss = { showVps = false })
@@ -384,7 +392,7 @@ private fun ChatTopBar(
     onAgent: () -> Unit,
     onMore: () -> Unit,
     onNewChat: () -> Unit,
-    onVps: (() -> Unit)? = null
+    showMore: Boolean = hasSession
 ) {
     Row(
         Modifier
@@ -416,8 +424,7 @@ private fun ChatTopBar(
             }
             Text(groupName ?: "Semua key aktif", style = MaterialTheme.typography.labelSmall, color = NineColors.TertiaryText, maxLines = 1)
         }
-        if (onVps != null) IconCircleButton(NineIcons.Server, "Panel VPS", onVps, tint = NineColors.TertiaryText)
-        if (hasSession) IconCircleButton(NineIcons.More, "Opsi percakapan", onMore)
+        if (showMore) IconCircleButton(NineIcons.More, "Opsi", onMore)
         IconCircleButton(NineIcons.Plus, "Chat baru", onNewChat)
     }
 }
@@ -457,6 +464,15 @@ private fun HistorySheet(
             if (state.filteredSessions.isEmpty() && query.isNotBlank()) {
                 Text("Tidak ada yang cocok dengan \"$query\".", style = MaterialTheme.typography.bodyMedium, color = NineColors.TertiaryText)
             }
+            if (state.sessions.isEmpty() && query.isBlank()) {
+                Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "Belum ada percakapan. Semua chat tersimpan di sini — dan ikut tersinkron ke VPS bila tersambung.",
+                        style = MaterialTheme.typography.bodyMedium, color = NineColors.TertiaryText
+                    )
+                    PrimaryButton("Mulai chat baru", onClick = onNewChat, icon = NineIcons.Plus)
+                }
+            }
             state.filteredSessions.forEach { s ->
                 val agent = state.agents.firstOrNull { it.id == s.agentProfileId }
                 val selected = s.id == state.currentSession?.id
@@ -495,11 +511,11 @@ private fun HistorySheet(
 }
 
 @Composable
-private fun SessionMenu(session: ChatSessionEntity, actions: ChatActions, onDismiss: () -> Unit) {
+private fun SessionMenu(session: ChatSessionEntity?, actions: ChatActions, onVps: (() -> Unit)?, onDismiss: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
-    var title by remember(session.id) { mutableStateOf(session.title) }
+    var title by remember(session?.id) { mutableStateOf(session?.title.orEmpty()) }
     var confirmDelete by remember { mutableStateOf(false) }
-    if (confirmDelete) {
+    if (confirmDelete && session != null) {
         ConfirmDialog(
             title = "Hapus percakapan?",
             message = "\"${session.title}\" beserta lampirannya dihapus permanen.",
@@ -521,14 +537,22 @@ private fun SessionMenu(session: ChatSessionEntity, actions: ChatActions, onDism
                 .padding(vertical = 14.dp)
         ) {
             Text(
-                session.title,
+                session?.title ?: "Opsi",
                 style = MaterialTheme.typography.titleMedium,
                 color = NineColors.PrimaryText,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)
             )
-            if (renaming) {
+            if (onVps != null && !renaming) {
+                MenuRow(NineIcons.Server, "Panel VPS") {
+                    onDismiss()
+                    onVps()
+                }
+            }
+            if (session == null) {
+                // Hanya opsi VPS bila belum ada percakapan.
+            } else if (renaming) {
                 Column(Modifier.padding(horizontal = 22.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SoftTextField(value = title, onValueChange = { title = it }, label = "Judul")
                     PrimaryButton("Simpan judul", onClick = {
@@ -642,7 +666,11 @@ private fun ApprovalDialog(pending: PendingApproval, onChoice: (ApprovalChoice) 
                     )
                 }
             }
-            PrimaryButton("Izinkan sekali", onClick = { onChoice(ApprovalChoice.ALLOW_ONCE) }, modifier = Modifier.fillMaxWidth())
+            val haptics = LocalHapticFeedback.current
+            PrimaryButton("Izinkan sekali", onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onChoice(ApprovalChoice.ALLOW_ONCE)
+            }, modifier = Modifier.fillMaxWidth())
             val scope = pending.request.scope
             if (scope != null) {
                 SecondaryButton(
@@ -764,6 +792,14 @@ val START_GOALS = listOf(
     StartGoal("💬", "Ngobrol saja", "Tanya apa pun", null, "")
 )
 
+/** Contoh perintah satu ketuk di layar chat kosong (mengisi kolom input, tidak langsung terkirim). */
+val EXAMPLE_PROMPTS = listOf(
+    "Buat aplikasi catatan sederhana dengan mode gelap",
+    "Cek repo GitHub saya dan perbaiki bug yang ada",
+    "Buat website toko online satu halaman",
+    "Jelaskan isi dokumen yang saya lampirkan"
+)
+
 @Composable
 private fun EmptyChat(state: ChatUiState, actions: ChatActions) {
     Column(
@@ -782,6 +818,24 @@ private fun EmptyChat(state: ChatUiState, actions: ChatActions) {
                 Modifier.padding(horizontal = NineSpacing.ScreenHWide, vertical = 40.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+                val greet = when (hour) {
+                    in 4..10 -> "Selamat pagi"
+                    in 11..14 -> "Selamat siang"
+                    in 15..17 -> "Selamat sore"
+                    else -> "Selamat malam"
+                }
+                if (state.hasKeys) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(NineIcons.Sparkle, null, tint = NineColors.SecondaryText, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "$greet${state.selectedAgent?.let { " · ${it.emoji} ${it.name}" } ?: ""}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = NineColors.TertiaryText
+                        )
+                    }
+                }
                 Text(
                     if (state.hasKeys) "Mau buat apa hari ini?" else "Satu langkah lagi.",
                     style = MaterialTheme.typography.displaySmall,
@@ -789,7 +843,7 @@ private fun EmptyChat(state: ChatUiState, actions: ChatActions) {
                 )
                 if (state.hasKeys) {
                     Text(
-                        "Pilih tujuan, atau langsung ketik di bawah.",
+                        "Pilih tujuan, coba contoh di bawah, atau langsung ketik.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = NineColors.TertiaryText
                     )
@@ -831,6 +885,21 @@ private fun EmptyChat(state: ChatUiState, actions: ChatActions) {
                             }
                         }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text("Contoh", style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText)
+                EXAMPLE_PROMPTS.forEach { ex ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(NineColors.Surface, Radius.Panel)
+                            .pressable(scaleTo = 0.98f) { actions.onInputChange(ex) }
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(ex, style = MaterialTheme.typography.bodyMedium, color = NineColors.SecondaryText, modifier = Modifier.weight(1f), maxLines = 2)
+                        Icon(NineIcons.ChevronRight, null, tint = NineColors.FaintText, modifier = Modifier.size(14.dp))
                     }
                 }
             }
@@ -1001,7 +1070,7 @@ private fun AssistantMenu(
         ) {
             if (pickGroup) {
                 Text(
-                    "Buat ulang dengan router group",
+                    "Buat ulang dengan grup model lain",
                     style = MaterialTheme.typography.titleMedium,
                     color = NineColors.PrimaryText,
                     modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)
@@ -1035,6 +1104,73 @@ private fun AssistantMenu(
                 MenuRow(NineIcons.Trash, "Hapus pesan") {
                     actions.onDeleteMessage(message.id)
                     onDismiss()
+                }
+            }
+        }
+    }
+}
+
+/** 👍/👎 seperti di Claude. 👎 meminta alasan lalu (opsional) meminta agent memperbaiki jawabannya. */
+@Composable
+private fun FeedbackButtons(message: MessageEntity, canFix: Boolean, actions: ChatActions) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val prefs = remember { context.getSharedPreferences("ninedroid_feedback", android.content.Context.MODE_PRIVATE) }
+    var vote by remember(message.id) { mutableIntStateOf(prefs.getInt(message.id, 0)) }
+    var asking by remember { mutableStateOf(false) }
+    fun set(v: Int) {
+        vote = if (vote == v) 0 else v
+        prefs.edit().putInt(message.id, vote).apply()
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+    IconCircleButton(
+        NineIcons.ThumbUp, "Jawaban bagus", { set(1) }, size = 34.dp, iconSize = 15.dp,
+        tint = if (vote == 1) NineColors.PrimaryText else NineColors.FaintText, tonal = vote == 1
+    )
+    IconCircleButton(
+        NineIcons.ThumbDown, "Jawaban kurang", {
+            set(-1)
+            if (vote == -1) asking = true
+        }, size = 34.dp, iconSize = 15.dp,
+        tint = if (vote == -1) NineColors.PrimaryText else NineColors.FaintText, tonal = vote == -1
+    )
+    if (asking) {
+        var reason by remember { mutableStateOf("") }
+        val quick = listOf("Tidak akurat", "Tidak sesuai permintaan", "Terlalu panjang", "Kode tidak jalan")
+        Dialog(onDismissRequest = { asking = false }) {
+            Column(
+                Modifier
+                    .widthIn(max = 400.dp)
+                    .background(NineColors.Elevated, Radius.Panel)
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Apa yang kurang?", style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    quick.forEach { q ->
+                        Text(
+                            q,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (reason == q) NineColors.InverseText else NineColors.SecondaryText,
+                            modifier = Modifier
+                                .background(if (reason == q) NineColors.InverseGround else NineColors.Surface, Radius.Pill)
+                                .pressable { reason = q }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+                SoftTextField(value = reason, onValueChange = { reason = it }, label = "Jelaskan (opsional)", singleLine = false, minLines = 2)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (canFix) {
+                        PrimaryButton("Perbaiki jawaban", icon = NineIcons.Refresh, onClick = {
+                            asking = false
+                            actions.onSendText(
+                                "Jawaban sebelumnya kurang tepat" + (reason.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ".") +
+                                    " Tolong perbaiki."
+                            )
+                        })
+                    }
+                    GhostButton("Tutup", onClick = { asking = false }, color = NineColors.TertiaryText)
                 }
             }
         }
@@ -1154,6 +1290,7 @@ private fun AssistantMessage(
             if (isLast && !message.isError) {
                 IconCircleButton(NineIcons.Refresh, "Buat ulang", { actions.onRegenerate(message.id, null) }, size = 34.dp, iconSize = 15.dp, tint = NineColors.FaintText)
             }
+            if (!message.isError) FeedbackButtons(message, isLast && !busy, actions)
             IconCircleButton(NineIcons.More, "Lainnya", { menu = true }, size = 34.dp, iconSize = 15.dp, tint = NineColors.FaintText, enabled = !busy)
         }
     }
@@ -1247,7 +1384,45 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                 .padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.Bottom
         ) {
-            IconCircleButton(NineIcons.Paperclip, "Lampirkan file", actions.onAttach, enabled = !streaming, tint = NineColors.TertiaryText)
+            // Satu tombol ＋ untuk lampiran & mode berpikir (seperti Claude) agar kolom input tetap bersih.
+            var plusMenu by remember { mutableStateOf(false) }
+            Box {
+                IconCircleButton(NineIcons.Plus, "Tambah", { plusMenu = true }, enabled = !streaming, tint = NineColors.TertiaryText)
+                if (state.deepThink) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 8.dp, end = 8.dp)
+                            .size(7.dp)
+                            .background(NineColors.PrimaryText, CircleShape)
+                    )
+                }
+            }
+            if (plusMenu) {
+                Dialog(onDismissRequest = { plusMenu = false }) {
+                    Column(
+                        Modifier
+                            .widthIn(max = 400.dp)
+                            .background(NineColors.Elevated, Radius.Panel)
+                            .padding(vertical = 14.dp)
+                    ) {
+                        MenuRow(NineIcons.Paperclip, "Lampirkan foto atau file") {
+                            plusMenu = false
+                            actions.onAttach()
+                        }
+                        MenuRow(NineIcons.Bolt, if (state.deepThink) "Berpikir dalam: aktif (ketuk untuk cepat)" else "Berpikir lebih dalam") {
+                            actions.onToggleThink()
+                            plusMenu = false
+                        }
+                        Text(
+                            if (state.vpsActive) "Dikerjakan di VPS — tetap jalan walau aplikasi ditutup." else "Dikerjakan di HP ini.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NineColors.TertiaryText,
+                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
             Box(
                 Modifier
                     .weight(1f)
@@ -1278,7 +1453,13 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
             ) { mode ->
                 when (mode) {
                     2 -> IconCircleButton(NineIcons.Stop, "Hentikan", actions.onStop, tonal = true, tint = NineColors.PrimaryText)
-                    1 -> IconCircleButton(NineIcons.Send, "Kirim", actions.onSend, filled = true)
+                    1 -> {
+                        val haptics = LocalHapticFeedback.current
+                        IconCircleButton(NineIcons.Send, "Kirim", {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            actions.onSend()
+                        }, filled = true)
+                    }
                     else -> IconCircleButton(NineIcons.Mic, "Bicara", actions.onVoice, tonal = true, tint = NineColors.SecondaryText)
                 }
             }
@@ -1291,10 +1472,15 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ThinkChip(state.deepThink, actions.onToggleThink)
-                Spacer(Modifier.width(8.dp))
+                // Titik kecil: hijau = dikerjakan di VPS, abu = di HP.
+                Box(
+                    Modifier
+                        .size(6.dp)
+                        .background(if (state.vpsActive) NineColors.StatusActive else NineColors.FaintText, CircleShape)
+                )
+                Spacer(Modifier.width(6.dp))
                 Text(
-                    if (state.vpsActive) "🖥️ VPS" else "📱 HP",
+                    (if (state.vpsActive) "VPS" else "HP") + if (state.deepThink) " · berpikir dalam" else "",
                     style = MaterialTheme.typography.labelSmall,
                     color = NineColors.FaintText
                 )

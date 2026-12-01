@@ -54,6 +54,7 @@ import com.ninedroid.app.domain.attachments.AttachmentJson
 import com.ninedroid.app.domain.attachments.AttachmentKind
 import com.ninedroid.app.system.ApkInstaller
 import com.ninedroid.app.ui.components.GhostButton
+import com.ninedroid.app.ui.components.PrimaryButton
 import com.ninedroid.app.ui.components.IconCircleButton
 import com.ninedroid.app.ui.components.ImageViewer
 import com.ninedroid.app.ui.components.SecondaryButton
@@ -213,7 +214,8 @@ internal fun ProjectCard(
     onOpenRun: () -> Unit,
     onRemove: () -> Unit,
     onContinue: (() -> Unit)? = null,
-    onMoveToWeb: (() -> Unit)? = null
+    onMoveToWeb: (() -> Unit)? = null,
+    onFix: (() -> Unit)? = null
 ) {
     Column(
         Modifier
@@ -240,6 +242,10 @@ internal fun ProjectCard(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             SecondaryButton("Pasang APK", icon = NineIcons.Download, loading = busy, enabled = !busy, onClick = onInstall)
             GhostButton("Actions", onClick = onOpenRun, icon = NineIcons.Pulse)
+        }
+        if (onFix != null && run != null && run.status == "completed" && run.conclusion != "success") {
+            // Build gagal: satu ketuk membuka chat proyek dengan permintaan perbaikan.
+            PrimaryButton("Perbaiki build", icon = NineIcons.Refresh, onClick = onFix)
         }
         if (onContinue != null) {
             SecondaryButton("Lanjutkan di chat", icon = NineIcons.Chat, onClick = onContinue)

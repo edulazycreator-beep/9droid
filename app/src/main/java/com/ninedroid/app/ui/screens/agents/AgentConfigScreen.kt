@@ -137,6 +137,8 @@ fun AgentConfigScreen(
     snackbar: SnackbarHostState = remember { SnackbarHostState() }
 ) {
     var editor by remember { mutableStateOf<AgentEditor?>(null) }
+    var pickTemplate by remember { mutableStateOf(false) }
+    var showIntegrations by remember { mutableStateOf(false) }
 
     Box(
         Modifier
@@ -148,7 +150,7 @@ fun AgentConfigScreen(
                 ScreenHeader(
                     title = "Agents",
                     subtitle = "Persona, router, dan tool untuk tiap tugas",
-                    actions = { IconCircleButton(NineIcons.Plus, "Agent baru", { editor = AgentEditor.Agent(actions.newDraft()) }) }
+                    actions = { IconCircleButton(NineIcons.Plus, "Agent baru", { pickTemplate = true }) }
                 )
             }
             item { Spacer(Modifier.size(16.dp)) }
@@ -175,6 +177,18 @@ fun AgentConfigScreen(
                 }
             }
 
+            item {
+                // Custom tools & server MCP jarang diubah — disembunyikan agar layar fokus ke agent.
+                ListRow(
+                    title = if (showIntegrations) "Sembunyikan integrasi" else "Integrasi: custom tools & server MCP",
+                    subtitle = "${state.customTools.size} custom tool · ${state.mcpServers.size} server MCP",
+                    leading = { IconBadge(NineIcons.Bolt) },
+                    trailing = { Icon(if (showIntegrations) NineIcons.ChevronUp else NineIcons.ChevronDown, null, tint = NineColors.FaintText, modifier = Modifier.size(16.dp)) },
+                    onClick = { showIntegrations = !showIntegrations },
+                    modifier = Modifier.padding(top = 20.dp)
+                )
+            }
+            if (showIntegrations) {
             item {
                 SectionHeader("Custom tools", Modifier.padding(top = 28.dp)) {
                     GhostButton("Tambah", onClick = { editor = AgentEditor.Tool(null) }, icon = NineIcons.Plus, color = NineColors.TertiaryText)
@@ -235,8 +249,26 @@ fun AgentConfigScreen(
                     )
                 }
             }
+            }
         }
         SoftSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+    }
+
+    if (pickTemplate) {
+        TemplatePicker(
+            onPick = { t ->
+                pickTemplate = false
+                val d = actions.newDraft()
+                editor = AgentEditor.Agent(
+                    if (t == null) d else d.copy(
+                        name = t.name, emoji = t.emoji, systemPrompt = t.prompt,
+                        enabledTools = state.tools.map { it.name }.filter { n -> t.packs.contains(toolPack(n)) }.joinToString(","),
+                        maxIterations = t.iterations
+                    )
+                )
+            },
+            onDismiss = { pickTemplate = false }
+        )
     }
 
     when (val e = editor) {
@@ -409,7 +441,7 @@ private fun AgentForm(
         )
 
         FormGroup("Router utama") {
-            ChoiceRow(title = "Semua key aktif", subtitle = "Fallback berdasarkan prioritas", selected = groupId == null, onClick = { groupId = null })
+            ChoiceRow(title = "Semua key aktif", subtitle = "Pakai key utama, pindah ke cadangan bila gagal", selected = groupId == null, onClick = { groupId = null })
             state.groups.forEach { g ->
                 ChoiceRow(title = g.name, subtitle = g.strategy.displayName, selected = groupId == g.id, onClick = { groupId = g.id })
             }
@@ -429,12 +461,32 @@ private fun AgentForm(
         }
 
         FormGroup("Tools") {
+            // Tool bawaan dikelompokkan jadi paket: satu sakelar per kemampuan, detail per tool bisa dibuka.
+            val packs = remember(state.tools) { state.tools.groupBy { toolPack(it.name) }.toList().sortedBy { PACK_ORDER.indexOf(it.first) } }
             Column(Modifier.background(NineColors.Surface, Radius.Panel)) {
                 var first = true
-                state.tools.forEach { t ->
+                packs.forEach { (pack, tools) ->
                     if (!first) Divider(inset = 18.dp)
                     first = false
-                    SwitchRow(t.displayName, t.description, t.name in enabled, { on -> toggle(t.name, on) }, horizontalPadding = 18.dp)
+                    var open by remember(pack) { mutableStateOf(false) }
+                    val on = tools.count { it.name in enabled }
+                    SwitchRow(
+                        pack,
+                        (if (on == tools.size) "Semua aktif" else if (on == 0) "Nonaktif" else "$on dari ${tools.size} aktif") +
+                            " · " + (if (open) "sembunyikan detail" else "ketuk untuk detail"),
+                        on > 0,
+                        { v -> tools.forEach { toggle(it.name, v) } },
+                        horizontalPadding = 18.dp,
+                        onClick = { open = !open }
+                    )
+                    if (open) {
+                        tools.forEach { t ->
+                            SwitchRow(
+                                "   " + t.displayName, t.description, t.name in enabled, { v -> toggle(t.name, v) },
+                                horizontalPadding = 18.dp
+                            )
+                        }
+                    }
                 }
                 state.customTools.forEach { t ->
                     if (!first) Divider(inset = 18.dp)
@@ -529,6 +581,64 @@ private fun AgentForm(
             }
         }
     }
+}
+
+private data class AgentTemplate(val emoji: String, val name: String, val desc: String, val prompt: String, val packs: Set<String>, val iterations: Int)
+
+private val TEMPLATES = listOf(
+    AgentTemplate(
+        "📱", "Developer Android", "Membuat & memperbaiki aplikasi sampai APK jadi",
+        "Kamu developer Android senior. Tulis kode Kotlin/Compose yang rapi, build sampai berhasil, perbaiki error sendiri, lalu jelaskan hasilnya singkat.",
+        setOf("Pembuat aplikasi Android", "GitHub & website", "Riset & web", "Utilitas"), 25
+    ),
+    AgentTemplate(
+        "✍️", "Penulis", "Artikel, caption, naskah, email",
+        "Kamu penulis yang jelas dan hangat. Sesuaikan gaya dengan pembaca, pakai kalimat pendek, dan tawarkan 1–2 variasi bila berguna.",
+        setOf("Riset & web"), 6
+    ),
+    AgentTemplate(
+        "🔎", "Riset", "Mencari, membandingkan, merangkum dengan sumber",
+        "Kamu peneliti teliti. Cari dari beberapa sumber, bandingkan, tulis ringkasan terstruktur, dan selalu cantumkan sumber.",
+        setOf("Riset & web", "Utilitas"), 15
+    ),
+    AgentTemplate(
+        "🎨", "Desainer", "Gambar, logo, ikon, dan halaman web",
+        "Kamu desainer visual. Tanyakan gaya & warna bila belum jelas, buat beberapa opsi, dan jelaskan pilihan desainnya singkat.",
+        setOf("Gambar", "GitHub & website"), 12
+    )
+)
+
+@Composable
+private fun TemplatePicker(onPick: (AgentTemplate?) -> Unit, onDismiss: () -> Unit) {
+    Sheet(title = "Agent baru", subtitle = "Mulai dari template, semuanya bisa diubah nanti", onDismiss = onDismiss) {
+        TEMPLATES.forEach { t ->
+            ListRow(
+                title = t.name,
+                subtitle = t.desc,
+                leading = {
+                    Box(Modifier.size(44.dp).background(NineColors.Surface, Radius.Pill), contentAlignment = Alignment.Center) {
+                        Text(t.emoji, style = MaterialTheme.typography.titleLarge)
+                    }
+                },
+                trailing = { Icon(NineIcons.ChevronRight, null, tint = NineColors.FaintText, modifier = Modifier.size(16.dp)) },
+                onClick = { onPick(t) },
+                horizontalPadding = 0.dp
+            )
+        }
+        GhostButton("Mulai dari kosong", onClick = { onPick(null) }, icon = NineIcons.Plus, color = NineColors.TertiaryText)
+    }
+}
+
+private val PACK_ORDER = listOf("Pembuat aplikasi Android", "GitHub & website", "Riset & web", "Gambar", "Utilitas", "Lainnya")
+
+/** Paket kemampuan untuk tiap tool bawaan (tampilan saja; agent tetap menyimpan daftar tool). */
+private fun toolPack(name: String): String = when {
+    name.startsWith("android_") || name == "github_actions_status" -> "Pembuat aplikasi Android"
+    name.startsWith("github_") -> "GitHub & website"
+    name in setOf("web_search", "web_fetch", "http_request", "search_knowledge", "search_past_chats") -> "Riset & web"
+    name in setOf("generate_image", "edit_image", "image_transform") -> "Gambar"
+    name in setOf("calculator", "run_javascript", "local_notes", "phone_action", "delegate_to_agent") -> "Utilitas"
+    else -> "Lainnya"
 }
 
 @Composable
