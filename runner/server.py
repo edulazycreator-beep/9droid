@@ -27,7 +27,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -700,13 +700,24 @@ class Handler(BaseHTTPRequestHandler):
             shutil.copyfileobj(f, self.wfile, 256 * 1024)
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        # Klien/tunnel memutus koneksi di tengah jalan (mis. tunnel reconnect): bukan error server.
+        import sys
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def main():
     if not TOKEN:
         raise SystemExit("RUNNER_TOKEN belum diisi")
     if not NO_DOCKER:
         threading.Thread(target=idle_reaper, daemon=True).start()
-    httpd = ThreadingHTTPServer((HOST, PORT), Handler)
-    httpd.daemon_threads = True
+    httpd = Server((HOST, PORT), Handler)
     print(f"9droid Runner v{VERSION} di {HOST}:{PORT} · publik: {public_url()}", flush=True)
     httpd.serve_forever()
 

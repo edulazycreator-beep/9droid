@@ -157,7 +157,8 @@ After=network-online.target 9runner.service
 
 [Service]
 ExecStartPre=/bin/sh -c ': > /var/log/9runner-tunnel.log'
-ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8787 --logfile /var/log/9runner-tunnel.log
+# http2 (TCP) lebih stabil daripada QUIC (UDP) di balik NAT: koneksi UDP sering diputus saat tidak ada lalu lintas.
+ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:8787 --logfile /var/log/9runner-tunnel.log
 Restart=always
 RestartSec=5
 
