@@ -34,11 +34,13 @@ command -v docker >/dev/null || apt-get install -y -qq docker.io </dev/null >/de
 systemctl enable --now docker >/dev/null 2>&1 || true
 
 say "Menyiapkan folder…"
-mkdir -p "$APP" "$ETC" "$DATA"/{ws,jobs,preview,keys} "$DATA"/cache/{gradle,android,npm,pip}
+mkdir -p "$APP/bin" "$ETC" "$DATA"/{ws,jobs,preview,keys,uploads,tasks,db} "$DATA"/cache/{gradle,android,npm,pip,whisper}
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo /nonexistent)"
-for f in server.py Dockerfile; do
+for f in server.py Dockerfile bin/browse.py bin/transcribe.py; do
   if [ -f "$SRC_DIR/install.sh" ] && [ -f "$SRC_DIR/$f" ]; then cp "$SRC_DIR/$f" "$APP/$f"; else curl -fsSL "$RAW/$f" -o "$APP/$f"; fi
 done
+chmod +x "$APP"/bin/*.py
+docker network inspect 9runner-net >/dev/null 2>&1 || docker network create 9runner-net >/dev/null
 
 NPROC="$(nproc)"; CPUS=$(( NPROC > 8 ? 8 : NPROC ))
 MEM_GB=$(( $(awk '/MemTotal/{print $2}' /proc/meminfo) / 1048576 ))
@@ -76,7 +78,7 @@ GP
 fi
 
 say "Membangun image kerja (JDK, Android SDK, Gradle, Node, Python) — sekitar 5–10 menit pertama kali…"
-docker build -q -t 9runner-ws "$APP" >/dev/null
+docker build -q -t 9runner-ws -f "$APP/Dockerfile" "$APP" >/dev/null
 # Container lama memakai image lama; buat ulang saat dipakai lagi.
 docker ps -aq --filter "name=^9r-" | xargs -r docker rm -f >/dev/null
 

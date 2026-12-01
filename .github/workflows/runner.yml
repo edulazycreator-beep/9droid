@@ -25,6 +25,22 @@ jobs:
           call write_files '{"workspace":"web","files":[{"path":"site/index.html","content":"<h1>ok</h1>"}]}'
           call publish_preview '{"workspace":"web","path":"site"}'
           curl -sf http://127.0.0.1:8787/p/web/ | grep -q ok
+          # Browser sungguhan + screenshot (gambar dikirim sebagai konten MCP)
+          curl -sf -X POST http://127.0.0.1:8787/mcp -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+            -d '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"browse","arguments":{"workspace":"web","url":"https://example.com"}}}' \
+            | python3 -c "import json,sys;r=json.load(sys.stdin)['result'];print(r['content'][0]['text'][:400]);assert not r['isError'];assert any(c['type']=='image' for c in r['content']), 'no image'"
+          # Layanan backend + proxy /s/<name>/
+          call shell '{"workspace":"api","command":"mkdir -p app && echo layanan-ok > app/index.html"}'
+          call service '{"action":"deploy","name":"api","workspace":"api","path":"app","command":"python3 -m http.server $PORT","port":8000}'
+          sleep 3; curl -sf http://127.0.0.1:8787/s/api/ | grep -q layanan-ok
+          # Database
+          call database '{"action":"create","name":"app"}'
+          sleep 8; call shell '{"workspace":"api","command":"python3 - <<EOF\nimport socket; socket.create_connection((\"9db-app\",5432),5); print(\"db-ok\")\nEOF"}' | grep -q db-ok
+          # Transkripsi (nada sinus 3 detik, model tiny)
+          call shell '{"workspace":"api","command":"ffmpeg -loglevel error -f lavfi -i sine=frequency=440:duration=3 -y tone.wav && ls -la tone.wav"}'
+          call transcribe '{"workspace":"api","path":"tone.wav","model":"tiny","language":"id"}'
+          # REST API panel
+          curl -sf http://127.0.0.1:8787/api/info -H "Authorization: Bearer $TOKEN" | python3 -c "import json,sys;d=json.load(sys.stdin);print(d['version'],d['services'],d['databases'])"
           OUT=$(call build_android '{"workspace":"app","repo":"edulazycreator-beep/9droid","variant":"release"}' || true)
           echo "$OUT"
           for i in $(seq 1 25); do

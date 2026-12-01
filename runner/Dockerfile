@@ -25,6 +25,10 @@ RUN curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/grad
 # Pustaka dokumen & data: Word, Excel, PowerPoint, PDF, grafik.
 RUN pip install --no-cache-dir python-docx openpyxl python-pptx reportlab matplotlib pandas markdown pillow requests beautifulsoup4 \
     && apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core fonts-noto-core && rm -rf /var/lib/apt/lists/*
+# Browser sungguhan (Playwright + Chromium) & transkripsi suara (Whisper di CPU).
+RUN pip install --no-cache-dir playwright faster-whisper \
+    && python3 -m playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
 RUN git config --global user.name "9droid Runner" \
     && git config --global user.email "runner@9droid.local" \
     && git config --global init.defaultBranch main \
