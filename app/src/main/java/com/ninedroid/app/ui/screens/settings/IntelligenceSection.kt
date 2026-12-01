@@ -272,8 +272,36 @@ private fun SkillsSheet(onDismiss: () -> Unit) {
             })
         }
     ) {
+        var previewOf by remember { mutableStateOf<String?>(null) }
+        previewOf?.let { html -> com.ninedroid.app.ui.components.HtmlPreviewDialog(html = html, onDismiss = { previewOf = null }) }
+        val design = skills.filter { com.ninedroid.app.domain.design.DesignSkills.preview(it.name) != null }
+        val others = skills - design.toSet()
+        // Skill desain dikelompokkan dan punya pratinjau, supaya gayanya bisa dilihat sebelum dipakai.
+        if (design.isNotEmpty()) {
+            Text("Desain · ketuk Lihat untuk pratinjau", style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText)
+            Column {
+                design.forEach { s ->
+                    ListRow(
+                        title = "/${s.name}",
+                        subtitle = (com.ninedroid.app.domain.design.DesignSkills.kindOf(s.name)?.let { "$it · " } ?: "") + s.description,
+                        subtitleMaxLines = 2,
+                        trailing = {
+                            GhostButton("Lihat", icon = NineIcons.Eye, color = NineColors.SecondaryText, onClick = {
+                                previewOf = com.ninedroid.app.domain.design.DesignSkills.preview(s.name)
+                            })
+                        },
+                        horizontalPadding = 0.dp,
+                        onClick = {
+                            isNew = false
+                            editing = s
+                        }
+                    )
+                }
+            }
+            Text("Lainnya", style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText)
+        }
         Column {
-            skills.forEach { s ->
+            others.forEach { s ->
                 ListRow(
                     title = "/${s.name}",
                     subtitle = s.description,
@@ -329,6 +357,11 @@ private fun SkillEditor(
             }
         }
     ) {
+        com.ninedroid.app.domain.design.DesignSkills.preview(initial.name)?.let { html ->
+            var show by remember { mutableStateOf(false) }
+            SecondaryButton("Lihat pratinjau desain", icon = NineIcons.Eye, onClick = { show = true }, modifier = Modifier.fillMaxWidth())
+            if (show) com.ninedroid.app.ui.components.HtmlPreviewDialog(html = html, onDismiss = { show = false })
+        }
         SoftTextField(value = name, onValueChange = { name = it }, label = "Nama (dipanggil dengan /nama)", placeholder = "mis. kasir")
         SoftTextField(value = desc, onValueChange = { desc = it }, label = "Deskripsi singkat", placeholder = "Kapan skill ini dipakai", singleLine = false, maxLines = 3)
         SoftTextField(

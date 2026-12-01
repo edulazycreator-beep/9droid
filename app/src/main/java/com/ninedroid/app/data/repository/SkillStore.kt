@@ -30,7 +30,15 @@ class SkillStore(context: Context) {
             prefs.edit().putString(KEY, json.encodeToString(serializer, DEFAULTS)).apply()
             return DEFAULTS
         }
-        return runCatching { json.decodeFromString(serializer, raw) }.getOrDefault(DEFAULTS)
+        val list = runCatching { json.decodeFromString(serializer, raw) }.getOrDefault(DEFAULTS)
+        // Pengguna lama: tambahkan skill desain (sekali saja; bila dihapus, tidak muncul lagi).
+        if (!prefs.getBoolean(K_DESIGN, false)) {
+            val have = list.map { it.name.lowercase() }.toSet()
+            val merged = (list + com.ninedroid.app.domain.design.DesignSkills.skills.filter { it.name !in have }).sortedBy { it.name }
+            prefs.edit().putString(KEY, json.encodeToString(serializer, merged)).putBoolean(K_DESIGN, true).apply()
+            return merged
+        }
+        return list
     }
 
     private fun save(list: List<Skill>) {
@@ -71,7 +79,11 @@ class SkillStore(context: Context) {
         private const val KEY = "skills"
         fun norm(n: String) = n.trim().removePrefix("/").lowercase().replace(Regex("[^a-z0-9-]+"), "-").trim('-').take(30)
 
-        val DEFAULTS = listOf(
+        private const val K_DESIGN = "design_skills_v1"
+
+        val DEFAULTS get() = BASE_DEFAULTS + com.ninedroid.app.domain.design.DesignSkills.skills
+
+        private val BASE_DEFAULTS = listOf(
             Skill(
                 "apk", "Buat aplikasi Android lengkap sampai APK siap pasang",
                 """Delegasikan ke agent "Android Builder" (bila kamu bukan Android Builder). Alur: tanyakan maksimal 1 hal penting dengan ask_user bila permintaan ambigu → susun daftar tugas → buat repo (type=android) → scaffold → tulis fitur → build (VPS Runner bila tersedia, kalau tidak GitHub Actions) sampai hijau → kirim link APK + ringkasan fitur."""
