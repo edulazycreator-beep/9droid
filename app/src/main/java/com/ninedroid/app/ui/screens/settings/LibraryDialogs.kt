@@ -212,7 +212,8 @@ internal fun ProjectCard(
     onOpenRepo: () -> Unit,
     onOpenRun: () -> Unit,
     onRemove: () -> Unit,
-    onContinue: (() -> Unit)? = null
+    onContinue: (() -> Unit)? = null,
+    onMoveToWeb: (() -> Unit)? = null
 ) {
     Column(
         Modifier
@@ -246,6 +247,9 @@ internal fun ProjectCard(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GhostButton("Repo", onClick = onOpenRepo, icon = NineIcons.Share)
             GhostButton("Hapus dari daftar", onClick = onRemove, icon = NineIcons.Trash, color = NineColors.TertiaryText)
+        }
+        if (onMoveToWeb != null) {
+            GhostButton("Ini website? Pindahkan", onClick = onMoveToWeb, icon = NineIcons.Swap, color = NineColors.TertiaryText)
         }
     }
 }

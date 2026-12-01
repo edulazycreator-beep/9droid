@@ -69,7 +69,7 @@ class DelegateAgentTool(
         )
 
     /** Salinan dengan daftar agent terbaru (dipanggil saat tool di-resolve). */
-    suspend fun snapshot(): DelegateAgentTool = DelegateAgentTool(agentRepo, orchestrator, agentRepo.getAll())
+    suspend fun snapshot(): DelegateAgentTool = DelegateAgentTool(agentRepo, orchestrator, agentRepo.getVisible())
 
     override fun risk(args: JsonObject): ToolRisk = ToolRisk(false)
 
@@ -81,7 +81,7 @@ class DelegateAgentTool(
         }
         val target = args.string("agent") ?: throw IllegalArgumentException("Parameter 'agent' wajib diisi")
         val task = args.string("task") ?: throw IllegalArgumentException("Parameter 'task' wajib diisi")
-        val all = if (agents.isEmpty()) agentRepo.getAll() else agents
+        val all = if (agents.isEmpty()) agentRepo.getVisible() else agents
         val profile = all.firstOrNull { it.name.equals(target, true) || it.id == target }
             ?: all.firstOrNull { it.name.contains(target, true) }
             ?: throw IOException("Agent '$target' tidak ditemukan. Pilihan: ${all.joinToString { it.name }}")

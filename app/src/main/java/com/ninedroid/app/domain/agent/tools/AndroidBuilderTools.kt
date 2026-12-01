@@ -33,7 +33,8 @@ class GitHubCreateRepoTool(
         listOf("name"),
         "name" to Schema.string("Nama repo, huruf kecil-tanda hubung, mis. 'kalkulator-zakat'"),
         "description" to Schema.string("Opsional. Deskripsi singkat"),
-        "private" to Schema.boolean("Opsional. true = private (default false/publik)")
+        "private" to Schema.boolean("Opsional. true = private (default false/publik)"),
+        "type" to Schema.string("Jenis proyek: 'android' (aplikasi) atau 'web' (website)", listOf("android", "web"))
     )
 
     override fun risk(args: JsonObject) = ToolRisk(true, "Buat repo GitHub '${args.string("name") ?: "?"}'")
@@ -46,13 +47,17 @@ class GitHubCreateRepoTool(
         val isPrivate = (args["private"] as? JsonPrimitive)?.booleanOrNull == true
         val repo = files.createRepo(token, name, args.string("description").orEmpty(), isPrivate)
         val branch = files.defaultBranch(token, repo)
-        projects?.record(repo.toString(), sessionId = coroutineContext[ChatSessionScope]?.sessionId.orEmpty())
+        val type = args.string("type")?.lowercase()?.takeIf { it == "android" || it == "web" }.orEmpty()
+        projects?.record(repo.toString(), type = type, sessionId = coroutineContext[ChatSessionScope]?.sessionId.orEmpty())
         return "Repo siap: $repo (branch $branch, ${if (isPrivate) "private" else "publik"}) · https://github.com/$repo"
     }
 }
 
 /** Tulis banyak file sekaligus dalam satu commit. */
-class GitHubWriteFilesTool(private val files: GitHubFiles) : AgentTool {
+class GitHubWriteFilesTool(
+    private val files: GitHubFiles,
+    private val projects: ProjectsRepository? = null
+) : AgentTool {
     override val name = "github_write_files"
     override val displayName = "Tulis File GitHub (multi)"
     override val description =
@@ -104,6 +109,19 @@ class GitHubWriteFilesTool(private val files: GitHubFiles) : AgentTool {
         val map = parseFiles(args)
         if (map.isEmpty()) throw IllegalArgumentException("'files' kosong. Isi dengan [{path, content}].")
         val sha = files.writeFiles(token, repo, branch, map, args.string("message")?.takeIf { it.isNotBlank() } ?: "Update ${map.size} file")
+        // Tandai jenis proyek dari isinya bila belum diketahui.
+        projects?.let { pr ->
+            val hasGradle = map.keys.any { it.endsWith("build.gradle.kts") || it.endsWith("build.gradle") || it.startsWith("app/src/") }
+            val hasIndex = map.keys.any { it == "index.html" || it == "docs/index.html" }
+            val guess = when {
+                hasGradle -> "android"
+                hasIndex -> "web"
+                else -> ""
+            }
+            if (guess.isNotEmpty() && pr.typeOf(repo.toString()).isBlank()) {
+                pr.record(repo.toString(), type = guess, sessionId = coroutineContext[ChatSessionScope]?.sessionId.orEmpty())
+            }
+        }
         return "Commit $sha ke $repo @$branch: ${map.size} file (${map.keys.take(12).joinToString()}${if (map.size > 12) ", …" else ""})."
     }
 

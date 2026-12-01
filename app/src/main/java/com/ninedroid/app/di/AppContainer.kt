@@ -23,6 +23,7 @@ import com.ninedroid.app.system.BackupScheduler
 import com.ninedroid.app.system.GitHubBackup
 import com.ninedroid.app.system.ApkInstaller
 import com.ninedroid.app.data.repository.ProjectsRepository
+import com.ninedroid.app.data.repository.BuiltinAgents
 import com.ninedroid.app.domain.github.GitHubApi
 import com.ninedroid.app.system.KeyNotifier
 import com.ninedroid.app.system.SharedInbox
@@ -144,6 +145,7 @@ class AppContainer(context: Context) {
     val gitHubApi: GitHubApi by lazy { GitHubApi(okHttpClient, toolsRepository) }
     val gitHubFiles: GitHubFiles by lazy { GitHubFiles(gitHubApi) }
     val knowledgeStore: KnowledgeStore by lazy { KnowledgeStore(appContext) }
+    val builtinAgents: BuiltinAgents by lazy { BuiltinAgents(appContext, agentRepository) }
     val projectsRepository: ProjectsRepository by lazy { ProjectsRepository(appContext) }
     val apkInstaller: ApkInstaller by lazy { ApkInstaller(appContext, gitHubApi, gitHubFiles) }
     val gitHubBackup: GitHubBackup by lazy { GitHubBackup(gitHubApi, configTransferRepository, settingsRepository) }
@@ -167,7 +169,7 @@ class AppContainer(context: Context) {
                 GitHubEditFileTool(gitHubFiles),
                 GenerateImageTool(routerEngine, attachmentStore),
                 GitHubCreateRepoTool(gitHubFiles, projectsRepository),
-                GitHubWriteFilesTool(gitHubFiles),
+                GitHubWriteFilesTool(gitHubFiles, projectsRepository),
                 AndroidScaffoldTool(gitHubFiles, projectsRepository),
                 GitHubActionsStatusTool(gitHubFiles, gitHubApi),
                 AndroidIconTool(routerEngine, gitHubFiles, attachmentStore),
@@ -224,6 +226,8 @@ class AppContainer(context: Context) {
                     settingsRepository.update { it.copy(plannerSeeded = true) }
                 }
             }
+            // Selalu terakhir: perbarui agent bawaan yang belum diubah pengguna & sembunyikan yang sudah digabung.
+            runCatching { builtinAgents.sync() }
             cooldownTracker.start()
             runCatching { HealthScheduler.apply(appContext, settingsRepository.current.healthIntervalMin) }
             runCatching { BackupScheduler.apply(appContext, settingsRepository.current.autoBackup) }

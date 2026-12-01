@@ -349,9 +349,9 @@ fun SettingsScreen(
                 )
                 Divider(inset = 18.dp)
                 StepperRow(
-                    "Batas hasil tool", "Isi file/halaman yang dibaca agent. Lebih besar = lebih lengkap, tapi lebih boros token",
+                    "Batas hasil tool", "Ribuan karakter isi file/halaman yang dibaca agent. Lebih besar = lebih lengkap, tapi lebih boros token",
                     settings.toolOutputK.toFloat(), { extra.onToolOutputChange(it.toInt()) }, 8f..128f, 8f,
-                    format = { "${it.toInt()}k karakter" }, horizontalPadding = 18.dp
+                    format = { "${it.toInt()}k" }, horizontalPadding = 18.dp
                 )
                 Divider(inset = 18.dp)
                 StepperRow(

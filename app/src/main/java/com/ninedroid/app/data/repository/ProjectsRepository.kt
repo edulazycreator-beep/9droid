@@ -58,6 +58,15 @@ class ProjectsRepository(context: Context) {
     @Synchronized
     fun setSession(repo: String, sessionId: String) = record(repo, sessionId = sessionId)
 
+    fun typeOf(repo: String): String = all().firstOrNull { it.repo.equals(repo, true) }?.type.orEmpty()
+
+    /** Ubah jenis proyek (koreksi manual atau hasil deteksi). */
+    @Synchronized
+    fun setType(repo: String, type: String) {
+        val list = all().map { if (it.repo.equals(repo, true)) it.copy(type = type) else it }
+        prefs.edit().putString(KEY, json.encodeToString(serializer, list)).apply()
+    }
+
     @Synchronized
     fun remove(repo: String) {
         val list = all().filterNot { it.repo.equals(repo, true) }

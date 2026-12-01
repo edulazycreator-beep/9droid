@@ -483,6 +483,8 @@ private fun AgentForm(
             )
         }
 
+        if (!isNew) BuiltinRestoreRow(initial.id, onRestored = onDismiss)
+
         FormGroup("Perilaku") {
             Column(Modifier.background(NineColors.Surface, Radius.Panel)) {
                 StepperRow("Iterasi maksimum", "Batas loop tool-calling", iterations, { iterations = it }, 1f..50f, 1f, horizontalPadding = 18.dp)

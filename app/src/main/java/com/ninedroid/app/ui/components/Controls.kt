@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
@@ -366,7 +367,9 @@ fun Stepper(
             style = MaterialTheme.typography.labelLarge.tabular(),
             color = NineColors.PrimaryText,
             textAlign = TextAlign.Center,
-            modifier = Modifier.width(52.dp)
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.widthIn(min = 52.dp, max = 88.dp)
         )
         IconCircleButton(
             NineIcons.Plus, "Tambah",

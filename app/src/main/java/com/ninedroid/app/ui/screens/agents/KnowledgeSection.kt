@@ -98,3 +98,40 @@ fun KnowledgeSection(agentId: String) {
         )
     }
 }
+
+/** Untuk agent bawaan yang sudah diubah pengguna: tampilkan info + tombol "Kembalikan ke bawaan". */
+@Composable
+fun BuiltinRestoreRow(agentId: String, onRestored: () -> Unit) {
+    val context = LocalContext.current
+    val builtin = (context.applicationContext as NineDroidApplication).container.builtinAgents
+    val scope = rememberCoroutineScope()
+    var version by remember { mutableIntStateOf(0) }
+    val modified by androidx.compose.runtime.produceState(initialValue = false, agentId, version) {
+        value = builtin.isModified(agentId)
+    }
+    if (!builtin.isBuiltin(agentId)) return
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(NineColors.Surface, Radius.Panel)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            if (modified) "Agent bawaan · sudah kamu ubah, jadi tidak ikut pembaruan otomatis."
+            else "Agent bawaan · diperbarui otomatis selama belum kamu ubah.",
+            style = MaterialTheme.typography.bodySmall,
+            color = NineColors.TertiaryText
+        )
+        if (modified) {
+            SecondaryButton("Kembalikan ke bawaan", icon = NineIcons.Refresh, onClick = {
+                scope.launch {
+                    builtin.restore(agentId)
+                    version++
+                    Toast.makeText(context, "Instruksi & kemampuan dikembalikan ke versi bawaan terbaru", Toast.LENGTH_SHORT).show()
+                    onRestored()
+                }
+            })
+        }
+    }
+}

@@ -64,6 +64,24 @@ fun ProjectsScreen(onOpenChat: () -> Unit) {
     var version by remember { mutableIntStateOf(0) }
     val projects = remember(version) { container.projectsRepository.all() }
 
+    // Proyek yang jenisnya belum diketahui: tebak dari isi repo (gradle → aplikasi, index.html → website).
+    LaunchedEffect(version) {
+        val unknown = projects.filter { it.type.isBlank() }
+        if (unknown.isEmpty()) return@LaunchedEffect
+        val token = runCatching { container.gitHubFiles.token() }.getOrNull() ?: return@LaunchedEffect
+        var changed = false
+        unknown.forEach { p ->
+            val type = runCatching {
+                container.gitHubFiles.detectType(token, container.gitHubFiles.resolveRepo(token, p.repo))
+            }.getOrDefault("")
+            if (type.isNotBlank()) {
+                container.projectsRepository.setType(p.repo, type)
+                changed = true
+            }
+        }
+        if (changed) version++
+    }
+
     val scope = rememberCoroutineScope()
 
     /** Buka chat milik proyek; bila belum ada, buat sesi baru dan kaitkan ke proyek. */
@@ -119,12 +137,20 @@ fun ProjectsScreen(onOpenChat: () -> Unit) {
             0 -> AppsList(
                 projects.filter { it.type != "web" },
                 onChanged = { version++ },
-                onContinue = { continueInChat(it, web = false) }
+                onContinue = { continueInChat(it, web = false) },
+                onMove = { p ->
+                    container.projectsRepository.setType(p.repo, "web")
+                    version++
+                }
             )
             1 -> WebsList(
                 projects.filter { it.type == "web" },
                 onChanged = { version++ },
-                onContinue = { continueInChat(it, web = true) }
+                onContinue = { continueInChat(it, web = true) },
+                onMove = { p ->
+                    container.projectsRepository.setType(p.repo, "android")
+                    version++
+                }
             )
             else -> ImagesGrid()
         }
@@ -141,7 +167,8 @@ private fun EmptyHint(text: String) {
 private fun AppsList(
     projects: List<ProjectsRepository.Project>,
     onChanged: () -> Unit,
-    onContinue: (ProjectsRepository.Project) -> Unit
+    onContinue: (ProjectsRepository.Project) -> Unit,
+    onMove: (ProjectsRepository.Project) -> Unit
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as NineDroidApplication).container
@@ -182,7 +209,8 @@ private fun AppsList(
                     container.projectsRepository.remove(p.repo)
                     onChanged()
                 },
-                onContinue = { onContinue(p) }
+                onContinue = { onContinue(p) },
+                onMoveToWeb = { onMove(p) }
             )
         }
     }
@@ -192,7 +220,8 @@ private fun AppsList(
 private fun WebsList(
     projects: List<ProjectsRepository.Project>,
     onChanged: () -> Unit,
-    onContinue: (ProjectsRepository.Project) -> Unit
+    onContinue: (ProjectsRepository.Project) -> Unit,
+    onMove: (ProjectsRepository.Project) -> Unit
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as NineDroidApplication).container
@@ -230,6 +259,7 @@ private fun WebsList(
                         onChanged()
                     }, icon = NineIcons.Trash, color = NineColors.TertiaryText)
                 }
+                GhostButton("Ini aplikasi? Pindahkan", onClick = { onMove(p) }, icon = NineIcons.Swap, color = NineColors.TertiaryText)
             }
         }
     }

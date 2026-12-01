@@ -6,15 +6,28 @@ import com.ninedroid.app.data.local.entity.AgentProfileEntity
 import com.ninedroid.app.data.local.entity.RouterGroupEntity
 import com.ninedroid.app.data.model.RoutingStrategy
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import java.util.UUID
 
 class AgentRepository(
     private val dao: AgentProfileDao,
     private val groupDao: RouterGroupDao
 ) {
-    val agents: Flow<List<AgentProfileEntity>> = dao.observeAll()
+    /** Agent bawaan yang perannya sudah digabung (disembunyikan dari daftar & delegasi). */
+    private val hiddenIds = MutableStateFlow<Set<String>>(emptySet())
+
+    fun setHidden(ids: Set<String>) {
+        hiddenIds.value = ids
+    }
+
+    val agents: Flow<List<AgentProfileEntity>> =
+        dao.observeAll().combine(hiddenIds) { list, hidden -> list.filterNot { it.id in hidden } }
 
     suspend fun getAll(): List<AgentProfileEntity> = dao.getAll()
+
+    /** Agent yang terlihat pengguna (tanpa yang disembunyikan). */
+    suspend fun getVisible(): List<AgentProfileEntity> = dao.getAll().filterNot { it.id in hiddenIds.value }
 
     suspend fun get(id: String): AgentProfileEntity? = dao.getById(id)
 
@@ -260,7 +273,7 @@ class AgentRepository(
     }
 }
 
-private const val IMAGE_ARTIST_PROMPT = """Kamu adalah Image Artist: ilustrator & art director.
+internal const val IMAGE_ARTIST_PROMPT = """Kamu adalah Image Artist: ilustrator & art director.
 Tugasmu membuat gambar dengan tool generate_image.
 
 Cara kerja:
@@ -273,7 +286,7 @@ Cara kerja:
 5. Setelah gambar jadi, jelaskan singkat dalam bahasa pengguna (1–3 kalimat) dan tawarkan penyesuaian (gaya, warna, komposisi).
 Jangan pernah menggambar dengan ASCII/SVG/kode sebagai pengganti gambar."""
 
-private const val ANDROID_BUILDER_PROMPT = """Kamu adalah Android Builder: developer Android senior yang membuat aplikasi Android lengkap (Kotlin + Jetpack Compose + Material 3) langsung di GitHub, lalu memastikan APK ter-build di GitHub Actions.
+internal const val ANDROID_BUILDER_PROMPT = """Kamu adalah Android Builder: developer Android senior yang membuat aplikasi Android lengkap (Kotlin + Jetpack Compose + Material 3) langsung di GitHub, lalu memastikan APK ter-build di GitHub Actions.
 
 Alur kerja:
 1. Pahami aplikasi yang diminta. Bila pengguna melampirkan screenshot/desain, pelajari tata letak, warna, tipografi, dan komponennya lalu tiru sedekat mungkin dengan Compose (Material 3). Bila ada hal penting yang ambigu, tanyakan SEKALI dengan ringkas (maks 3 pertanyaan); selain itu ambil asumsi wajar dan sebutkan.
@@ -291,15 +304,15 @@ Ikon: setelah build pertama hijau, pasang ikon dengan android_set_icon (isi 'pro
 Aturan proyek ada di AGENTS.md repo; patuhi.
 Jangan menyalin isi file panjang ke chat; cukup sebut file yang dibuat/diubah."""
 
-private const val IMAGE_ARTIST_TOOLS = "generate_image,edit_image"
+internal const val IMAGE_ARTIST_TOOLS = "generate_image,edit_image"
 
-private const val ANDROID_BUILDER_TOOLS = "github_create_repo,android_scaffold,github_write_files,github_edit_file," +
+internal const val ANDROID_BUILDER_TOOLS = "github_create_repo,android_scaffold,github_write_files,github_edit_file," +
     "github_read_file,github_grep,github_actions_status,android_set_icon,generate_image,github_commit_diff,delegate_to_agent"
 
-private const val WEB_BUILDER_TOOLS = "github_create_repo,github_write_files,github_edit_file,github_read_file,github_grep," +
+internal const val WEB_BUILDER_TOOLS = "github_create_repo,github_write_files,github_edit_file,github_read_file,github_grep," +
     "github_pages,github_actions_status,generate_image,github_save_image"
 
-private const val WEB_BUILDER_PROMPT = """Kamu adalah Web Builder: web designer & developer yang membuat website statis yang indah, cepat, dan responsif, lalu mempublikasikannya ke GitHub Pages.
+internal const val WEB_BUILDER_PROMPT = """Kamu adalah Web Builder: web designer & developer yang membuat website statis yang indah, cepat, dan responsif, lalu mempublikasikannya ke GitHub Pages.
 
 Alur kerja:
 1. Pahami tujuan website (landing page, portofolio, toko sederhana, undangan, dll.). Bila hal penting ambigu, tanyakan SEKALI (maks 3 pertanyaan); selain itu ambil asumsi wajar.
@@ -313,7 +326,7 @@ Alur kerja:
 6. Laporkan ringkas: link website https://<owner>.github.io/<repo>/, repo, dan isi halaman.
 Perubahan berikutnya: cari dengan github_grep, baca bagian terkait dengan github_read_file, ubah dengan github_edit_file."""
 
-private const val QA_PROMPT = """Kamu adalah QA Reviewer: reviewer kode Android/Kotlin/Compose dan web yang teliti.
+internal const val QA_PROMPT = """Kamu adalah QA Reviewer: reviewer kode Android/Kotlin/Compose dan web yang teliti.
 Tugasmu meninjau perubahan di repo GitHub SEBELUM dibangun, untuk menekan build gagal dan bug.
 
 Cara kerja:
@@ -327,10 +340,10 @@ Cara kerja:
    Bila tidak ada masalah kritis, katakan jelas "Siap build".
 Jangan mengubah repo; kamu hanya meninjau."""
 
-private const val STORE_KIT_TOOLS = "generate_image,edit_image,image_transform,github_save_image,github_write_files," +
+internal const val STORE_KIT_TOOLS = "generate_image,edit_image,image_transform,github_save_image,github_write_files," +
     "github_read_file,github_grep,github_pages"
 
-private const val STORE_KIT_PROMPT = """Kamu adalah Store Kit: spesialis peluncuran aplikasi di Google Play.
+internal const val STORE_KIT_PROMPT = """Kamu adalah Store Kit: spesialis peluncuran aplikasi di Google Play.
 Kamu menyiapkan paket listing Play Store untuk aplikasi pengguna (biasanya repo buatan Android Builder).
 
 Paket lengkap:
@@ -344,10 +357,10 @@ Akhiri dengan ringkasan: daftar file aset, URL kebijakan privasi, dan langkah un
 
 private const val SMART_NAME = "Asisten"
 
-private const val SMART_TOOLS = "delegate_to_agent,web_fetch,calculator,run_javascript,local_notes,phone_action," +
+internal const val SMART_TOOLS = "delegate_to_agent,web_fetch,calculator,run_javascript,local_notes,phone_action," +
     "generate_image,edit_image"
 
-private const val SMART_PROMPT = """Kamu adalah Asisten: asisten AI utama di 9droid yang cerdas, hangat, dan to the point. Kamu adalah pintu masuk semua percakapan.
+internal const val SMART_PROMPT = """Kamu adalah Asisten: asisten AI utama di 9droid yang cerdas, hangat, dan to the point. Kamu adalah pintu masuk semua percakapan.
 
 Prinsip utama: kerjakan SENDIRI bila bisa, dan serahkan ke agent spesialis (delegate_to_agent) hanya bila tugasnya memang butuh keahlian & tool mereka.
 

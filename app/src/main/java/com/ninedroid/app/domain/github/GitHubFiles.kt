@@ -193,6 +193,23 @@ class GitHubFiles(private val github: GitHubApi) {
         return newSha.take(7)
     }
 
+    /** Tebak jenis proyek dari isi root repo: "android", "web", atau "" bila belum jelas. */
+    suspend fun detectType(token: String, repo: Repo): String {
+        val r = github.call(token, "GET", "/repos/$repo/contents")
+        if (!r.ok) return ""
+        val names = runCatching {
+            (com.ninedroid.app.domain.llm.LlmJson.parseToJsonElement(r.body) as kotlinx.serialization.json.JsonArray)
+                .mapNotNull { (it as? JsonObject)?.str("name")?.lowercase() }
+        }.getOrDefault(emptyList())
+        return when {
+            names.any { it in setOf("settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "gradlew") } -> "android"
+            "app" in names && names.any { it.endsWith(".gradle.kts") || it.endsWith(".gradle") } -> "android"
+            names.any { it in setOf("index.html", "index.htm") } -> "web"
+            "docs" in names -> "web"
+            else -> ""
+        }
+    }
+
     /** Buat repo baru milik pemilik token (dengan commit awal). */
     suspend fun createRepo(token: String, name: String, description: String, isPrivate: Boolean): Repo {
         val body = buildJsonObject {
