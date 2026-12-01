@@ -491,7 +491,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val toSummarize = pending.dropLast(ConversationSummarizer.KEEP_RECENT)
         local.update { it.copy(streaming = it.streaming.copy(status = "Meringkas riwayat percakapan…")) }
         return try {
-            val summary = container.summarizer.summarize(agent.routerGroupId, session.summary, toSummarize)
+            // Model ringan (pengaturan) dulu agar hemat; grup agent sebagai cadangan.
+            val utility = container.settingsRepository.current.utilityGroupId
+            val summary = utility?.let { g ->
+                runCatching { container.summarizer.summarize(g, session.summary, toSummarize) }.getOrNull()?.takeIf { it.isNotBlank() }
+            } ?: container.summarizer.summarize(agent.routerGroupId, session.summary, toSummarize)
             if (summary.isBlank()) return session
             val count = session.summarizedCount + toSummarize.size
             chatRepo.setSummary(session.id, summary, count)

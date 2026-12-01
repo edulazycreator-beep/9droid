@@ -1,0 +1,81 @@
+package com.ninedroid.app.ui.screens.settings
+
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.ninedroid.app.NineDroidApplication
+import com.ninedroid.app.ui.components.ChoiceRow
+import com.ninedroid.app.ui.components.Divider
+import com.ninedroid.app.ui.components.IconBadge
+import com.ninedroid.app.ui.components.ListRow
+import com.ninedroid.app.ui.components.Sheet
+import com.ninedroid.app.ui.components.StepperRow
+import com.ninedroid.app.ui.theme.NineColors
+import com.ninedroid.app.ui.theme.NineIcons
+
+/** Pengaturan "otak" agent: lanjut otomatis & model ringan untuk pekerjaan latar. */
+@Composable
+fun AgentBrainRows() {
+    val container = (LocalContext.current.applicationContext as NineDroidApplication).container
+    val settings by container.settingsRepository.settings.collectAsState()
+    val groups by container.providerRepository.groups.collectAsState(initial = emptyList())
+    var pick by remember { mutableStateOf(false) }
+
+    StepperRow(
+        "Lanjut otomatis",
+        "Saat batas langkah tercapai, agent meneruskan sendiri sebanyak ini sebelum bertanya ke kamu",
+        settings.autoContinueRounds.toFloat(),
+        { v -> container.settingsRepository.update { it.copy(autoContinueRounds = v.toInt().coerceIn(0, 5)) } },
+        0f..5f, 1f,
+        format = { if (it.toInt() == 0) "Mati" else "${it.toInt()}×" },
+        horizontalPadding = 18.dp
+    )
+    Divider(inset = 18.dp)
+    val current = groups.firstOrNull { it.id == settings.utilityGroupId }
+    ListRow(
+        title = "Model ringan",
+        subtitle = (current?.name ?: "Sama dengan agent") +
+            " · dipakai untuk meringkas riwayat & progres kerja, supaya model utama fokus berpikir dan lebih hemat",
+        subtitleMaxLines = 3,
+        leading = { IconBadge(NineIcons.Bolt) },
+        trailing = { Icon(NineIcons.ChevronRight, null, tint = NineColors.FaintText, modifier = Modifier.size(16.dp)) },
+        horizontalPadding = 18.dp,
+        onClick = { pick = true }
+    )
+    if (pick) {
+        Sheet(
+            title = "Model ringan",
+            subtitle = "Pilih grup router berisi model murah & cepat (mis. GPT-4.1 mini, Gemini Flash, Haiku). Bila gagal, otomatis kembali ke model agent.",
+            onDismiss = { pick = false }
+        ) {
+            ChoiceRow(
+                title = "Sama dengan agent",
+                subtitle = "Tidak memakai model terpisah",
+                selected = settings.utilityGroupId == null,
+                onClick = {
+                    container.settingsRepository.update { it.copy(utilityGroupId = null) }
+                    pick = false
+                }
+            )
+            groups.forEach { g ->
+                ChoiceRow(
+                    title = g.name,
+                    subtitle = g.strategy.displayName,
+                    selected = settings.utilityGroupId == g.id,
+                    onClick = {
+                        container.settingsRepository.update { it.copy(utilityGroupId = g.id) }
+                        pick = false
+                    }
+                )
+            }
+        }
+    }
+}

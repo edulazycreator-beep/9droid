@@ -35,7 +35,11 @@ data class AppSettings(
     val creatorAgentsV2: Boolean = false,
     val agentsV3: Boolean = false,
     val agentsV4: Boolean = false,
-    val smartAssistantSeeded: Boolean = false
+    val smartAssistantSeeded: Boolean = false,
+    /** Berapa kali agent boleh lanjut sendiri saat batas langkah tercapai (0 = tanya pengguna). */
+    val autoContinueRounds: Int = 2,
+    /** Grup router untuk pekerjaan latar (ringkasan konteks, judul). null = pakai grup agent. */
+    val utilityGroupId: String? = null
 )
 
 class SettingsRepository(context: Context) {
@@ -70,7 +74,9 @@ class SettingsRepository(context: Context) {
         creatorAgentsV2 = prefs.getBoolean(K_CREATORS_V2, false),
         agentsV3 = prefs.getBoolean(K_AGENTS_V3, false),
         agentsV4 = prefs.getBoolean(K_AGENTS_V4, false),
-        smartAssistantSeeded = prefs.getBoolean(K_SMART, false)
+        smartAssistantSeeded = prefs.getBoolean(K_SMART, false),
+        autoContinueRounds = prefs.getInt(K_AUTO_CONT, 2),
+        utilityGroupId = prefs.getString(K_UTILITY, null)
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -99,6 +105,8 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_AGENTS_V3, next.agentsV3)
             .putBoolean(K_AGENTS_V4, next.agentsV4)
             .putBoolean(K_SMART, next.smartAssistantSeeded)
+            .putInt(K_AUTO_CONT, next.autoContinueRounds)
+            .putString(K_UTILITY, next.utilityGroupId)
             .apply()
         _settings.value = next
     }
@@ -127,5 +135,7 @@ class SettingsRepository(context: Context) {
         private const val K_AGENTS_V3 = "agents_v3"
         private const val K_AGENTS_V4 = "agents_v4"
         private const val K_SMART = "smart_assistant_seeded"
+        private const val K_AUTO_CONT = "auto_continue_rounds"
+        private const val K_UTILITY = "utility_group_id"
     }
 }

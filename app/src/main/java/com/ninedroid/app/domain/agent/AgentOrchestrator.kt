@@ -11,6 +11,9 @@ import com.ninedroid.app.domain.agent.tools.ToolProgress
 import com.ninedroid.app.domain.agent.tools.RunArtifacts
 import com.ninedroid.app.domain.agent.tools.AgentScope
 import com.ninedroid.app.domain.agent.tools.SearchKnowledgeTool
+import com.ninedroid.app.domain.agent.tools.TodoState
+import com.ninedroid.app.domain.agent.tools.TodoTool
+import com.ninedroid.app.domain.pricing.PricingCatalog
 import com.ninedroid.app.domain.knowledge.KnowledgeStore
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.async
@@ -115,14 +118,22 @@ class AgentOrchestrator(
     ): AgentResult {
         ToolLimits.maxOutput = (settings.current.toolOutputK.coerceIn(4, 200)) * 1000
         val knowledgeDocs = knowledge?.list(profile.id).orEmpty()
+        // Agent yang bekerja multi-langkah otomatis mendapat daftar tugas (checklist).
+        val withTodos = profile.toolList().isNotEmpty() && profile.maxIterations >= 6
         val resolved = tools.resolve(
-            profile.toolList() + if (knowledgeDocs.isNotEmpty()) listOf(SearchKnowledgeTool.NAME) else emptyList()
+            profile.toolList() +
+                (if (knowledgeDocs.isNotEmpty()) listOf(SearchKnowledgeTool.NAME) else emptyList()) +
+                (if (withTodos) listOf(TodoTool.NAME) else emptyList())
         )
         val toolSpecs = resolved.specs()
         val policy = ToolPolicy(profile.domainList(), profile.confirmRiskyTools, approver?.let { SerialApprover(it) })
         val useLight = profile.lightRouterGroupId != null &&
             TaskClassifier.isLight(userInput, userAttachments.isNotEmpty())
         val groupId = if (useLight) profile.lightRouterGroupId else profile.routerGroupId
+        // Pekerjaan latar (ringkasan) memakai model ringan bila ada, dengan grup agent sebagai cadangan.
+        val utilityGroups = listOfNotNull(profile.lightRouterGroupId, settings.current.utilityGroupId, groupId).distinct()
+            .ifEmpty { listOf<String?>(null) }
+        val todos = TodoState()
 
         val messages = mutableListOf<LlmMessage>()
         val knowledgeNote = if (knowledgeDocs.isEmpty()) "" else
@@ -173,9 +184,16 @@ class AgentOrchestrator(
         var costMicros = 0L
         var finalText = ""
         val globalCap = settings.current.maxAgentIterations.coerceIn(1, 50)
-        val maxIter = profile.maxIterations.coerceIn(1, globalCap)
+        val perRound = profile.maxIterations.coerceIn(1, globalCap)
+        var maxIter = perRound
+        val autoRounds = settings.current.autoContinueRounds.coerceIn(0, 10)
+        var autoRoundsUsed = 0
         var iteration = 0
         var emptyRetries = 0
+        // Jawaban yang terpotong batas panjang output disambung otomatis.
+        val carry = StringBuilder()
+        var continuations = 0
+        var todoNudged = false
 
         while (iteration < maxIter) {
             iteration++
@@ -185,11 +203,12 @@ class AgentOrchestrator(
             var calls: List<ToolCall> = emptyList()
             var finishReason: String? = null
 
-            compactOldToolResults(messages)
+            val compactAt = compactThreshold(lastRoute?.model)
+            compactOldToolResults(messages, (compactAt * 0.6).toInt())
             if (iteration > 1) {
                 val before = estimateChars(messages)
-                if (before > CONTEXT_COMPACT_CHARS) {
-                    val summaryCost = compactConversation(messages, baseCount, profile.lightRouterGroupId ?: groupId)
+                if (before > compactAt) {
+                    val summaryCost = compactConversation(messages, baseCount, utilityGroups, todos)
                     if (summaryCost != null) {
                         costMicros += summaryCost
                         steps += AgentStep(
@@ -215,7 +234,7 @@ class AgentOrchestrator(
                         lastRoute = route
                         text.setLength(0)
                         reasoning.setLength(0)
-                        listener.onTextDelta("")
+                        listener.onTextDelta(carry.toString())
                         listener.onRoute(route)
                     }
 
@@ -234,7 +253,7 @@ class AgentOrchestrator(
                         when (event) {
                             is StreamEvent.TextDelta -> {
                                 text.append(event.text)
-                                listener.onTextDelta(text.toString())
+                                listener.onTextDelta(if (carry.isEmpty()) text.toString() else carry.toString() + text)
                             }
                             is StreamEvent.ReasoningDelta -> {
                                 reasoning.append(event.text)
@@ -283,9 +302,45 @@ class AgentOrchestrator(
                     )
                     continue
                 }
-                finalText = text.toString().ifBlank { emptyAnswerFallback(steps, finishReason) }
+                val cutOff = finishReason?.lowercase()?.let { it.contains("length") || it.contains("max") } == true
+                if (text.isNotBlank() && cutOff && continuations < MAX_CONTINUATIONS) {
+                    // Jawaban terpotong batas token output: minta model menyambung persis dari kata terakhir.
+                    continuations++
+                    carry.append(text)
+                    messages += LlmMessage.Assistant(text.toString())
+                    messages += LlmMessage.User(
+                        "[Sistem] Jawabanmu terpotong karena batas panjang output. Lanjutkan PERSIS dari karakter terakhir " +
+                            "tanpa mengulang, tanpa pembuka, dan tanpa merangkum ulang."
+                    )
+                    steps += AgentStep(
+                        type = StepType.ROUTING,
+                        title = "Jawaban terpotong — menyambung otomatis ($continuations/$MAX_CONTINUATIONS)",
+                        output = "Model berhenti karena batas token output (${finishReason}).",
+                        iteration = iteration
+                    )
+                    listener.onStepsChanged(steps.toList())
+                    iteration-- // sambungan tidak dihitung sebagai langkah
+                    continue
+                }
+                if (!todoNudged && carry.isEmpty() && todos.items.isNotEmpty() && todos.openCount > 0 && iteration < maxIter) {
+                    // Seperti Claude: jangan berhenti saat checklist masih terbuka tanpa penjelasan.
+                    todoNudged = true
+                    messages += LlmMessage.Assistant(text.toString())
+                    messages += LlmMessage.User(
+                        "[Sistem] Masih ada ${todos.openCount} tugas belum selesai di daftarmu:\n${todos.render()}\n" +
+                            "Lanjutkan mengerjakannya. Bila memang tidak perlu/tidak bisa, perbarui daftar dengan update_todos " +
+                            "lalu jelaskan singkat ke pengguna."
+                    )
+                    continue
+                }
+                finalText = (carry.toString() + text).ifBlank { emptyAnswerFallback(steps, finishReason) }
                 listener.onStepsChanged(steps.toList())
                 break
+            }
+            if (carry.isNotEmpty()) {
+                // Setelah sambungan, model memanggil tool: anggap teks tadi sebagai catatan, mulai bersih.
+                steps += AgentStep(type = StepType.REASONING, title = "Catatan sebelum lanjut", output = carry.toString().trim(), iteration = iteration)
+                carry.setLength(0)
             }
 
             // Teks sebelum tool call = langkah berpikir (Thought) ala ReAct.
@@ -300,16 +355,28 @@ class AgentOrchestrator(
             listener.onTextDelta("")
             messages += LlmMessage.Assistant(text.toString(), calls)
 
+            if (iteration >= maxIter && autoRoundsUsed < autoRounds) {
+                autoRoundsUsed++
+                maxIter += perRound
+                steps += AgentStep(
+                    type = StepType.ROUTING,
+                    title = "Batas langkah tercapai — lanjut otomatis ($autoRoundsUsed/$autoRounds)",
+                    output = "Ditambah $perRound langkah. Atur di Pengaturan → Lanjutan → Lanjut otomatis.",
+                    iteration = iteration
+                )
+                listener.onStepsChanged(steps.toList())
+            }
             if (iteration >= maxIter) {
                 // Ringkas progres supaya tombol "Lanjutkan" bisa meneruskan tanpa kehilangan konteks.
                 val progress = runCatching {
-                    summarizeSteps(messages.subList(baseCount, messages.size).toList(), profile.lightRouterGroupId ?: groupId)
+                    summarizeSteps(messages.subList(baseCount, messages.size).toList(), utilityGroups)
                 }.getOrNull()
                 progress?.let { costMicros += it.second }
                 finalText = buildString {
                     if (text.isNotBlank()) append(text.toString().trim()).append("\n\n")
                     append(ITERATION_LIMIT_MARKER).append(" ($maxIter langkah). Tekan **Lanjutkan** untuk meneruskan.")
                     progress?.first?.let { append("\n\n**Progres sejauh ini:**\n").append(it) }
+                    todos.render().takeIf { it.isNotEmpty() }?.let { append("\n\n**Daftar tugas:**\n").append(it) }
                 }
                 listener.onStepsChanged(steps.toList())
                 break
@@ -337,7 +404,7 @@ class AgentOrchestrator(
                     }
                     listener.onStepsChanged(snapshot(steps))
                 }
-                val result = withContext(progress + artifacts + AgentScope(profile.id)) {
+                val result = withContext(progress + artifacts + AgentScope(profile.id) + todos) {
                     resolved.execute(call.name, call.arguments, policy)
                 }
                 synchronized(steps) {
@@ -365,7 +432,7 @@ class AgentOrchestrator(
                 messages += LlmMessage.ToolResult(call.id, call.name, results[i].output)
             }
 
-            if (iteration == maxIter - 1) {
+            if (iteration == maxIter - 1 && autoRoundsUsed >= autoRounds) {
                 messages += LlmMessage.User(
                     "[Sistem] Ini iterasi terakhir. Berikan jawaban akhir sekarang berdasarkan " +
                         "informasi yang sudah ada, tanpa memanggil tool lagi."
@@ -403,19 +470,32 @@ class AgentOrchestrator(
      * Ringkas iterasi lama (setelah pesan pengguna, sebelum langkah terakhir) menjadi satu ringkasan progres,
      * seperti "compaction" pada agent coding. Mengembalikan biaya ringkasan, atau null bila tidak dilakukan.
      */
-    private suspend fun compactConversation(messages: MutableList<LlmMessage>, baseCount: Int, groupId: String?): Long? {
+    private suspend fun compactConversation(
+        messages: MutableList<LlmMessage>,
+        baseCount: Int,
+        groups: List<String?>,
+        todos: TodoState
+    ): Long? {
         val lastAssistant = messages.indexOfLast { it is LlmMessage.Assistant && it.toolCalls.isNotEmpty() }
         if (lastAssistant <= baseCount + 2) return null
         val middle = messages.subList(baseCount, lastAssistant).toList()
-        val (summary, cost) = summarizeSteps(middle, groupId) ?: return null
+        val (summary, cost) = summarizeSteps(middle, groups) ?: return null
         middle.indices.forEach { _ -> messages.removeAt(baseCount) }
-        messages.add(baseCount, LlmMessage.Assistant("[Ringkasan progres sejauh ini]\n$summary"))
+        val todoText = todos.render().takeIf { it.isNotEmpty() }?.let { "\n\n[Daftar tugas saat ini]\n$it" }.orEmpty()
+        messages.add(baseCount, LlmMessage.Assistant("[Ringkasan progres sejauh ini]\n$summary$todoText"))
         messages.add(baseCount + 1, LlmMessage.User("[Sistem] Riwayat langkah lama sudah diringkas di atas. Lanjutkan tugas dari langkah terakhir."))
         return cost
     }
 
     /** Ringkas langkah-langkah agent (tool call & hasil) menjadi ringkasan progres. */
-    private suspend fun summarizeSteps(middle: List<LlmMessage>, groupId: String?): Pair<String, Long>? {
+    private suspend fun summarizeSteps(middle: List<LlmMessage>, groups: List<String?>): Pair<String, Long>? {
+        for (g in groups) {
+            summarizeStepsWith(middle, g)?.let { return it }
+        }
+        return null
+    }
+
+    private suspend fun summarizeStepsWith(middle: List<LlmMessage>, groupId: String?): Pair<String, Long>? {
         val transcript = buildString {
             middle.forEach { m ->
                 when (m) {
@@ -471,6 +551,10 @@ class AgentOrchestrator(
                 append("dan jangan mengarang hasil tool.")
             }
             if ("github_edit_file" in enabled) append(CODE_WORKFLOW)
+            if (TodoTool.NAME in enabled) {
+                append("\nUntuk pekerjaan dengan 3 langkah atau lebih: susun daftar tugas dengan ${TodoTool.NAME} di awal, ")
+                append("tandai satu tugas in_progress saat dikerjakan dan done begitu selesai. Untuk pertanyaan sederhana, jangan buat daftar.")
+            }
             append("\nGunakan format Markdown (heading, list, tabel, code block berbahasa) untuk jawaban yang rapi.")
             if (!summary.isNullOrBlank()) {
                 append("\n\nRingkasan percakapan sebelumnya (pesan lama telah diringkas):\n").append(summary)
@@ -528,14 +612,14 @@ private const val COMPACT_KEEP = 1_500
  * supaya request tetap ringan (lebih murah & lebih jarang gagal di provider).
  * Hasil dari pemanggilan terakhir selalu dibiarkan utuh.
  */
-private fun compactOldToolResults(messages: MutableList<LlmMessage>) {
+private fun compactOldToolResults(messages: MutableList<LlmMessage>, budget: Int = TOOL_CONTEXT_BUDGET) {
     val toolIdx = messages.indices.filter { messages[it] is LlmMessage.ToolResult }
     if (toolIdx.isEmpty()) return
     var total = toolIdx.sumOf { (messages[it] as LlmMessage.ToolResult).content.length }
-    if (total <= TOOL_CONTEXT_BUDGET) return
+    if (total <= budget) return
     val lastAssistant = messages.indexOfLast { it is LlmMessage.Assistant }
     for (i in toolIdx) {
-        if (total <= TOOL_CONTEXT_BUDGET) break
+        if (total <= budget) break
         if (i > lastAssistant) continue
         val r = messages[i] as LlmMessage.ToolResult
         if (r.content.length <= COMPACT_KEEP + 200) continue
@@ -547,6 +631,16 @@ private fun compactOldToolResults(messages: MutableList<LlmMessage>) {
 }
 
 private const val CONTEXT_COMPACT_CHARS = 100_000
+private const val MAX_CONTINUATIONS = 3
+
+/**
+ * Ambang peringkasan konteks dalam karakter, mengikuti context window model:
+ * ringkas saat ~50% jendela terisi (≈3,5 karakter/token). Model tak dikenal → 100k karakter.
+ */
+private fun compactThreshold(model: String?): Int {
+    if (model.isNullOrBlank() || !PricingCatalog.isKnown(model)) return CONTEXT_COMPACT_CHARS
+    return (PricingCatalog.contextWindow(model) * 0.5 * 3.5).toInt().coerceIn(60_000, 600_000)
+}
 
 private fun estimateChars(messages: List<LlmMessage>): Int = messages.sumOf { m ->
     when (m) {
