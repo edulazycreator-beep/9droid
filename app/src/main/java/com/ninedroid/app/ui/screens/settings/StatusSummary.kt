@@ -41,6 +41,7 @@ import com.ninedroid.app.ui.theme.NineSpacing
 import com.ninedroid.app.ui.theme.Radius
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import java.util.Calendar
 
 /**
@@ -66,6 +67,49 @@ fun StatusSummary(onOpenKeys: () -> Unit) {
         value = withContext(Dispatchers.IO) { runCatching { container.database.chatDao().costSince(start) }.getOrDefault(0L) }
     }
     var showVps by remember { mutableStateOf(false) }
+    val update by produceState<com.ninedroid.app.system.AppUpdater.Release?>(null) {
+        value = runCatching { container.appUpdater.check() }.getOrNull()
+    }
+    var updating by remember { mutableStateOf(false) }
+    var updateMsg by remember { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+
+    update?.let { rel ->
+        // Kartu update: satu ketuk unduh & pasang, tanpa membuka browser.
+        Column(
+            Modifier
+                .padding(horizontal = NineSpacing.ScreenH)
+                .padding(top = 18.dp)
+                .fillMaxWidth()
+                .background(NineColors.InverseGround, Radius.Panel)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Versi baru tersedia · ${rel.name}", style = MaterialTheme.typography.titleSmall, color = NineColors.InverseText)
+            if (rel.notes.isNotBlank()) {
+                Text(rel.notes.take(240), style = MaterialTheme.typography.bodySmall, color = NineColors.InverseText.copy(alpha = 0.7f), maxLines = 4)
+            }
+            Text(
+                updateMsg ?: if (updating) "Mengunduh…" else "Ketuk untuk unduh & pasang",
+                style = MaterialTheme.typography.labelLarge,
+                color = NineColors.InverseText,
+                modifier = Modifier
+                    .background(NineColors.InverseText.copy(alpha = 0.08f), Radius.Pill)
+                    .pressable {
+                        if (updating) return@pressable
+                        updating = true
+                        updateMsg = null
+                        scope.launch {
+                            updateMsg = runCatching {
+                                if (container.appUpdater.install(rel)) "Layar pemasangan dibuka" else "Izinkan 9droid memasang aplikasi, lalu ketuk lagi"
+                            }.getOrElse { "Gagal: ${it.message}" }
+                            updating = false
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
+    }
 
     val list = keys
     val active = list?.count { it.status == KeyStatus.ACTIVE } ?: 0

@@ -14,9 +14,24 @@ android {
         applicationId = "com.ninedroid.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        // Nomor versi naik otomatis tiap build CI (dipakai pemeriksa update di aplikasi).
+        val run = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionCode = run
+        versionName = "1.0.$run"
         vectorDrawables { useSupportLibrary = true }
+    }
+
+    // Kunci rilis tetap (dari secret GitHub) supaya update bisa dipasang di atas versi lama.
+    val releaseKeystore = rootProject.file("release.jks")
+    signingConfigs {
+        if (releaseKeystore.exists()) {
+            create("release") {
+                storeFile = releaseKeystore
+                storePassword = System.getenv("NINEDROID_KEYSTORE_PASS")
+                keyAlias = System.getenv("NINEDROID_KEY_ALIAS") ?: "9droid"
+                keyPassword = System.getenv("NINEDROID_KEYSTORE_PASS")
+            }
+        }
     }
 
     buildTypes {
@@ -29,7 +44,7 @@ android {
             )
             // Ditandatangani dengan debug key agar APK release dari CI bisa langsung di-install.
             // Ganti dengan signingConfig milik Anda untuk rilis Play Store.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
         debug {
             applicationIdSuffix = ".debug"

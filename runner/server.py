@@ -2231,6 +2231,85 @@ def sync_pull(since: float, device: str = "") -> dict:
     return out
 
 
+# ---------------------------------------------------------------------------
+# Penjaga: tunnel otomatis pulih + peringatan RAM/disk (lewat notifikasi ntfy)
+# ---------------------------------------------------------------------------
+
+def _unit_exists(unit: str) -> bool:
+    return Path(f"/etc/systemd/system/{unit}.service").exists()
+
+
+def _tunnel_unit() -> str:
+    for u in ("9runner-cf", "9runner-ngrok", "9runner-tunnel"):
+        if _unit_exists(u) and subprocess.run(["systemctl", "is-enabled", "--quiet", u]).returncode == 0:
+            return u
+    return ""
+
+
+def _tunnel_ok(unit: str) -> bool:
+    if subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode != 0:
+        return False
+    if unit == "9runner-ngrok":
+        # API lokal agent ngrok: tidak memakai kuota tunnel.
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:4040/api/tunnels", timeout=5) as r:
+                return bool(json.loads(r.read()).get("tunnels"))
+        except Exception:
+            return False
+    url = public_url()
+    if not url.startswith("https://"):
+        return True
+    try:
+        req = urllib.request.Request(url + "/api/info", headers={"Authorization": f"Bearer {TOKEN}", "User-Agent": LLM_UA})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def watchdog_loop() -> None:
+    time.sleep(90)
+    fails, last_alert = 0, {}
+    tick = 0
+    while True:
+        tick += 1
+        unit = _tunnel_unit()
+        # ngrok dicek tiap menit (lokal), tunnel lain tiap 5 menit (lewat internet).
+        if unit and (unit == "9runner-ngrok" or tick % 5 == 0):
+            if _tunnel_ok(unit):
+                fails = 0
+            else:
+                fails += 1
+                if fails >= 2:
+                    old = public_url()
+                    subprocess.run(["systemctl", "restart", unit], capture_output=True)
+                    time.sleep(25)
+                    new = public_url()
+                    msg = "Tunnel sempat putus dan sudah dinyalakan ulang otomatis."
+                    if new != old and "trycloudflare" in new:
+                        msg += f" Alamat berubah — sambungkan ulang 9droid dengan kode: {new}/mcp#… (lihat: 9runner)"
+                    notify("🔌 Koneksi VPS dipulihkan", msg, tags=["electric_plug"])
+                    fails = 0
+        if tick % 5 == 0:
+            try:
+                mem = {k: int(v.split()[0]) for k, v in (l.split(":", 1) for l in open("/proc/meminfo")) if k in ("MemTotal", "MemAvailable")}
+                used = 1 - mem["MemAvailable"] / max(mem["MemTotal"], 1)
+                du = shutil.disk_usage(str(DATA))
+                free = du.free / max(du.total, 1)
+                now = time.time()
+                if used > 0.88 and now - last_alert.get("mem", 0) > 6 * 3600:
+                    last_alert["mem"] = now
+                    notify("⚠️ RAM VPS hampir penuh", f"Terpakai {used:.0%}. Buka Panel VPS → Bebaskan RAM, atau jalankan 9runner bersihkan.",
+                           click="ninedroid://vps", priority=4)
+                if free < 0.10 and now - last_alert.get("disk", 0) > 6 * 3600:
+                    last_alert["disk"] = now
+                    notify("⚠️ Disk VPS hampir penuh", f"Sisa {du.free // 1_073_741_824} GB. Hapus build lama di Panel VPS → File atau jalankan: docker system prune",
+                           click="ninedroid://vps", priority=4)
+            except Exception as e:
+                print("watchdog:", e, flush=True)
+        time.sleep(60)
+
+
 HANDLERS = {
     "shell": tool_shell, "job_status": tool_job_status, "write_files": tool_write_files,
     "read_file": tool_read_file, "list_files": tool_list_files, "file_link": tool_file_link,
@@ -2535,6 +2614,18 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
         if rid in RUNS:
             RUNS[rid]["_last_poll"] = time.time()
         rev = q("rev")
+        # Long-poll (hemat kuota tunnel): tunggu sampai ada perubahan, maks `wait` detik.
+        wait = min(float(q("wait", "0") or 0), 25.0)
+        if rev and wait > 0 and rid in RUNS:
+            deadline = time.time() + wait
+            while str(RUNS.get(rid, run).get("rev")) == rev and time.time() < deadline and rid in RUNS:
+                RUNS[rid]["_last_poll"] = time.time()
+                time.sleep(0.25)
+            run = RUNS.get(rid) or load_run(rid) or run
+            # Saat teks sedang mengalir, kumpulkan sedikit lagi supaya satu permintaan membawa lebih banyak teks.
+            if str(run.get("rev")) != rev and run.get("status") == "running":
+                time.sleep(0.9)
+                run = RUNS.get(rid) or run
         if rev and str(run.get("rev")) == rev:
             return 200, {"rev": run.get("rev"), "unchanged": True}
         return 200, public_run(run)
@@ -2749,6 +2840,7 @@ def main():
         raise SystemExit("RUNNER_TOKEN belum diisi")
     if not NO_DOCKER:
         threading.Thread(target=idle_reaper, daemon=True).start()
+        threading.Thread(target=watchdog_loop, daemon=True).start()
     threading.Thread(target=scheduler_loop, daemon=True).start()
     for f in CHAT_DIR.glob("*.json"):
         r = load_run(f.stem)

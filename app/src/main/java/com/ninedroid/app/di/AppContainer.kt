@@ -183,6 +183,7 @@ class AppContainer(context: Context) {
     }
     val projectsRepository: ProjectsRepository by lazy { ProjectsRepository(appContext) }
     val apkInstaller: ApkInstaller by lazy { ApkInstaller(appContext, gitHubApi, gitHubFiles) }
+    val appUpdater: com.ninedroid.app.system.AppUpdater by lazy { com.ninedroid.app.system.AppUpdater(appContext, okHttpClient, apkInstaller) }
     val gitHubBackup: GitHubBackup by lazy { GitHubBackup(gitHubApi, configTransferRepository, settingsRepository) }
 
     val summarizer: ConversationSummarizer by lazy { ConversationSummarizer(routerEngine) }

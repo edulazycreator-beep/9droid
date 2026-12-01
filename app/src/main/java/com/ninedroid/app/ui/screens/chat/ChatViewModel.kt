@@ -116,7 +116,9 @@ data class ChatUiState(
     /** Untuk saran perintah "/" di kolom chat. */
     val skills: List<SkillStore.Skill> = emptyList(),
     /** Mode VPS aktif (runner terhubung & Mode VPS menyala). */
-    val vpsActive: Boolean = false
+    val vpsActive: Boolean = false,
+    /** Kesehatan koneksi VPS dari panggilan terakhir (hijau/merah/abu di bawah kolom input). */
+    val vpsHealth: com.ninedroid.app.domain.runner.RunnerApi.Health = com.ninedroid.app.domain.runner.RunnerApi.Health.UNKNOWN
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -139,11 +141,11 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         container.providerRepository.keys,
         container.providerRepository.groups,
         container.tts.speakingId,
-        combine(container.skillStore.skills, container.toolsRepository.mcpServers) { sk, servers ->
-            sk to servers.any { it.id == com.ninedroid.app.domain.runner.RunnerConnector.SERVER_ID && it.enabled }
+        combine(container.skillStore.skills, container.toolsRepository.mcpServers, container.runnerApi.health) { sk, servers, h ->
+            Triple(sk, servers.any { it.id == com.ninedroid.app.domain.runner.RunnerConnector.SERVER_ID && it.enabled }, h)
         }
     ) { s, k, g, speaking, skv ->
-        Extras(s.showRouteBadge, k.isNotEmpty(), g.associate { it.id to it.name }, speaking, skv.first, s.vpsMode && skv.second)
+        Extras(s.showRouteBadge, k.isNotEmpty(), g.associate { it.id to it.name }, speaking, skv.first, s.vpsMode && skv.second, skv.third)
     }
 
     private data class Extras(
@@ -152,7 +154,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val groupNames: Map<String, String>,
         val speakingId: String?,
         val skills: List<SkillStore.Skill>,
-        val vpsActive: Boolean
+        val vpsActive: Boolean,
+        val vpsHealth: com.ninedroid.app.domain.runner.RunnerApi.Health
     )
 
     val state: StateFlow<ChatUiState> = combine(
@@ -193,7 +196,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             question = st.question,
             deepThink = st.deepThink,
             skills = listOf(SkillStore.Skill("vps", "Kerjakan di VPS — tetap jalan walau HP mati", "")) + extra.skills,
-            vpsActive = extra.vpsActive
+            vpsActive = extra.vpsActive,
+            vpsHealth = extra.vpsHealth
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatUiState())
 
@@ -492,6 +496,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         var answered = -1L
         try {
             while (true) {
+                val t0 = System.currentTimeMillis()
                 val run = try {
                     remote.poll(runId, rev).also { failures = 0 }
                 } catch (e: CancellationException) {
@@ -553,7 +558,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                         rev = null
                     }
                 }
-                delay(if (run != null) 500 else 900)
+                // Server sudah menunggu perubahan (long-poll), jadi cukup jeda singkat.
+                // Runner lama (tanpa long-poll) menjawab "tidak berubah" seketika — beri jeda normal.
+                delay(if (run == null && System.currentTimeMillis() - t0 < 1_000) 900 else 150)
             }
         } catch (e: CancellationException) {
             if (userStopped) {

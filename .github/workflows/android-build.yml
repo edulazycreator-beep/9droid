@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -32,10 +35,18 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
+      - name: Siapkan kunci rilis (bila secret tersedia)
+        env:
+          KS: ${{ secrets.NINEDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS" ]; then echo "$KS" | base64 -d > release.jks; echo "Kunci rilis tetap dipakai"; else echo "Secret NINEDROID_KEYSTORE_B64 belum ada — memakai debug key"; fi
+
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
 
       - name: Build release APK
+        env:
+          NINEDROID_KEYSTORE_PASS: ${{ secrets.NINEDROID_KEYSTORE_PASS }}
         run: ./gradlew assembleRelease --stacktrace
 
       - name: Upload debug APK
@@ -49,3 +60,16 @@ jobs:
         with:
           name: 9droid-release
           path: app/build/outputs/apk/release/*.apk
+
+      - name: Terbitkan rilis (untuk update di dalam aplikasi)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          cp "$APK" 9droid.apk
+          gh release create "v1.0.${{ github.run_number }}" 9droid.apk \
+            --title "9droid 1.0.${{ github.run_number }}" \
+            --notes "$(git log -1 --pretty=%B | head -20)" --latest
+          # Simpan 10 rilis terakhir saja.
+          gh release list --limit 100 --json tagName -q '.[].tagName' | tail -n +11 | xargs -r -I{} gh release delete {} --yes --cleanup-tag

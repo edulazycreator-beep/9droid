@@ -1477,11 +1477,23 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                 Box(
                     Modifier
                         .size(6.dp)
-                        .background(if (state.vpsActive) NineColors.StatusActive else NineColors.FaintText, CircleShape)
+                        .background(
+                            when {
+                                !state.vpsActive -> NineColors.FaintText
+                                state.vpsHealth == com.ninedroid.app.domain.runner.RunnerApi.Health.DOWN -> NineColors.StatusError
+                                state.vpsHealth == com.ninedroid.app.domain.runner.RunnerApi.Health.OK -> NineColors.StatusActive
+                                else -> NineColors.StatusCooldown
+                            },
+                            CircleShape
+                        )
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    (if (state.vpsActive) "VPS" else "HP") + if (state.deepThink) " · berpikir dalam" else "",
+                    (if (!state.vpsActive) "HP" else when (state.vpsHealth) {
+                        com.ninedroid.app.domain.runner.RunnerApi.Health.DOWN -> "VPS putus — dikerjakan di HP"
+                        com.ninedroid.app.domain.runner.RunnerApi.Health.OK -> "VPS"
+                        else -> "VPS"
+                    }) + if (state.deepThink) " · berpikir dalam" else "",
                     style = MaterialTheme.typography.labelSmall,
                     color = NineColors.FaintText
                 )

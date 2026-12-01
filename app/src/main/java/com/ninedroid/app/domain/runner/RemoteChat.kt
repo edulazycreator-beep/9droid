@@ -141,7 +141,8 @@ class RemoteChat(
 
     /** null = tidak berubah sejak [rev]. */
     suspend fun poll(runId: String, rev: Long?): JsonObject? {
-        val r = api.rpc("GET", "/api/chat/runs/$runId", query = rev?.let { mapOf("rev" to it.toString()) } ?: emptyMap())
+        // wait=20: server menahan permintaan sampai ada perubahan (long-poll) — jauh lebih hemat kuota tunnel.
+        val r = api.rpc("GET", "/api/chat/runs/$runId", query = rev?.let { mapOf("rev" to it.toString(), "wait" to "20") } ?: emptyMap())
         return if (r.bool("unchanged")) null else r
     }
 

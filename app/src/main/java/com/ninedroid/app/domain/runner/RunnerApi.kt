@@ -36,6 +36,10 @@ class RunnerApi(baseClient: OkHttpClient, private val tools: ToolsRepository) {
 
     data class Conn(val base: String, val token: String)
 
+    /** Kesehatan koneksi dari panggilan terakhir — tanpa permintaan tambahan (hemat kuota tunnel). */
+    enum class Health { UNKNOWN, OK, DOWN }
+    val health = kotlinx.coroutines.flow.MutableStateFlow(Health.UNKNOWN)
+
     /** null bila runner belum dihubungkan / dimatikan. */
     suspend fun conn(): Conn? {
         val s = tools.getMcpServer(RunnerConnector.SERVER_ID) ?: return null
@@ -55,9 +59,17 @@ class RunnerApi(baseClient: OkHttpClient, private val tools: ToolsRepository) {
                 .header("ngrok-skip-browser-warning", "1")
                 .method(method, body ?: if (method == "POST") "{}".toRequestBody(JSON) else null)
                 .build()
-            client.newCall(req).execute().use { r ->
+            val response = try {
+                client.newCall(req).execute()
+            } catch (e: IOException) {
+                health.value = Health.DOWN
+                throw e
+            }
+            response.use { r ->
                 val text = r.body?.string().orEmpty()
                 val obj = runCatching { LlmJson.parseToJsonElement(text) as? JsonObject }.getOrNull()
+                // Tersambung = server runner menjawab (JSON). Halaman error tunnel (HTML) = putus.
+                health.value = if (obj != null) Health.OK else Health.DOWN
                 if (!r.isSuccessful) {
                     val msg = obj?.str("error") ?: text.take(200)
                     throw IOException(
