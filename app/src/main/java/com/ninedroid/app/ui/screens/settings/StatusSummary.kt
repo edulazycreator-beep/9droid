@@ -1,6 +1,13 @@
 package com.ninedroid.app.ui.screens.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.style.TextOverflow
+import com.ninedroid.app.ui.components.AmbientGlowBox
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -64,71 +71,98 @@ fun StatusSummary(onOpenKeys: () -> Unit) {
     val active = list?.count { it.status == KeyStatus.ACTIVE } ?: 0
     val resting = list?.count { it.status == KeyStatus.COOLDOWN } ?: 0
 
-    Column(
-        Modifier
+    // Kartu ber-aksen merah-hitam (glow ambient seperti layar chat), angka biaya ditonjolkan.
+    AmbientGlowBox(
+        modifier = Modifier
             .padding(horizontal = NineSpacing.ScreenH)
             .padding(top = 18.dp)
             .fillMaxWidth()
-            .background(NineColors.Surface, Radius.Panel)
-            .padding(vertical = 6.dp)
+            .clip(Radius.Panel)
+            .background(NineColors.Surface)
+            .border(1.dp, NineColors.Hairline, Radius.Panel),
+        intensity = 0.22f,
+        spread = 0.95f,
+        bias = Offset(0.92f, 0.0f)
     ) {
-        StatusLine(
-            when {
-                list == null -> KeyStatus.DISABLED
-                active > 0 -> KeyStatus.ACTIVE
-                resting > 0 -> KeyStatus.COOLDOWN
-                else -> KeyStatus.ERROR
-            },
-            "API key",
-            when {
-                list == null -> "Memeriksa…"
-                list.isEmpty() -> "Belum ada — ketuk untuk menambah"
-                active == 0 && resting > 0 -> "Semua key sedang istirahat"
-                active == 0 -> "Tidak ada key yang aktif — ketuk untuk memeriksa"
-                else -> "$active aktif" + if (resting > 0) " · $resting istirahat" else ""
-            },
-            onClick = onOpenKeys
-        )
-        StatusLine(
-            when (github) { null -> KeyStatus.DISABLED; true -> KeyStatus.ACTIVE; false -> KeyStatus.COOLDOWN },
-            "GitHub",
-            when (github) { null -> "Memeriksa…"; true -> "Tersambung"; false -> "Belum tersambung — atur di Integrasi di bawah" }
-        )
-        StatusLine(
-            when {
-                !vpsConfigured -> KeyStatus.DISABLED
-                vps == true -> KeyStatus.ACTIVE
-                vps == null -> KeyStatus.DISABLED
-                else -> KeyStatus.ERROR
-            },
-            "VPS",
-            when {
-                !vpsConfigured -> "Tidak dipakai (opsional)"
-                vps == true -> "Online — ketuk untuk Panel VPS"
-                vps == null -> "Memeriksa…"
-                else -> "Tidak terjangkau — cek tunnel (9runner status)"
-            },
-            onClick = if (vps == true) ({ showVps = true }) else null
-        )
-        StatusLine(KeyStatus.ACTIVE, "Biaya bulan ini", if (cost > 0) PricingCatalog.formatUsd(cost) else "$0 · belum ada pemakaian berbayar", dot = false)
+        Column(Modifier.padding(top = 18.dp, bottom = 8.dp)) {
+            Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f)) {
+                    Text("Biaya bulan ini", style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        PricingCatalog.formatUsd(cost).ifBlank { "$0" },
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = NineColors.PrimaryText
+                    )
+                }
+                Text(
+                    if (cost > 0) "dari semua chat" else "belum ada pemakaian berbayar",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NineColors.FaintText,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(1.dp).background(NineColors.Hairline))
+            Spacer(Modifier.height(4.dp))
+            StatusLine(
+                when {
+                    list == null -> KeyStatus.DISABLED
+                    active > 0 -> KeyStatus.ACTIVE
+                    resting > 0 -> KeyStatus.COOLDOWN
+                    else -> KeyStatus.ERROR
+                },
+                "API key",
+                when {
+                    list == null -> "Memeriksa…"
+                    list.isEmpty() -> "Tambah key"
+                    active == 0 && resting > 0 -> "Semua istirahat"
+                    active == 0 -> "Tidak ada yang aktif"
+                    else -> "$active aktif" + if (resting > 0) " · $resting istirahat" else ""
+                },
+                onClick = onOpenKeys
+            )
+            StatusLine(
+                when (github) { null -> KeyStatus.DISABLED; true -> KeyStatus.ACTIVE; false -> KeyStatus.COOLDOWN },
+                "GitHub",
+                when (github) { null -> "Memeriksa…"; true -> "Tersambung"; false -> "Belum tersambung" }
+            )
+            StatusLine(
+                when {
+                    !vpsConfigured -> KeyStatus.DISABLED
+                    vps == true -> KeyStatus.ACTIVE
+                    vps == null -> KeyStatus.DISABLED
+                    else -> KeyStatus.ERROR
+                },
+                "VPS",
+                when {
+                    !vpsConfigured -> "Tidak dipakai"
+                    vps == true -> "Online"
+                    vps == null -> "Memeriksa…"
+                    else -> "Tidak terjangkau"
+                },
+                onClick = if (vps == true) ({ showVps = true }) else null
+            )
+        }
     }
     if (showVps) VpsPanel(onDismiss = { showVps = false })
 }
 
 @Composable
-private fun StatusLine(status: KeyStatus, title: String, value: String, onClick: (() -> Unit)? = null, dot: Boolean = true) {
+private fun StatusLine(status: KeyStatus, title: String, value: String, onClick: (() -> Unit)? = null) {
     Row(
         Modifier
             .fillMaxWidth()
             .let { if (onClick != null) it.pressable(scaleTo = 0.98f, onClick = onClick) else it }
-            .padding(horizontal = 18.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Start
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        if (dot) StatusDot(status) else Spacer(Modifier.size(8.dp))
+        StatusDot(status)
         Spacer(Modifier.width(12.dp))
-        Text(title, style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText, modifier = Modifier.width(104.dp))
-        Text(value, style = MaterialTheme.typography.bodySmall, color = NineColors.SecondaryText, modifier = Modifier.weight(1f), maxLines = 2)
+        Text(title, style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText, modifier = Modifier.weight(1f), maxLines = 1)
+        Text(value, style = MaterialTheme.typography.bodySmall, color = NineColors.SecondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.width(6.dp))
         if (onClick != null) Icon(NineIcons.ChevronRight, null, tint = NineColors.FaintText, modifier = Modifier.size(14.dp))
+        else Spacer(Modifier.width(14.dp))
     }
 }

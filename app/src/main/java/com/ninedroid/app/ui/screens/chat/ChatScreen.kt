@@ -402,16 +402,26 @@ private fun ChatTopBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconCircleButton(NineIcons.History, "Riwayat", onHistory)
-        Column(
-            Modifier
-                .weight(1f)
-                .pressable(enabled = canSwitch, scaleTo = 0.96f, onClick = onAgent)
-                .padding(vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            // Agent aktif sebagai satu pil yang rapi: ikon dalam lingkaran + nama + panah.
+            Row(
+                Modifier
+                    .background(NineColors.Surface, Radius.Pill)
+                    .pressable(enabled = canSwitch, scaleTo = 0.96f, onClick = onAgent)
+                    .padding(start = 5.dp, end = 14.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .background(NineColors.Elevated, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(agent?.emoji ?: "✦", style = MaterialTheme.typography.labelLarge)
+                }
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    agent?.let { "${it.emoji} ${it.name}" } ?: "9droid",
+                    agent?.name ?: "9droid",
                     style = MaterialTheme.typography.titleSmall,
                     color = NineColors.PrimaryText,
                     maxLines = 1,
@@ -422,7 +432,6 @@ private fun ChatTopBar(
                     Icon(NineIcons.ChevronDown, null, tint = NineColors.TertiaryText, modifier = Modifier.size(14.dp))
                 }
             }
-            Text(groupName ?: "Semua key aktif", style = MaterialTheme.typography.labelSmall, color = NineColors.TertiaryText, maxLines = 1)
         }
         if (showMore) IconCircleButton(NineIcons.More, "Opsi", onMore)
         IconCircleButton(NineIcons.Plus, "Chat baru", onNewChat)
@@ -826,15 +835,7 @@ private fun EmptyChat(state: ChatUiState, actions: ChatActions) {
                     else -> "Selamat malam"
                 }
                 if (state.hasKeys) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(NineIcons.Sparkle, null, tint = NineColors.SecondaryText, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "$greet${state.selectedAgent?.let { " · ${it.emoji} ${it.name}" } ?: ""}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = NineColors.TertiaryText
-                        )
-                    }
+                    Text(greet, style = MaterialTheme.typography.titleMedium, color = NineColors.TertiaryText)
                 }
                 Text(
                     if (state.hasKeys) "Mau buat apa hari ini?" else "Satu langkah lagi.",
