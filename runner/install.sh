@@ -169,7 +169,8 @@ elif [ -n "$NGROK_DOMAIN" ]; then
     curl -fsSL https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz -o /tmp/ngrok.tgz
     tar -xzf /tmp/ngrok.tgz -C /usr/local/bin && rm /tmp/ngrok.tgz
   fi
-  if [ -n "$NGROK_AUTHTOKEN" ]; then ngrok config add-authtoken "$NGROK_AUTHTOKEN" >/dev/null; fi
+  if [ -n "$NGROK_AUTHTOKEN" ]; then HOME=/root ngrok config add-authtoken "$NGROK_AUTHTOKEN" --config=/root/.config/ngrok/ngrok.yml >/dev/null; fi
+  [ -f /root/.config/ngrok/ngrok.yml ] || warn "Authtoken ngrok belum diisi — jalankan ulang dengan NGROK_AUTHTOKEN=…"
   sed -i "s|^RUNNER_PUBLIC_URL=.*|RUNNER_PUBLIC_URL=https://$NGROK_DOMAIN|" "$ETC/env"
   cat > /etc/systemd/system/9runner-ngrok.service <<UNIT
 [Unit]
@@ -177,7 +178,9 @@ Description=9droid Runner tunnel (ngrok, alamat tetap)
 After=network-online.target 9runner.service
 
 [Service]
-ExecStart=/usr/local/bin/ngrok http 127.0.0.1:8787 --url=https://$NGROK_DOMAIN --log=stdout --log-level=warn
+# Layanan systemd tidak punya HOME — tanpa ini ngrok tidak menemukan authtoken & langsung keluar.
+Environment=HOME=/root
+ExecStart=/usr/local/bin/ngrok http 127.0.0.1:8787 --url=https://$NGROK_DOMAIN --config=/root/.config/ngrok/ngrok.yml --log=stdout --log-level=warn
 Restart=always
 RestartSec=5
 
