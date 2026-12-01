@@ -270,7 +270,7 @@ class McpTool(
     }
 
     override fun risk(args: JsonObject): ToolRisk =
-        ToolRisk(!info.readOnly, "${server.name}: ${info.name}")
+        ToolRisk(!info.readOnly, "${server.name}: ${info.name}", scope = "mcp:${server.name}")
 
     override suspend fun execute(args: JsonObject): String {
         val (text, isError) = client.callTool(server, info.name, coerceArgs(args, parameters))

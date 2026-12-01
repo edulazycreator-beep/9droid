@@ -24,6 +24,7 @@ import com.ninedroid.app.system.GitHubBackup
 import com.ninedroid.app.system.ApkInstaller
 import com.ninedroid.app.data.repository.ProjectsRepository
 import com.ninedroid.app.data.repository.BuiltinAgents
+import com.ninedroid.app.domain.runner.RunnerConnector
 import com.ninedroid.app.domain.github.GitHubApi
 import com.ninedroid.app.system.KeyNotifier
 import com.ninedroid.app.system.SharedInbox
@@ -146,6 +147,9 @@ class AppContainer(context: Context) {
     val gitHubFiles: GitHubFiles by lazy { GitHubFiles(gitHubApi) }
     val knowledgeStore: KnowledgeStore by lazy { KnowledgeStore(appContext) }
     val builtinAgents: BuiltinAgents by lazy { BuiltinAgents(appContext, agentRepository) }
+    val runnerConnector: RunnerConnector by lazy {
+        RunnerConnector(toolsRepository, mcpClient, agentRepository, builtinAgents, settingsRepository)
+    }
     val projectsRepository: ProjectsRepository by lazy { ProjectsRepository(appContext) }
     val apkInstaller: ApkInstaller by lazy { ApkInstaller(appContext, gitHubApi, gitHubFiles) }
     val gitHubBackup: GitHubBackup by lazy { GitHubBackup(gitHubApi, configTransferRepository, settingsRepository) }

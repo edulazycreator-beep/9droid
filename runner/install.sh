@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# 9droid Runner — pemasang sekali jalan untuk Ubuntu 22.04/24.04.
+#   curl -fsSL https://raw.githubusercontent.com/edulazycreator-beep/9droid/main/runner/install.sh | sudo bash
+# Pakai domain sendiri (HTTPS via Caddy, alamat tetap):
+#   curl -fsSL .../install.sh | sudo DOMAIN=runner.domainmu.com bash
+# Jalankan ulang kapan saja untuk memperbarui; token & kunci APK tetap.
+set -euo pipefail
+
+RAW="https://raw.githubusercontent.com/edulazycreator-beep/9droid/main/runner"
+APP=/opt/9runner
+ETC=/etc/9runner
+DATA=/srv/9runner
+DOMAIN="${DOMAIN:-}"
+# Ingat domain dari pemasangan sebelumnya (untuk "9runner update").
+if [ -z "$DOMAIN" ] && [ -f "$ETC/env" ]; then DOMAIN="$(sed -n 's/^RUNNER_DOMAIN=//p' "$ETC/env")"; fi
+
+say() { printf '\n\033[1;32m▶ %s\033[0m\n' "$*"; }
+warn() { printf '\033[1;33m! %s\033[0m\n' "$*"; }
+
+[ "$(id -u)" = 0 ] || { echo "Jalankan sebagai root: sudo bash install.sh"; exit 1; }
+command -v apt-get >/dev/null || { echo "Butuh Ubuntu/Debian"; exit 1; }
+
+say "Memasang paket dasar (Docker, Python)…"
+apt-get update -qq
+apt-get install -y -qq docker.io python3 curl ca-certificates ufw openssl >/dev/null
+systemctl enable --now docker >/dev/null
+
+say "Menyiapkan folder…"
+mkdir -p "$APP" "$ETC" "$DATA"/{ws,jobs,preview,keys} "$DATA"/cache/{gradle,android,npm,pip}
+SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo /nonexistent)"
+for f in server.py Dockerfile; do
+  if [ -f "$SRC_DIR/install.sh" ] && [ -f "$SRC_DIR/$f" ]; then cp "$SRC_DIR/$f" "$APP/$f"; else curl -fsSL "$RAW/$f" -o "$APP/$f"; fi
+done
+
+if [ ! -f "$ETC/env" ]; then
+  cat > "$ETC/env" <<ENV
+RUNNER_TOKEN=$(openssl rand -hex 24)
+RUNNER_KEY_PASS=$(openssl rand -hex 16)
+RUNNER_DATA=$DATA
+RUNNER_HOST=127.0.0.1
+RUNNER_PORT=8787
+RUNNER_CPUS=8
+RUNNER_MEMORY=12g
+RUNNER_IDLE_STOP_MIN=120
+# Isi bila repo GitHub kamu private (token fine-grained, izin Contents: Read):
+RUNNER_GITHUB_TOKEN=
+RUNNER_PUBLIC_URL=
+RUNNER_DOMAIN=
+ENV
+  chmod 600 "$ETC/env"
+fi
+grep -q '^RUNNER_DOMAIN=' "$ETC/env" || echo 'RUNNER_DOMAIN=' >> "$ETC/env"
+sed -i "s|^RUNNER_DOMAIN=.*|RUNNER_DOMAIN=$DOMAIN|" "$ETC/env"
+set -a; . "$ETC/env"; set +a
+
+if [ ! -f "$DATA/cache/gradle/gradle.properties" ]; then
+  cat > "$DATA/cache/gradle/gradle.properties" <<'GP'
+org.gradle.jvmargs=-Xmx4g -XX:+UseParallelGC -Dfile.encoding=UTF-8
+org.gradle.daemon=true
+org.gradle.parallel=true
+org.gradle.caching=true
+GP
+fi
+
+say "Membangun image kerja (JDK, Android SDK, Gradle, Node, Python) — sekitar 5–10 menit pertama kali…"
+docker build -q -t 9runner-ws "$APP" >/dev/null
+# Container lama memakai image lama; buat ulang saat dipakai lagi.
+docker ps -aq --filter "name=^9r-" | xargs -r docker rm -f >/dev/null
+
+if [ ! -f "$DATA/keys/release.jks" ]; then
+  say "Membuat kunci tanda tangan APK (tetap, simpan baik-baik)…"
+  docker run --rm -v "$DATA/keys:/keys" -e P="$RUNNER_KEY_PASS" 9runner-ws bash -c \
+    'keytool -genkeypair -keystore /keys/release.jks -alias 9runner -keyalg RSA -keysize 4096 -validity 36500 \
+       -storepass "$P" -keypass "$P" -dname "CN=9droid Runner" >/dev/null 2>&1'
+fi
+
+say "Memasang layanan 9runner…"
+cat > /etc/systemd/system/9runner.service <<UNIT
+[Unit]
+Description=9droid Runner (MCP)
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+EnvironmentFile=$ETC/env
+ExecStart=/usr/bin/python3 $APP/server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+if [ -n "$DOMAIN" ]; then
+  say "Memasang HTTPS untuk $DOMAIN (Caddy)…"
+  apt-get install -y -qq caddy >/dev/null
+  cat > /etc/caddy/Caddyfile <<CADDY
+$DOMAIN {
+    encode gzip
+    reverse_proxy 127.0.0.1:8787 {
+        flush_interval -1
+    }
+}
+CADDY
+  sed -i "s|^RUNNER_PUBLIC_URL=.*|RUNNER_PUBLIC_URL=https://$DOMAIN|" "$ETC/env"
+  systemctl disable --now 9runner-tunnel >/dev/null 2>&1 || true
+  systemctl enable caddy >/dev/null && systemctl restart caddy
+else
+  say "Memasang Cloudflare Tunnel (HTTPS tanpa domain & tanpa buka port)…"
+  if ! command -v cloudflared >/dev/null; then
+    curl -fsSL -o /tmp/cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+    dpkg -i /tmp/cloudflared.deb >/dev/null && rm /tmp/cloudflared.deb
+  fi
+  sed -i "s|^RUNNER_PUBLIC_URL=https://.*|RUNNER_PUBLIC_URL=|" "$ETC/env"
+  cat > /etc/systemd/system/9runner-tunnel.service <<UNIT
+[Unit]
+Description=9droid Runner tunnel (trycloudflare)
+After=network-online.target 9runner.service
+
+[Service]
+ExecStartPre=/bin/sh -c ': > /var/log/9runner-tunnel.log'
+ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8787 --logfile /var/log/9runner-tunnel.log
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+fi
+
+cat > /usr/local/bin/9runner <<'CLI'
+#!/usr/bin/env bash
+# Perintah bantu 9droid Runner.
+set -a; . /etc/9runner/env; set +a
+url() {
+  if [ -n "${RUNNER_PUBLIC_URL:-}" ]; then echo "$RUNNER_PUBLIC_URL"; return; fi
+  grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' /var/log/9runner-tunnel.log 2>/dev/null | tail -1
+}
+case "${1:-info}" in
+  info|kode)
+    U="$(url)"
+    if [ -z "$U" ]; then echo "Alamat publik belum siap. Coba lagi beberapa detik: 9runner"; exit 1; fi
+    echo
+    echo "Kode sambung (salin seluruh baris ini ke 9droid → Pengaturan → VPS Runner):"
+    echo
+    echo "  $U/mcp#$RUNNER_TOKEN"
+    echo
+    ;;
+  status) systemctl --no-pager status 9runner 9runner-tunnel caddy 2>/dev/null | grep -E "●|Active" ;;
+  logs) journalctl -u 9runner -u 9runner-tunnel -n 80 --no-pager ;;
+  restart) systemctl restart 9runner; systemctl restart 9runner-tunnel 2>/dev/null; sleep 6; exec "$0" info ;;
+  update) curl -fsSL https://raw.githubusercontent.com/edulazycreator-beep/9droid/main/runner/install.sh | bash ;;
+  token-baru)
+    sed -i "s|^RUNNER_TOKEN=.*|RUNNER_TOKEN=$(openssl rand -hex 24)|" /etc/9runner/env
+    systemctl restart 9runner; sleep 1; exec "$0" info ;;
+  bersihkan) docker ps -aq --filter "name=^9r-" | xargs -r docker rm -f; docker image prune -f >/dev/null; echo "Container dihapus (file di /srv/9runner/ws tetap)." ;;
+  *) echo "Pakai: 9runner [info|status|logs|restart|update|token-baru|bersihkan]" ;;
+esac
+CLI
+chmod +x /usr/local/bin/9runner
+
+say "Mengatur firewall…"
+SSH_PORTS="$( { sshd -T 2>/dev/null | awk '/^port /{print $2}'; ss -tlnpH 2>/dev/null | grep -E 'sshd' | awk '{print $4}' | sed 's/.*://'; } | grep -E '^[0-9]+$' | sort -u | tr '\n' ' ')"
+if [ -n "$SSH_PORTS" ]; then
+  for p in $SSH_PORTS; do ufw allow "$p/tcp" >/dev/null; done
+  if [ -n "$DOMAIN" ]; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
+  ufw --force enable >/dev/null
+  echo "  ufw aktif · port terbuka: $SSH_PORTS$( [ -n "$DOMAIN" ] && echo '80 443')"
+else
+  warn "Port SSH tidak terdeteksi — firewall dilewati supaya kamu tidak terkunci."
+fi
+
+systemctl daemon-reload
+systemctl enable 9runner >/dev/null && systemctl restart 9runner
+if [ -z "$DOMAIN" ]; then systemctl enable 9runner-tunnel >/dev/null && systemctl restart 9runner-tunnel; fi
+
+say "Menunggu alamat publik…"
+for _ in $(seq 1 30); do
+  if 9runner info >/dev/null 2>&1; then break; fi
+  sleep 2
+done
+9runner info || warn "Alamat belum muncul. Cek dengan: 9runner logs"
+echo "Perintah lain: 9runner status | logs | restart | update | token-baru"

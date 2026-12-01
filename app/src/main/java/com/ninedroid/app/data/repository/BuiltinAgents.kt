@@ -57,12 +57,10 @@ class BuiltinAgents(context: Context, private val repo: AgentRepository) {
                 continue
             }
             prefs.edit().putString("id_${def.key}", agent.id).putBoolean("created_${def.key}", true).apply()
-            val stored = prefs.getString("hash_${def.key}", null)
             val current = hash(agent)
-            val modifiedByUser = stored != null && stored != current
-            if (modifiedByUser) continue
+            if (modified(def, agent)) continue
             val updated = applyDef(agent, def)
-            if (hash(updated) != current || stored == null) {
+            if (hash(updated) != current || prefs.getString("hash2_${def.key}", null) == null) {
                 if (updated != agent) repo.save(updated)
                 remember(def, updated)
             }
@@ -76,8 +74,14 @@ class BuiltinAgents(context: Context, private val repo: AgentRepository) {
     suspend fun isModified(agentId: String): Boolean {
         val def = defFor(agentId) ?: return false
         val agent = repo.get(agentId) ?: return false
-        val stored = prefs.getString("hash_${def.key}", null) ?: return false
-        return stored != hash(agent)
+        return modified(def, agent)
+    }
+
+    private fun modified(def: Def, agent: AgentProfileEntity): Boolean {
+        prefs.getString("hash2_${def.key}", null)?.let { return it != hash(agent) }
+        // Versi lama menyimpan hash termasuk server MCP.
+        val v1 = prefs.getString("hash_${def.key}", null) ?: return false
+        return v1 != hashOf(agent, withMcp = true)
     }
 
     /** Kembalikan instruksi, tool, nama & ikon ke versi bawaan terbaru. */
@@ -101,38 +105,46 @@ class BuiltinAgents(context: Context, private val repo: AgentRepository) {
         return all.firstOrNull { it.name.lowercase() in names }
     }
 
+    /** id agent bawaan untuk kunci katalog (mis. "android"), bila ada. */
+    fun idOf(key: String): String? = prefs.getString("id_$key", null)
+
     private fun applyDef(agent: AgentProfileEntity, def: Def) = agent.copy(
         name = def.name,
         emoji = def.emoji,
         systemPrompt = def.prompt,
-        enabledTools = def.tools,
+        // Server MCP yang dipasang pengguna (mis. VPS Runner) tetap dipertahankan.
+        enabledTools = (def.tools.split(",").map { it.trim() }.filter { it.isNotEmpty() } +
+            agent.toolList().filter { it.startsWith("mcp:") }).distinct().joinToString(","),
         maxIterations = maxOf(agent.maxIterations, def.maxIterations)
     )
 
     private fun remember(def: Def, agent: AgentProfileEntity) {
         prefs.edit()
             .putString("id_${def.key}", agent.id)
-            .putString("hash_${def.key}", hash(agent))
+            .putString("hash2_${def.key}", hash(agent))
             .putBoolean("created_${def.key}", true)
             .apply()
     }
 
-    private fun hash(a: AgentProfileEntity): String {
-        val raw = listOf(a.name, a.emoji, a.systemPrompt, a.toolList().sorted().joinToString(",")).joinToString("\u0001")
+    private fun hash(a: AgentProfileEntity): String = hashOf(a, withMcp = false)
+
+    private fun hashOf(a: AgentProfileEntity, withMcp: Boolean): String {
+        val tools = a.toolList().filter { withMcp || !it.startsWith("mcp:") }.sorted().joinToString(",")
+        val raw = listOf(a.name, a.emoji, a.systemPrompt, tools).joinToString("\u0001")
         return MessageDigest.getInstance("SHA-256").digest(raw.toByteArray()).joinToString("") { "%02x".format(it) }.take(24)
     }
 
     companion object {
         val CATALOG: List<Def> = listOf(
-            Def("assistant", "Asisten", "✨", ASSISTANT_PROMPT_V2, ASSISTANT_TOOLS_V2, 20, 0.6f),
-            Def("android", "Android Builder", "📱", ANDROID_BUILDER_PROMPT_V2, ANDROID_BUILDER_TOOLS, 40, 0.3f),
-            Def("web", "Web Builder", "🌐", WEB_BUILDER_PROMPT_V2,
+            Def("assistant", "Asisten", "✨", ASSISTANT_PROMPT_V2 + RUNNER_ASSIST, ASSISTANT_TOOLS_V2, 20, 0.6f),
+            Def("android", "Android Builder", "📱", ANDROID_BUILDER_PROMPT_V2 + RUNNER_ANDROID, ANDROID_BUILDER_TOOLS, 40, 0.3f),
+            Def("web", "Web Builder", "🌐", WEB_BUILDER_PROMPT_V2 + RUNNER_WEB,
                 "$WEB_BUILDER_TOOLS,github_commit_diff,delegate_to_agent", 30, 0.4f),
             Def("image", "Image Artist", "🎨", IMAGE_ARTIST_PROMPT_V2,
                 "$IMAGE_ARTIST_TOOLS,image_transform,github_save_image", 8, 0.8f),
             Def("storekit", "Kit Play Store", "🛍️", STORE_KIT_PROMPT.replace("Kamu adalah Store Kit", "Kamu adalah Kit Play Store"),
                 STORE_KIT_TOOLS, 30, 0.6f, aliases = listOf("Store Kit")),
-            Def("coder", "Asisten Kode", "💻", CODER_PROMPT, CODER_TOOLS, 25, 0.3f, aliases = listOf("Coding Assistant")),
+            Def("coder", "Asisten Kode", "💻", CODER_PROMPT + RUNNER_CODER, CODER_TOOLS, 25, 0.3f, aliases = listOf("Coding Assistant")),
             Def("research", "Peneliti", "🔎", RESEARCH_PROMPT, RESEARCH_TOOLS, 15, 0.5f, aliases = listOf("Research Agent")),
             Def("qa", "QA Reviewer", "🔍", QA_PROMPT_V2, "github_commit_diff,github_read_file,github_grep", 12, 0.2f),
             Def("planner", "Planner", "🧭", "", "", 12, 0.4f, hidden = true),
@@ -140,6 +152,28 @@ class BuiltinAgents(context: Context, private val repo: AgentRepository) {
         )
     }
 }
+
+private const val RUNNER_HEAD = """
+
+VPS Runner (hanya bila tool runner__* tersedia — komputer Linux pribadi pengguna; perintah berjalan di container terpisah per workspace, folder /work permanen):"""
+
+private const val RUNNER_ANDROID = RUNNER_HEAD + """
+- Setelah kode di-push ke GitHub, build langsung dengan runner__build_android(repo="owner/repo", workspace="<nama-repo>") — jauh lebih cepat dari GitHub Actions. Kirim link unduh APK ke pengguna.
+- Bila hasilnya "masih berjalan", lanjutkan dengan runner__job_status(job_id). Bila gagal, baca error Gradle, perbaiki file di repo GitHub, push, lalu build lagi.
+- APK release ditandatangani kunci tetap runner, jadi versi baru bisa dipasang menimpa versi lama.
+- GitHub Actions tetap jadi cadangan bila runner tidak bisa dihubungi."""
+
+private const val RUNNER_WEB = RUNNER_HEAD + """
+- Preview instan: runner__shell("git clone --depth 1 https://github.com/owner/repo situs || git -C situs pull", workspace="<nama-repo>") lalu runner__publish_preview(path="situs", name="<nama-repo>"). Bagikan link preview sambil menunggu GitHub Pages.
+- Proyek dengan build step (npm/Vite): jalankan "npm ci && npm run build" di runner__shell, lalu publish_preview folder dist."""
+
+private const val RUNNER_CODER = RUNNER_HEAD + """
+- Untuk menguji perubahan, clone repo di runner__shell lalu jalankan test/skrip/linter di sana; laporkan hasil nyata, bukan perkiraan.
+- Proyek Android: runner__build_android(repo=...) untuk memastikan build berhasil."""
+
+private const val RUNNER_ASSIST = RUNNER_HEAD + """
+- Jalankan kode sungguhan (Python, Node, bash), olah file/data, konversi media (ffmpeg, imagemagick) dengan runner__shell. Kirim hasil berupa file dengan runner__file_link.
+- Pekerjaan membuat aplikasi/website tetap delegasikan ke agent spesialis; mereka juga memakai runner."""
 
 private const val CROSS_NOTE = """
 

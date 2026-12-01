@@ -1,0 +1,73 @@
+# 9droid Runner
+
+Komputer Linux pribadi untuk agent 9droid, dipasang di VPS-mu sendiri.
+
+| Kemampuan | Tool MCP |
+|---|---|
+| Jalankan perintah bash (Python, Node, Java, git, ffmpeg, imagemagick) di container terpisah per workspace | `shell`, `job_status` |
+| Baca/tulis file dan buat link unduhan | `write_files`, `read_file`, `list_files`, `file_link` |
+| Build APK Android (Gradle 8.10.2, SDK 35, JDK 17). APK release ditandatangani kunci tetap, jadi bisa dipasang menimpa versi lama | `build_android` |
+| Preview website statis dengan URL publik instan | `publish_preview` |
+| Info CPU/RAM/disk, workspace, dan job | `runner_info` |
+
+## Pasang
+
+Di VPS (Ubuntu 22.04/24.04, minimal 4 GB RAM):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/edulazycreator-beep/9droid/main/runner/install.sh | sudo bash
+```
+
+Di akhir pemasangan muncul **kode sambung**:
+
+```
+https://xxxx.trycloudflare.com/mcp#TOKEN
+```
+
+Tempel kode itu di **9droid → Pengaturan → Integrasi → VPS Runner → Hubungkan**. Setelah itu Asisten, Android Builder, Web Builder, dan Asisten Kode bisa langsung memakainya.
+
+### Pakai domain sendiri (alamat tetap)
+
+Alamat `trycloudflare.com` berubah setiap kali VPS atau tunnel restart. Kalau punya domain, arahkan record A ke IP VPS, lalu pasang ulang:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/edulazycreator-beep/9droid/main/runner/install.sh | sudo DOMAIN=runner.domainmu.com bash
+```
+
+Tanpa domain, kamu bisa memakai `DOMAIN=<ip-dengan-tanda-hubung>.sslip.io` (misalnya `203-0-113-5.sslip.io`). Port 80/443 harus terbuka di panel provider.
+
+## Perintah di VPS
+
+| Perintah | Fungsi |
+|---|---|
+| `9runner` | Tampilkan kode sambung |
+| `9runner status` | Status layanan |
+| `9runner logs` | Log terakhir |
+| `9runner restart` | Restart, lalu tampilkan kode baru |
+| `9runner update` | Ambil versi terbaru (token dan kunci APK tetap) |
+| `9runner token-baru` | Ganti token. 9droid perlu disambungkan ulang |
+| `9runner bersihkan` | Hapus semua container. File di `/srv/9runner/ws` tetap ada |
+
+## Keamanan
+
+- Server hanya mendengarkan di `127.0.0.1`. Akses dari luar lewat HTTPS (Cloudflare Tunnel atau Caddy) dan wajib memakai token.
+- Perintah agent berjalan **di dalam container Docker**, bukan di sistem VPS. Batas default per container: 8 CPU dan RAM 12 GB (atur di `/etc/9runner/env`).
+- Firewall (ufw) diaktifkan dengan port SSH tetap terbuka.
+- Link unduhan memakai tanda tangan HMAC. Preview website bersifat publik.
+- Container yang menganggur lebih dari 2 jam dihentikan otomatis.
+- **Backup** `/srv/9runner/keys/release.jks` dan `/etc/9runner/env`. Tanpa keduanya, update APK tidak bisa dipasang menimpa versi lama.
+
+## Repo private
+
+Isi `RUNNER_GITHUB_TOKEN=` di `/etc/9runner/env` dengan token GitHub (fine-grained, izin *Contents: Read*), lalu jalankan `9runner bersihkan && 9runner restart`.
+
+## Lokasi file
+
+```
+/opt/9runner/        server.py, Dockerfile
+/etc/9runner/env     token & konfigurasi
+/srv/9runner/ws/     folder kerja per workspace (/work di container)
+/srv/9runner/preview situs preview
+/srv/9runner/keys    kunci tanda tangan APK
+/srv/9runner/cache   cache Gradle/npm/pip (build berikutnya lebih cepat)
+```

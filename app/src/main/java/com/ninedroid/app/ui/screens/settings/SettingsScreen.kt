@@ -224,9 +224,11 @@ fun SettingsScreen(
                     horizontalPadding = 18.dp
                 )
                 Divider(inset = 68.dp)
+                RunnerRow()
+                Divider(inset = 68.dp)
                 ActionRow(
                     NineIcons.Shield, "Izin tersimpan",
-                    if (settings.allowedScopes.isEmpty()) "Belum ada repo yang selalu diizinkan"
+                    if (settings.allowedScopes.isEmpty()) "Belum ada repo/server yang selalu diizinkan"
                     else settings.allowedScopes.joinToString { it.substringAfter(':') } + " · ketuk untuk hapus semua",
                     false
                 ) {
