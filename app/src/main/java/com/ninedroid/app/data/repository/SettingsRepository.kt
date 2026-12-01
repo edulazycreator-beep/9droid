@@ -102,7 +102,7 @@ class SettingsRepository(context: Context) {
         approvalMode = prefs.getString(K_APPROVAL, "ask") ?: "ask",
         autoApproveSessions = prefs.getStringSet(K_AUTO_SESS, emptySet())?.toSet() ?: emptySet(),
         budgetPerReplyUsd = prefs.getFloat(K_BUDGET, 0f),
-        theme = prefs.getString(K_THEME, "dark") ?: "dark",
+        theme = prefs.getString(K_UI_THEME, "dark") ?: "dark",
         introSeen = prefs.getBoolean(K_INTRO, false)
     )
 
@@ -141,7 +141,7 @@ class SettingsRepository(context: Context) {
             .putString(K_APPROVAL, next.approvalMode)
             .putStringSet(K_AUTO_SESS, next.autoApproveSessions)
             .putFloat(K_BUDGET, next.budgetPerReplyUsd)
-            .putString(K_THEME, next.theme)
+            .putString(K_UI_THEME, next.theme)
             .putBoolean(K_INTRO, next.introSeen)
             .apply()
         _settings.value = next
@@ -180,7 +180,7 @@ class SettingsRepository(context: Context) {
         private const val K_APPROVAL = "approval_mode"
         private const val K_AUTO_SESS = "auto_approve_sessions"
         private const val K_BUDGET = "budget_per_reply_usd"
-        private const val K_THEME = "theme"
+        private const val K_UI_THEME = "ui_theme"
         private const val K_INTRO = "intro_seen"
     }
 }

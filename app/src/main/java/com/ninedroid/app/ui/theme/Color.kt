@@ -1,5 +1,8 @@
 package com.ninedroid.app.ui.theme
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import com.ninedroid.app.data.model.KeyStatus
 import com.ninedroid.app.data.model.ProviderType
@@ -11,7 +14,7 @@ import com.ninedroid.app.data.model.ProviderType
  */
 object NineColors {
     /** true = tema terang. Diatur oleh [NineDroidTheme]; dibaca sebagai state Compose agar UI ikut berganti. */
-    var light by androidx.compose.runtime.mutableStateOf(false)
+    var light by mutableStateOf(false)
 
     private class Palette(
         val pageGround: Color, val surface: Color, val primaryText: Color, val secondaryText: Color, val mutedText: Color,
