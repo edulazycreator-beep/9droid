@@ -85,8 +85,12 @@ private data class LocalState(
     val searchHits: Set<String>? = null,
     val notice: String? = null,
     val question: PendingQuestion? = null,
-    val deepThink: Boolean = false
+    val deepThink: Boolean = false,
+    val planFirst: Boolean = false
 )
+
+/** Penanda akhir jawaban "mode rencana" — memunculkan tombol Jalankan / Ubah rencana. */
+const val PLAN_MARKER = "⟦RENCANA⟧"
 
 data class ChatUiState(
     val sessions: List<ChatSessionEntity> = emptyList(),
@@ -113,6 +117,7 @@ data class ChatUiState(
     val notice: String? = null,
     val question: PendingQuestion? = null,
     val deepThink: Boolean = false,
+    val planFirst: Boolean = false,
     /** Untuk saran perintah "/" di kolom chat. */
     val skills: List<SkillStore.Skill> = emptyList(),
     /** Mode VPS aktif (runner terhubung & Mode VPS menyala). */
@@ -195,6 +200,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             notice = st.notice,
             question = st.question,
             deepThink = st.deepThink,
+            planFirst = st.planFirst,
             skills = listOf(SkillStore.Skill("vps", "Kerjakan di VPS — tetap jalan walau HP mati", "")) + extra.skills,
             vpsActive = extra.vpsActive,
             vpsHealth = extra.vpsHealth
@@ -401,6 +407,17 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun toggleDeepThink() = local.update { it.copy(deepThink = !it.deepThink) }
 
+    /** Mode rencana: agent menyusun rencana dulu, lalu pengguna menyetujui sebelum dijalankan. */
+    fun togglePlanFirst() = local.update { it.copy(planFirst = !it.planFirst) }
+
+    private fun planWrap(text: String): String {
+        if (!local.value.planFirst) return text
+        local.update { it.copy(planFirst = false) } // sekali pakai
+        return text + "\n\n[MODE RENCANA] Jangan jalankan tool yang MENGUBAH apa pun dulu (membaca, mencari, dan melihat file boleh). " +
+            "Susun rencana singkat: tujuan, langkah bernomor, file/hasil yang akan dibuat, perkiraan waktu & biaya kasar, risiko atau hal yang perlu dipastikan. " +
+            "Tunggu persetujuan pengguna. Akhiri jawaban dengan baris tersendiri: $PLAN_MARKER"
+    }
+
     // -----------------------------------------------------------------
     // Pertanyaan pilihan dari agent (ask_user)
     // -----------------------------------------------------------------
@@ -469,7 +486,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val usable = history.filter { !it.isError }
         val recent = usable.drop(session.summarizedCount.coerceAtMost(usable.size))
         val runId = try {
-            val expanded = (container.skillStore.expand(input) ?: input) + uploadNote(attachments)
+            val expanded = planWrap((container.skillStore.expand(input) ?: input) + uploadNote(attachments))
             container.remoteChat.start(session, agent, recent, expanded, local.value.deepThink)
         } catch (e: CancellationException) {
             local.update { it.copy(streaming = StreamingState()) }
@@ -885,7 +902,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             val usable = history.filter { !it.isError }
             val recent = usable.drop(session.summarizedCount.coerceAtMost(usable.size))
             // "/skill teks" → instruksi skill + permintaan (yang tersimpan di chat tetap teks asli).
-            val expanded = (container.skillStore.expand(input) ?: input) + uploadNote(attachments)
+            val expanded = planWrap((container.skillStore.expand(input) ?: input) + uploadNote(attachments))
             val result = withContext(ChatSessionScope(session.id) + UserAskScope(asker)) {
                 container.agentOrchestrator.run(
                     profile = agent,

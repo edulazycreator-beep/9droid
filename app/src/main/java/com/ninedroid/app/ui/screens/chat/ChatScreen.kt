@@ -165,7 +165,8 @@ data class ChatActions(
     val onToggleThink: () -> Unit = {},
     val onRetryLocal: () -> Unit = {},
     /** Kirim teks langsung (mis. umpan balik 👎 "perbaiki jawaban"). */
-    val onSendText: (String) -> Unit = {}
+    val onSendText: (String) -> Unit = {},
+    val onTogglePlan: () -> Unit = {}
 )
 
 @Composable
@@ -261,6 +262,7 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
             onRetry = { viewModel.retryLast() },
             onRetryLocal = { viewModel.retryLast(forceLocal = true) },
             onSendText = { viewModel.send(it) },
+            onTogglePlan = viewModel::togglePlanFirst,
             onDeleteMessage = viewModel::deleteMessage,
             onNewChat = viewModel::newChat,
             onOpenSession = viewModel::openSession,
@@ -1161,9 +1163,16 @@ private fun FeedbackButtons(message: MessageEntity, canFix: Boolean, actions: Ch
                     }
                 }
                 SoftTextField(value = reason, onValueChange = { reason = it }, label = "Jelaskan (opsional)", singleLine = false, minLines = 2)
+                // Alasan 👎 disimpan sebagai pelajaran di Ingatan, supaya kesalahan yang sama tidak terulang.
+                val memory = remember { (context.applicationContext as com.ninedroid.app.NineDroidApplication).container.memoryStore }
+                fun learn() {
+                    val r = reason.trim()
+                    if (r.isNotEmpty()) runCatching { memory.add("Masukan pengguna atas jawaban: hindari jawaban yang ${r.lowercase()}") }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (canFix) {
                         PrimaryButton("Perbaiki jawaban", icon = NineIcons.Refresh, onClick = {
+                            learn()
                             asking = false
                             actions.onSendText(
                                 "Jawaban sebelumnya kurang tepat" + (reason.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ".") +
@@ -1171,7 +1180,7 @@ private fun FeedbackButtons(message: MessageEntity, canFix: Boolean, actions: Ch
                             )
                         })
                     }
-                    GhostButton("Tutup", onClick = { asking = false }, color = NineColors.TertiaryText)
+                    GhostButton("Simpan & tutup", onClick = { learn(); asking = false }, color = NineColors.TertiaryText)
                 }
             }
         }
@@ -1224,7 +1233,16 @@ private fun AssistantMessage(
                 }
             }
         } else {
-            SelectionContainer { MarkdownText(message.content) }
+            val isPlan = message.content.contains(PLAN_MARKER)
+            SelectionContainer { MarkdownText(if (isPlan) message.content.replace(PLAN_MARKER, "").trimEnd() else message.content) }
+            if (isPlan && isLast && !busy) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrimaryButton("Jalankan rencana", icon = NineIcons.Send, onClick = {
+                        actions.onSendText("Rencana disetujui. Jalankan sekarang sesuai rencana di atas, langkah demi langkah.")
+                    })
+                    GhostButton("Ubah rencana", icon = NineIcons.Edit, onClick = { actions.onInputChange("Ubah rencana: ") })
+                }
+            }
         }
         val images = remember(message.attachmentsJson) {
             AttachmentJson.decode(message.attachmentsJson).filter { it.kind == AttachmentKind.IMAGE }
@@ -1389,7 +1407,7 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
             var plusMenu by remember { mutableStateOf(false) }
             Box {
                 IconCircleButton(NineIcons.Plus, "Tambah", { plusMenu = true }, enabled = !streaming, tint = NineColors.TertiaryText)
-                if (state.deepThink) {
+                if (state.deepThink || state.planFirst) {
                     Box(
                         Modifier
                             .align(Alignment.TopEnd)
@@ -1410,6 +1428,10 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                         MenuRow(NineIcons.Paperclip, "Lampirkan foto atau file") {
                             plusMenu = false
                             actions.onAttach()
+                        }
+                        MenuRow(NineIcons.Sliders, if (state.planFirst) "Rencanakan dulu: aktif" else "Rencanakan dulu (setujui sebelum dijalankan)") {
+                            actions.onTogglePlan()
+                            plusMenu = false
                         }
                         MenuRow(NineIcons.Bolt, if (state.deepThink) "Berpikir dalam: aktif (ketuk untuk cepat)" else "Berpikir lebih dalam") {
                             actions.onToggleThink()
@@ -1489,7 +1511,7 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    (if (!state.vpsActive) "HP" else when (state.vpsHealth) {
+                    (if (state.planFirst) "Rencana dulu · " else "") + (if (!state.vpsActive) "HP" else when (state.vpsHealth) {
                         com.ninedroid.app.domain.runner.RunnerApi.Health.DOWN -> "VPS putus — dikerjakan di HP"
                         com.ninedroid.app.domain.runner.RunnerApi.Health.OK -> "VPS"
                         else -> "VPS"

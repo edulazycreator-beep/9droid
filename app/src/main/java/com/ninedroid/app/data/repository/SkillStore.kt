@@ -31,14 +31,19 @@ class SkillStore(context: Context) {
             return DEFAULTS
         }
         val list = runCatching { json.decodeFromString(serializer, raw) }.getOrDefault(DEFAULTS)
-        // Pengguna lama: tambahkan skill desain (sekali saja; bila dihapus, tidak muncul lagi).
-        if (!prefs.getBoolean(K_DESIGN, false)) {
-            val have = list.map { it.name.lowercase() }.toSet()
-            val merged = (list + com.ninedroid.app.domain.design.DesignSkills.skills.filter { it.name !in have }).sortedBy { it.name }
-            prefs.edit().putString(KEY, json.encodeToString(serializer, merged)).putBoolean(K_DESIGN, true).apply()
-            return merged
+        // Pengguna lama: tambahkan skill baru per gelombang (sekali saja; bila dihapus, tidak muncul lagi).
+        var merged = list
+        val edit = prefs.edit()
+        var changed = false
+        for ((flag, added) in listOf(K_DESIGN to com.ninedroid.app.domain.design.DesignSkills.skills, K_V2 to SKILLS_V2)) {
+            if (prefs.getBoolean(flag, false)) continue
+            val have = merged.map { it.name.lowercase() }.toSet()
+            merged = (merged + added.filter { it.name !in have }).sortedBy { it.name }
+            edit.putBoolean(flag, true)
+            changed = true
         }
-        return list
+        if (changed) edit.putString(KEY, json.encodeToString(serializer, merged)).apply()
+        return merged
     }
 
     private fun save(list: List<Skill>) {
@@ -80,8 +85,40 @@ class SkillStore(context: Context) {
         fun norm(n: String) = n.trim().removePrefix("/").lowercase().replace(Regex("[^a-z0-9-]+"), "-").trim('-').take(30)
 
         private const val K_DESIGN = "design_skills_v1"
+        private const val K_V2 = "skills_v2"
 
-        val DEFAULTS get() = BASE_DEFAULTS + com.ninedroid.app.domain.design.DesignSkills.skills
+        val DEFAULTS get() = BASE_DEFAULTS + SKILLS_V2 + com.ninedroid.app.domain.design.DesignSkills.skills
+
+        /** Skill tambahan gelombang 2: jadwal, tim paralel, pratinjau Android, aplikasi lengkap, rencana. */
+        private val SKILLS_V2 = listOf(
+            Skill(
+                "jadwal", "Buat tugas berulang otomatis di VPS (laporan pagi, cek repo, ringkas berita)",
+                """Ubah permintaan pengguna menjadi jadwal di VPS dengan tool runner__schedule (action=add, kind=agent, prompt lengkap & mandiri karena agent terjadwal tidak melihat percakapan ini). Terjemahkan waktu ke format: 'every 30m', 'hourly', 'daily 07:00', 'weekly senin 08:00' (zona waktu VPS). Bila waktunya belum jelas, tanyakan dengan ask_user (pilihan: tiap pagi 07:00 / tiap jam / tiap Senin). Setelah dibuat, konfirmasi: nama, kapan berjalan, apa yang dikerjakan, dan cara menghapusnya (Panel VPS → Jadwal). Untuk melihat/menghapus jadwal pakai action=list/delete. Bila VPS Runner tidak tersambung, jelaskan bahwa fitur ini butuh VPS."""
+            ),
+            Skill(
+                "tim", "Kerjakan tugas besar dengan beberapa agent sekaligus (paralel), lalu gabungkan",
+                """Pecah tugas menjadi 2–5 bagian yang TIDAK saling bergantung (mis. UI, logika/data, backend, dokumentasi, riset). Tulis rencana singkat dulu (update_todos). Lalu panggil beberapa delegate_to_agent SEKALIGUS dalam SATU respons agar berjalan paralel — tiap task lengkap & mandiri (konteks, file/repo, format hasil, batasan). Pilih agent yang paling cocok per bagian. Setelah semua selesai: periksa hasilnya saling cocok (nama, API, gaya), perbaiki konflik, gabungkan, lalu verifikasi (build/test bila kode). Laporkan: siapa mengerjakan apa, hasil akhir, dan hal yang perlu dicek pengguna."""
+            ),
+            Skill(
+                "pratinjau-android", "Lihat tampilan aplikasi Android (screenshot layar) tanpa memasang APK",
+                """Buat screenshot layar aplikasi Compose di VPS Runner TANPA emulator (VPS tidak punya virtualisasi), memakai Roborazzi + Robolectric:
+1. Di app/build.gradle(.kts): plugin io.github.takahirom.roborazzi (versi stabil terbaru), testOptions.unitTests.isIncludeAndroidResources = true, dependensi testImplementation: junit, robolectric, androidx.compose.ui:ui-test-junit4, io.github.takahirom.roborazzi:roborazzi, roborazzi-compose.
+2. Buat app/src/test/.../ScreenshotTest.kt (@RunWith(AndroidJUnit4::class), @GraphicsMode(NATIVE), @Config(sdk=[34], qualifiers="w411dp-h891dp-xxhdpi")) yang merender tiap layar utama dengan data contoh (bukan data asli/jaringan) memakai captureRoboImage("screens/<nama>.png").
+3. Jalankan di runner: ./gradlew recordRoborazziDebug --console=plain (perbaiki error sampai berhasil).
+4. Kirim gambarnya: runner__file_link untuk tiap PNG di app/screens/ (atau build/outputs/roborazzi), tampilkan ke pengguna, dan jelaskan singkat tiap layar.
+Bila pengguna minta perubahan tampilan, ubah kode lalu ulangi langkah 3–4 untuk membandingkan sebelum/sesudah."""
+            ),
+            Skill(
+                "aplikasi-lengkap", "Buat aplikasi lengkap dengan login & database (backend di VPS)",
+                """Bangun aplikasi utuh: database + backend + tampilan (Android atau web), memakai VPS Runner.
+1. Tanyakan maksimal 1 hal penting bila ambigu (ask_user), lalu tulis rencana (update_todos): tabel data, endpoint API, layar.
+2. Database: runner__database (PostgreSQL permanen) — buat skema dengan migrasi SQL yang bisa diulang.
+3. Backend: Node (Express/Fastify) atau Python (FastAPI) di workspace, baca DATABASE_URL dari env. Wajib: daftar/masuk dengan password di-hash (bcrypt/argon2), token sesi/JWT, validasi input, CORS, error JSON yang jelas, endpoint /health.
+4. Jalankan sebagai layanan permanen: runner__service (dapat URL publik). Uji tiap endpoint dengan curl.
+5. Tampilan: Android (Compose + Retrofit/OkHttp) atau web (satu index.html/fetch) yang memanggil URL layanan; tangani memuat/error/kosong. Pakai skill desain bila pengguna memilih gaya.
+6. Laporkan: URL API, akun contoh untuk mencoba, cara menjalankan ulang, dan batasan (mis. URL berubah bila tunnel berubah)."""
+            )
+        )
 
         private val BASE_DEFAULTS = listOf(
             Skill(

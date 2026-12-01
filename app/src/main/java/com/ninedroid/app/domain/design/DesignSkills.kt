@@ -21,7 +21,15 @@ CARA MENERAPKAN (Jetpack Compose):
 - Komponen dasar dibuat sekali di ui/components (tombol, kartu, field, baris daftar, chip, bottom bar) lalu dipakai ulang.
 - Status bar & navigation bar mengikuti warna latar (enableEdgeToEdge), hormati insets.
 - Sentuhan minimal 48dp, kontras teks ≥ 4.5:1, dukung font besar (jangan potong teks penting).
-- Sebelum build, cek ulang setiap layar: jarak konsisten, tidak ada warna di luar palet."""
+- Sebelum build, cek ulang setiap layar: jarak konsisten, tidak ada warna di luar palet.
+
+AUDIT DESAIN SEBELUM SELESAI (wajib, tulis hasilnya singkat di jawaban akhir):
+1. Cari warna/ukuran yang ditulis langsung di layar (grep "Color(0x", ".sp", ".dp" di luar folder theme) — pindahkan ke token.
+2. Pastikan hanya memakai warna palet skill ini; aksen dipakai sesuai aturannya.
+3. Skala huruf sesuai tabel (tidak ada ukuran acak), jarak mengikuti skala.
+4. Setiap layar punya status kosong, memuat, dan error yang rapi.
+5. Sentuhan ≥ 48dp, kontras cukup, teks tidak terpotong.
+Bila ada yang melanggar, perbaiki dulu baru build."""
 
     private const val COMMON_WEB = """
 CARA MENERAPKAN (web):
@@ -29,7 +37,15 @@ CARA MENERAPKAN (web):
 - Mobile-first: rancang 375px dulu, lalu breakpoint 768px & 1120px. Lebar konten maks 1120px.
 - Semantik: header/nav/main/section/footer, alt di gambar, fokus keyboard terlihat, kontras ≥ 4.5:1.
 - Gerak halus 150–250ms, hormati prefers-reduced-motion.
-- Tampilkan dulu di kanvas (type=html) untuk dicek, baru publikasikan."""
+- Tampilkan dulu di kanvas (type=html) untuk dicek, baru publikasikan.
+
+AUDIT DESAIN SEBELUM SELESAI (wajib, tulis hasilnya singkat di jawaban akhir):
+1. Semua warna/ukuran lewat CSS variable — tidak ada hex di luar :root.
+2. Hanya warna palet skill ini; aksen dipakai sesuai aturannya.
+3. Cek di lebar 375px dan 1280px: tidak ada scroll horizontal, teks tidak terpotong, gambar proporsional.
+4. Fokus keyboard terlihat, kontras ≥ 4.5:1, semua gambar punya alt.
+5. Tombol & link punya state hover/active.
+Bila ada yang melanggar, perbaiki dulu baru publikasikan."""
 
     private val ALL = listOf(
         // ------------------------------------------------------------------ Android
