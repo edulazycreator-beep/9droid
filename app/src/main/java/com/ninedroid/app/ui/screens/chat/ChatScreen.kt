@@ -107,7 +107,9 @@ import com.ninedroid.app.ui.components.Sheet
 import com.ninedroid.app.ui.components.SoftSnackbarHost
 import com.ninedroid.app.ui.components.SoftTextField
 import com.ninedroid.app.ui.components.GeneratedImage
+import com.ninedroid.app.ui.components.AnnotateImageDialog
 import com.ninedroid.app.system.ApkInstaller
+import com.ninedroid.app.domain.agent.ITERATION_LIMIT_MARKER
 import com.ninedroid.app.ui.components.HtmlPreviewDialog
 import androidx.compose.ui.platform.LocalUriHandler
 import com.ninedroid.app.ui.components.StatusDot
@@ -153,7 +155,9 @@ data class ChatActions(
     val onRegenerate: (String, String?) -> Unit = { _, _ -> },
     val onBranch: (String) -> Unit = {},
     val onInstallApk: (String, Long?) -> Unit = { _, _ -> },
-    val onGoal: (StartGoal) -> Unit = {}
+    val onGoal: (StartGoal) -> Unit = {},
+    val onContinueTask: () -> Unit = {},
+    val onAnnotated: (String, ByteArray) -> Unit = { _, _ -> }
 )
 
 @Composable
@@ -221,6 +225,12 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
         val p = inbox ?: return@LaunchedEffect
         if (p.openRouter) return@LaunchedEffect
         if (p.agentName != null && state.agents.isEmpty()) return@LaunchedEffect
+        if (p.sessionId != null) {
+            viewModel.openSession(p.sessionId)
+            p.text?.takeIf { it.isNotBlank() }?.let { input = it }
+            container.sharedInbox.consume()
+            return@LaunchedEffect
+        }
         if (p.newChat) viewModel.newChat()
         p.agentName?.let { name -> state.agents.firstOrNull { it.name.equals(name, true) }?.let { viewModel.selectAgent(it.id) } }
         p.text?.takeIf { it.isNotBlank() }?.let { input = if (input.isBlank()) it else "$input\n$it" }
@@ -264,6 +274,8 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
             onRegenerate = viewModel::regenerate,
             onBranch = viewModel::branchFrom,
             onInstallApk = viewModel::installApk,
+            onContinueTask = { viewModel.send("Lanjutkan tugas dari progres terakhir di atas sampai selesai.") },
+            onAnnotated = viewModel::replaceWithAnnotated,
             onGoal = { g ->
                 val agent = g.agentName?.let { n -> state.agents.firstOrNull { it.name.equals(n, true) } }
                     ?: state.agents.firstOrNull { it.isDefault }
@@ -816,7 +828,7 @@ private fun EmptyChat(state: ChatUiState, actions: ChatActions) {
 }
 
 @Composable
-private fun AttachmentThumb(a: Attachment, size: Dp, onRemove: (() -> Unit)? = null) {
+private fun AttachmentThumb(a: Attachment, size: Dp, onClick: (() -> Unit)? = null, onRemove: (() -> Unit)? = null) {
     val imagePath = if (a.kind == AttachmentKind.IMAGE) a.path else null
     val bitmap by produceState<ImageBitmap?>(initialValue = null, imagePath) {
         value = imagePath?.let { path ->
@@ -837,6 +849,7 @@ private fun AttachmentThumb(a: Attachment, size: Dp, onRemove: (() -> Unit)? = n
                 modifier = Modifier
                     .size(size)
                     .clip(Radius.Field)
+                    .then(if (onClick != null) Modifier.pressable(scaleTo = 0.95f, onClick = onClick) else Modifier)
             )
         } else {
             Row(
@@ -1058,6 +1071,9 @@ private fun AssistantMessage(
         }
         images.forEach { GeneratedImage(it) }
         val run = remember(message.content) { if (message.isError) null else ApkInstaller.findRun(message.content) }
+        if (isLast && message.content.contains(ITERATION_LIMIT_MARKER)) {
+            PrimaryButton("Lanjutkan", onClick = actions.onContinueTask, icon = NineIcons.Send, enabled = !busy)
+        }
         val site = remember(message.content) {
             if (message.isError) null
             else Regex("https://[\\w-]+\\.github\\.io(/[\\w./%-]*)?").findAll(message.content).lastOrNull()?.value?.trimEnd('.', ')')
@@ -1166,7 +1182,24 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                state.attachments.forEach { a -> AttachmentThumb(a, 64.dp) { actions.onRemoveAttachment(a.id) } }
+                var annotating by remember { mutableStateOf<Attachment?>(null) }
+                state.attachments.forEach { a ->
+                    AttachmentThumb(
+                        a, 64.dp,
+                        onClick = if (a.kind == AttachmentKind.IMAGE) ({ annotating = a }) else null,
+                        onRemove = { actions.onRemoveAttachment(a.id) }
+                    )
+                }
+                annotating?.let { a ->
+                    AnnotateImageDialog(
+                        path = a.path,
+                        onDismiss = { annotating = null },
+                        onSave = { bytes ->
+                            actions.onAnnotated(a.id, bytes)
+                            annotating = null
+                        }
+                    )
+                }
                 if (state.importingAttachment) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),

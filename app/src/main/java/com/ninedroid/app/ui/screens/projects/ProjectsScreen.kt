@@ -64,15 +64,32 @@ fun ProjectsScreen(onOpenChat: () -> Unit) {
     var version by remember { mutableIntStateOf(0) }
     val projects = remember(version) { container.projectsRepository.all() }
 
+    val scope = rememberCoroutineScope()
+
+    /** Buka chat milik proyek; bila belum ada, buat sesi baru dan kaitkan ke proyek. */
     fun continueInChat(p: ProjectsRepository.Project, web: Boolean) {
-        container.sharedInbox.post(
-            SharedInbox.Payload(
-                text = "Lanjutkan proyek ${p.repo}: ",
-                newChat = true,
-                agentName = if (web) "Web Builder" else "Android Builder"
+        val agentName = if (web) "Web Builder" else "Android Builder"
+        scope.launch {
+            val existing = p.sessionId.takeIf { it.isNotBlank() }?.let { container.chatRepository.getSession(it) }
+            val sessionId = existing?.id ?: run {
+                val agent = container.agentRepository.getAll().firstOrNull { it.name.equals(agentName, true) }
+                    ?: container.agentRepository.getAll().firstOrNull { it.isDefault }
+                val created = container.chatRepository.createSession(
+                    "${if (web) "🌐" else "📱"} ${p.appName.ifBlank { p.repo.substringAfter('/') }}",
+                    agent?.id
+                )
+                container.projectsRepository.setSession(p.repo, created.id)
+                created.id
+            }
+            container.sharedInbox.post(
+                SharedInbox.Payload(
+                    text = if (existing == null) "Lanjutkan proyek ${p.repo}: " else null,
+                    agentName = agentName,
+                    sessionId = sessionId
+                )
             )
-        )
-        onOpenChat()
+            onOpenChat()
+        }
     }
 
     Column(Modifier.fillMaxSize()) {

@@ -14,6 +14,11 @@ class AgentScope(val agentId: String) : AbstractCoroutineContextElement(AgentSco
     companion object Key : CoroutineContext.Key<AgentScope>
 }
 
+/** Sesi chat tempat agent berjalan (untuk mengaitkan proyek dengan percakapannya). */
+class ChatSessionScope(val sessionId: String) : AbstractCoroutineContextElement(ChatSessionScope) {
+    companion object Key : CoroutineContext.Key<ChatSessionScope>
+}
+
 /** Cari di dokumen pengetahuan milik agent (PDF/teks yang diunggah pengguna). */
 class SearchKnowledgeTool(private val store: KnowledgeStore) : AgentTool {
 

@@ -98,7 +98,9 @@ class SharedInbox {
         val startVoice: Boolean = false,
         val openRouter: Boolean = false,
         /** Pilih agent berdasarkan nama (mis. dari tab Proyek / layar tujuan). */
-        val agentName: String? = null
+        val agentName: String? = null,
+        /** Buka sesi chat tertentu (mis. chat proyek). */
+        val sessionId: String? = null
     )
 
     private val _payload = MutableStateFlow<Payload?>(null)

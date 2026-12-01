@@ -18,6 +18,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.io.IOException
+import kotlin.coroutines.coroutineContext
 
 /** Membuat repo GitHub baru milik pemilik token. */
 class GitHubCreateRepoTool(
@@ -45,7 +46,7 @@ class GitHubCreateRepoTool(
         val isPrivate = (args["private"] as? JsonPrimitive)?.booleanOrNull == true
         val repo = files.createRepo(token, name, args.string("description").orEmpty(), isPrivate)
         val branch = files.defaultBranch(token, repo)
-        projects?.record(repo.toString())
+        projects?.record(repo.toString(), sessionId = coroutineContext[ChatSessionScope]?.sessionId.orEmpty())
         return "Repo siap: $repo (branch $branch, ${if (isPrivate) "private" else "publik"}) · https://github.com/$repo"
     }
 }
@@ -163,7 +164,8 @@ class AndroidScaffoldTool(
         val branch = files.defaultBranch(token, repo)
         val map = AndroidScaffold.files(appName, pkg, minSdk, args.string("theme_color").orEmpty())
         val sha = files.writeFiles(token, repo, branch, map, "Proyek Android awal: $appName")
-        projects?.record(repo.toString(), appName, pkg, type = "android")
+        projects?.record(repo.toString(), appName, pkg, type = "android",
+            sessionId = coroutineContext[ChatSessionScope]?.sessionId.orEmpty())
         val pkgPath = pkg.replace('.', '/')
         return buildString {
             appendLine("Template Android ditulis ke $repo @$branch (commit $sha, ${map.size} file). Build GitHub Actions otomatis berjalan.")

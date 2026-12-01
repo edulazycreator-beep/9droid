@@ -151,7 +151,7 @@ class ResolvedTools(val tools: Map<String, AgentTool>) {
 /** Tool bawaan yang otomatis aktif bila server MCP GitHub terhubung. */
 private val GITHUB_COMPANIONS = setOf(
     "github_pages", "github_read_file", "github_grep", "github_edit_file", "github_write_files", "github_actions_status",
-    "github_save_image"
+    "github_save_image", "github_commit_diff"
 )
 
 /**

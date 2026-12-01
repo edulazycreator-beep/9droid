@@ -16,7 +16,9 @@ class ProjectsRepository(context: Context) {
         val createdAt: Long = 0L,
         /** "android", "web", atau "" (belum diketahui). */
         val type: String = "",
-        val siteUrl: String = ""
+        val siteUrl: String = "",
+        /** Sesi chat proyek ini (riwayat percakapannya). */
+        val sessionId: String = ""
     )
 
     private val prefs = context.getSharedPreferences("ninedroid_projects", Context.MODE_PRIVATE)
@@ -28,7 +30,14 @@ class ProjectsRepository(context: Context) {
     }.getOrDefault(emptyList()).sortedByDescending { it.createdAt }
 
     @Synchronized
-    fun record(repo: String, appName: String = "", packageName: String = "", type: String = "", siteUrl: String = "") {
+    fun record(
+        repo: String,
+        appName: String = "",
+        packageName: String = "",
+        type: String = "",
+        siteUrl: String = "",
+        sessionId: String = ""
+    ) {
         val list = all().toMutableList()
         val idx = list.indexOfFirst { it.repo.equals(repo, true) }
         if (idx >= 0) {
@@ -37,13 +46,17 @@ class ProjectsRepository(context: Context) {
                 appName = appName.ifBlank { p.appName },
                 packageName = packageName.ifBlank { p.packageName },
                 type = type.ifBlank { p.type },
-                siteUrl = siteUrl.ifBlank { p.siteUrl }
+                siteUrl = siteUrl.ifBlank { p.siteUrl },
+                sessionId = sessionId.ifBlank { p.sessionId }
             )
         } else {
-            list += Project(repo, appName, packageName, System.currentTimeMillis(), type, siteUrl)
+            list += Project(repo, appName, packageName, System.currentTimeMillis(), type, siteUrl, sessionId)
         }
         prefs.edit().putString(KEY, json.encodeToString(serializer, list)).apply()
     }
+
+    @Synchronized
+    fun setSession(repo: String, sessionId: String) = record(repo, sessionId = sessionId)
 
     @Synchronized
     fun remove(repo: String) {

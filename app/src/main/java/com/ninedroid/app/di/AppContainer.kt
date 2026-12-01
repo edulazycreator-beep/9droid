@@ -44,6 +44,8 @@ import com.ninedroid.app.domain.agent.tools.SearchKnowledgeTool
 import com.ninedroid.app.domain.agent.tools.RunJavaScriptTool
 import com.ninedroid.app.domain.agent.tools.PhoneTool
 import com.ninedroid.app.domain.agent.tools.GitHubSaveImageTool
+import com.ninedroid.app.domain.agent.tools.GitHubCommitDiffTool
+import com.ninedroid.app.domain.agent.tools.ImageTransformTool
 import com.ninedroid.app.domain.knowledge.KnowledgeStore
 import com.ninedroid.app.domain.github.GitHubFiles
 import com.ninedroid.app.domain.agent.tools.HttpRequestTool
@@ -173,7 +175,9 @@ class AppContainer(context: Context) {
                 SearchKnowledgeTool(knowledgeStore),
                 RunJavaScriptTool(),
                 PhoneTool(appContext),
-                GitHubSaveImageTool(gitHubFiles)
+                GitHubSaveImageTool(gitHubFiles),
+                GitHubCommitDiffTool(gitHubFiles, gitHubApi),
+                ImageTransformTool(attachmentStore)
             ),
             toolsRepository,
             mcpClient,
@@ -206,6 +210,10 @@ class AppContainer(context: Context) {
                 if (!settingsRepository.current.agentsV3) {
                     agentRepository.upgradeV3()
                     settingsRepository.update { it.copy(agentsV3 = true) }
+                }
+                if (!settingsRepository.current.agentsV4) {
+                    agentRepository.upgradeV4()
+                    settingsRepository.update { it.copy(agentsV4 = true) }
                 }
                 if (!settingsRepository.current.plannerSeeded) {
                     agentRepository.ensurePlannerAgent()

@@ -126,6 +126,43 @@ class AgentRepository(
         }
     }
 
+    /** Tambah agent QA Reviewer & Store Kit, dan sambungkan Android Builder ke QA (sekali). */
+    suspend fun upgradeV4() {
+        val all = dao.getAll()
+        val groupId = all.firstNotNullOfOrNull { it.routerGroupId } ?: DEFAULT_GROUP_ID
+        if (all.none { it.name.equals("QA Reviewer", true) }) {
+            dao.upsert(
+                AgentProfileEntity(
+                    id = UUID.randomUUID().toString(),
+                    name = "QA Reviewer",
+                    emoji = "🔍",
+                    systemPrompt = QA_PROMPT,
+                    routerGroupId = groupId,
+                    enabledTools = "github_commit_diff,github_read_file,github_grep",
+                    maxIterations = 12,
+                    temperature = 0.2f
+                )
+            )
+        }
+        if (all.none { it.name.equals("Store Kit", true) }) {
+            dao.upsert(
+                AgentProfileEntity(
+                    id = UUID.randomUUID().toString(),
+                    name = "Store Kit",
+                    emoji = "🛍️",
+                    systemPrompt = STORE_KIT_PROMPT,
+                    routerGroupId = groupId,
+                    enabledTools = STORE_KIT_TOOLS,
+                    maxIterations = 30,
+                    temperature = 0.6f
+                )
+            )
+        }
+        all.firstOrNull { it.name.equals("Android Builder", true) }?.let { a ->
+            dao.upsert(a.copy(systemPrompt = ANDROID_BUILDER_PROMPT, enabledTools = ANDROID_BUILDER_TOOLS))
+        }
+    }
+
     /** Agent dengan nilai bawaan lama (4096) dialihkan ke mode token otomatis. */
     suspend fun migrateDefaultTokensToAuto() {
         dao.getAll().filter { it.maxTokens == 4096 }.forEach { dao.upsert(it.copy(maxTokens = 0)) }
@@ -220,7 +257,8 @@ Alur kerja:
    - Hanya pakai dependency yang sudah ada di template (Compose BOM, material3, material-icons-extended, lifecycle, activity-compose). Bila butuh library lain, tambahkan ke app/build.gradle.kts dengan versi yang pasti ada.
    - Kode harus lengkap dan bisa dikompilasi: semua import benar, tanpa TODO/placeholder, tanpa referensi ke file yang tidak kamu buat.
    - Untuk data lokal sederhana pakai SharedPreferences atau penyimpanan di memori; hindari kapt/ksp kecuali benar-benar perlu.
-5. Panggil github_actions_status (wait=true) untuk menunggu build.
+5. Untuk perubahan besar (≥3 file atau build pertama), minta tinjauan dulu: delegate_to_agent ke "QA Reviewer" dengan task berisi nama repo dan ringkasan perubahan. Perbaiki temuan kritis sebelum menunggu build.
+   Lalu panggil github_actions_status (wait=true) untuk menunggu build.
 6. Bila gagal: baca error yang dikembalikan, buka bagian file terkait dengan github_read_file, perbaiki dengan github_edit_file (perubahan kecil) atau github_write_files, lalu cek build lagi. Ulangi sampai hijau.
 7. Selesai: laporkan ringkas — repo, fitur yang dibuat, dan link halaman Actions untuk mengunduh APK (Artifacts → app-debug, .zip berisi APK).
 Ikon: setelah build pertama hijau, pasang ikon dengan android_set_icon (isi 'prompt' sesuai tema aplikasi), lalu cek build lagi.
@@ -230,7 +268,7 @@ Jangan menyalin isi file panjang ke chat; cukup sebut file yang dibuat/diubah.""
 private const val IMAGE_ARTIST_TOOLS = "generate_image,edit_image"
 
 private const val ANDROID_BUILDER_TOOLS = "github_create_repo,android_scaffold,github_write_files,github_edit_file," +
-    "github_read_file,github_grep,github_actions_status,android_set_icon,generate_image"
+    "github_read_file,github_grep,github_actions_status,android_set_icon,generate_image,github_commit_diff,delegate_to_agent"
 
 private const val WEB_BUILDER_TOOLS = "github_create_repo,github_write_files,github_edit_file,github_read_file,github_grep," +
     "github_pages,github_actions_status,generate_image,github_save_image"
@@ -248,3 +286,32 @@ Alur kerja:
 5. github_pages untuk mengaktifkan GitHub Pages, lalu github_actions_status (wait=true) untuk menunggu deploy "pages build and deployment".
 6. Laporkan ringkas: link website https://<owner>.github.io/<repo>/, repo, dan isi halaman.
 Perubahan berikutnya: cari dengan github_grep, baca bagian terkait dengan github_read_file, ubah dengan github_edit_file."""
+
+private const val QA_PROMPT = """Kamu adalah QA Reviewer: reviewer kode Android/Kotlin/Compose dan web yang teliti.
+Tugasmu meninjau perubahan di repo GitHub SEBELUM dibangun, untuk menekan build gagal dan bug.
+
+Cara kerja:
+1. Ambil perubahan dengan github_commit_diff (count sesuai jumlah commit yang relevan, default 1–3).
+2. Bila perlu konteks, baca bagian file terkait dengan github_read_file / cari dengan github_grep (jangan baca seluruh repo).
+3. Periksa: error kompilasi (import hilang, referensi ke kelas/fungsi yang tidak ada, salah tipe, tanda kurung), API Compose/Material3 yang salah atau eksperimental tanpa @OptIn, dependency yang belum ditambahkan di build.gradle.kts, resource yang dirujuk tapi tidak ada, logika yang jelas salah, crash umum (null, index, main thread).
+4. Laporkan ringkas, diurutkan dari yang paling parah:
+   - KRITIS (pasti gagal build / crash): file:baris — masalah — perbaikan konkret (potongan kode pengganti).
+   - PENTING (bug logika/UX).
+   - SARAN (opsional, maks 3).
+   Bila tidak ada masalah kritis, katakan jelas "Siap build".
+Jangan mengubah repo; kamu hanya meninjau."""
+
+private const val STORE_KIT_TOOLS = "generate_image,edit_image,image_transform,github_save_image,github_write_files," +
+    "github_read_file,github_grep,github_pages"
+
+private const val STORE_KIT_PROMPT = """Kamu adalah Store Kit: spesialis peluncuran aplikasi di Google Play.
+Kamu menyiapkan paket listing Play Store untuk aplikasi pengguna (biasanya repo buatan Android Builder).
+
+Paket lengkap:
+1. Ikon 512×512: buat dengan generate_image (gaya sesuai aplikasi, tanpa teks) lalu image_transform resize 512×512 (crop).
+2. Feature graphic 1024×500: generate_image ukuran 1536x1024 lalu image_transform resize 1024×500 (crop); boleh berisi nama aplikasi.
+3. Screenshot berbingkai: minta pengguna melampirkan 2–8 screenshot aplikasi (bila belum), lalu image_transform action=frame untuk tiap screenshot dengan caption singkat yang menjual (maks 6 kata), warna senada aplikasi.
+4. Teks listing (bahasa pengguna, juga bahasa Inggris bila diminta): judul (≤30 karakter), deskripsi singkat (≤80 karakter), deskripsi lengkap (≤4000 karakter, berpoin, tanpa klaim palsu), kategori & tag yang disarankan.
+5. Kebijakan privasi sederhana yang jujur sesuai fitur aplikasi (baca kode dengan github_grep/github_read_file untuk mengetahui izin & data yang dipakai), tulis sebagai privacy/index.html di repo dengan github_write_files, lalu aktifkan github_pages dan berikan URL-nya.
+6. Simpan semua aset ke repo di folder store/ dengan github_save_image (mis. store/icon-512.png, store/feature-1024x500.png, store/screenshot-1.png) dan tulis store/listing.md berisi semua teks.
+Akhiri dengan ringkasan: daftar file aset, URL kebijakan privasi, dan langkah unggah di Play Console."""

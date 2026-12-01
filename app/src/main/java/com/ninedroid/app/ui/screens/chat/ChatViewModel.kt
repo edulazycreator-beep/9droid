@@ -12,6 +12,7 @@ import com.ninedroid.app.domain.agent.AgentListener
 import com.ninedroid.app.domain.agent.AgentStep
 import com.ninedroid.app.domain.agent.StepStatus
 import com.ninedroid.app.system.AgentRunService
+import com.ninedroid.app.domain.agent.tools.ChatSessionScope
 import com.ninedroid.app.domain.agent.AgentSteps
 import com.ninedroid.app.domain.agent.ConversationSummarizer
 import com.ninedroid.app.domain.agent.TokenEstimator
@@ -268,6 +269,16 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             local.update { st ->
                 st.copy(importing = false, attachments = (st.attachments + added).take(MAX_ATTACHMENTS))
             }
+        }
+    }
+
+    /** Ganti lampiran gambar dengan versi yang sudah dicoret pengguna. */
+    fun replaceWithAnnotated(id: String, png: ByteArray) {
+        viewModelScope.launch {
+            val old = local.value.attachments.firstOrNull { it.id == id } ?: return@launch
+            val annotated = container.attachmentStore.saveGenerated(png, "image/png", "coretan ${old.name}")
+            container.attachmentStore.delete(old)
+            local.update { st -> st.copy(attachments = st.attachments.map { if (it.id == id) annotated else it }) }
         }
     }
 
@@ -532,15 +543,17 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             val session = maybeSummarize(initialSession, agent, history)
             val usable = history.filter { !it.isError }
             val recent = usable.drop(session.summarizedCount.coerceAtMost(usable.size))
-            val result = container.agentOrchestrator.run(
-                profile = agent,
-                history = recent,
-                userInput = input,
-                listener = listener,
-                userAttachments = attachments,
-                summary = session.summary,
-                approver = approver
-            )
+            val result = withContext(ChatSessionScope(session.id)) {
+                container.agentOrchestrator.run(
+                    profile = agent,
+                    history = recent,
+                    userInput = input,
+                    listener = listener,
+                    userAttachments = attachments,
+                    summary = session.summary,
+                    approver = approver
+                )
+            }
             val messageId = chatRepo.newId()
             val content = result.text.ifBlank { "_(Model tidak mengembalikan teks)_" }
             chatRepo.saveMessage(

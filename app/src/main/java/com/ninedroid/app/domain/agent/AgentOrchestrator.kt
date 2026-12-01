@@ -301,9 +301,16 @@ class AgentOrchestrator(
             messages += LlmMessage.Assistant(text.toString(), calls)
 
             if (iteration >= maxIter) {
-                finalText = (if (text.isNotBlank()) text.toString() + "\n\n" else "") +
-                    "_Batas iterasi agent ($maxIter) tercapai sebelum jawaban akhir. " +
-                    "Naikkan Max Iterations di profil agent bila diperlukan._"
+                // Ringkas progres supaya tombol "Lanjutkan" bisa meneruskan tanpa kehilangan konteks.
+                val progress = runCatching {
+                    summarizeSteps(messages.subList(baseCount, messages.size).toList(), profile.lightRouterGroupId ?: groupId)
+                }.getOrNull()
+                progress?.let { costMicros += it.second }
+                finalText = buildString {
+                    if (text.isNotBlank()) append(text.toString().trim()).append("\n\n")
+                    append(ITERATION_LIMIT_MARKER).append(" ($maxIter langkah). Tekan **Lanjutkan** untuk meneruskan.")
+                    progress?.first?.let { append("\n\n**Progres sejauh ini:**\n").append(it) }
+                }
                 listener.onStepsChanged(steps.toList())
                 break
             }
@@ -400,6 +407,15 @@ class AgentOrchestrator(
         val lastAssistant = messages.indexOfLast { it is LlmMessage.Assistant && it.toolCalls.isNotEmpty() }
         if (lastAssistant <= baseCount + 2) return null
         val middle = messages.subList(baseCount, lastAssistant).toList()
+        val (summary, cost) = summarizeSteps(middle, groupId) ?: return null
+        middle.indices.forEach { _ -> messages.removeAt(baseCount) }
+        messages.add(baseCount, LlmMessage.Assistant("[Ringkasan progres sejauh ini]\n$summary"))
+        messages.add(baseCount + 1, LlmMessage.User("[Sistem] Riwayat langkah lama sudah diringkas di atas. Lanjutkan tugas dari langkah terakhir."))
+        return cost
+    }
+
+    /** Ringkas langkah-langkah agent (tool call & hasil) menjadi ringkasan progres. */
+    private suspend fun summarizeSteps(middle: List<LlmMessage>, groupId: String?): Pair<String, Long>? {
         val transcript = buildString {
             middle.forEach { m ->
                 when (m) {
@@ -441,10 +457,7 @@ class AgentOrchestrator(
         }.getOrNull() ?: return null
         val summary = out.toString().trim()
         if (summary.length < 40) return null
-        middle.indices.forEach { _ -> messages.removeAt(baseCount) }
-        messages.add(baseCount, LlmMessage.Assistant("[Ringkasan progres sejauh ini]\n$summary"))
-        messages.add(baseCount + 1, LlmMessage.User("[Sistem] Riwayat langkah lama sudah diringkas di atas. Lanjutkan tugas dari langkah terakhir."))
-        return routed.costMicros
+        return summary to routed.costMicros
     }
 
     private fun buildSystemPrompt(profile: AgentProfileEntity, enabled: List<String>, summary: String?): String {
@@ -481,7 +494,7 @@ class AgentOrchestrator(
 private fun snapshot(steps: MutableList<AgentStep>): List<AgentStep> = synchronized(steps) { steps.toList() }
 
 /** Nama tool yang aman dijalankan bersamaan. */
-private val PARALLEL_SAFE = setOf("delegate_to_agent", "web_fetch", "calculator", "github_read_file", "github_grep")
+private val PARALLEL_SAFE = setOf("delegate_to_agent", "web_fetch", "calculator", "github_read_file", "github_grep", "github_commit_diff", "image_transform")
 
 /** Menjamin dialog konfirmasi muncul satu per satu walau tool berjalan paralel. */
 private class SerialApprover(private val inner: ToolApprover) : ToolApprover {
@@ -553,3 +566,6 @@ Alur kerja kode (hemat konteks, wajib diikuti):
 4. Jangan menulis ulang file utuh (push_files / create_or_update_file) untuk mengubah file yang sudah ada; itu hanya untuk file baru.
 5. Bila github_edit_file gagal, perbaiki old_text berdasarkan potongan yang ditunjukkan di pesan error, jangan menyerah.
 6. Akhiri dengan ringkasan singkat: file & bagian yang diubah, commit, dan cara mengecek hasilnya."""
+
+/** Penanda pesan yang berhenti karena batas iterasi (UI menampilkan tombol Lanjutkan). */
+const val ITERATION_LIMIT_MARKER = "⏸️ Batas langkah tercapai"

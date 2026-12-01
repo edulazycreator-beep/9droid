@@ -66,6 +66,7 @@ class GitHubPagesTool(
             args.string("owner")
         )
         val owner = ownerArg ?: currentLogin(token)
+        val sessionId = kotlin.coroutines.coroutineContext[ChatSessionScope]?.sessionId.orEmpty()
 
         val repoInfo = call(token, "GET", "/repos/$owner/$repo")
         if (repoInfo.code == 404) throw IOException("Repo $owner/$repo tidak ditemukan atau token tidak punya akses.")
@@ -78,7 +79,7 @@ class GitHubPagesTool(
         val existing = call(token, "GET", "/repos/$owner/$repo/pages")
         if (existing.code == 200) {
             val url = existing.json().str("html_url") ?: defaultUrl(owner, repo)
-            projects?.record("$owner/$repo", type = "web", siteUrl = url)
+            projects?.record("$owner/$repo", type = "web", siteUrl = url, sessionId = sessionId)
             return@withContext "GitHub Pages sudah aktif untuk $owner/$repo.\nURL: $url\n" +
                 "Setiap push ke branch sumber akan memperbarui website dalam 1–2 menit."
         }
@@ -93,12 +94,12 @@ class GitHubPagesTool(
         when (created.code) {
             201, 200 -> {
                 val url = created.json().str("html_url") ?: defaultUrl(owner, repo)
-                projects?.record("$owner/$repo", type = "web", siteUrl = url)
+                projects?.record("$owner/$repo", type = "web", siteUrl = url, sessionId = sessionId)
                 "GitHub Pages berhasil diaktifkan untuk $owner/$repo (branch $branch, folder $path).\n" +
                     "URL: $url\nBuild pertama butuh sekitar 1–2 menit sebelum website bisa dibuka."
             }
             409 -> {
-                projects?.record("$owner/$repo", type = "web", siteUrl = defaultUrl(owner, repo))
+                projects?.record("$owner/$repo", type = "web", siteUrl = defaultUrl(owner, repo), sessionId = sessionId)
                 "GitHub Pages sudah aktif untuk $owner/$repo.\nURL: ${defaultUrl(owner, repo)}"
             }
             401 -> throw IOException("Token GitHub ditolak (401). Token mungkin salah atau kedaluwarsa.")
