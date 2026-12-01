@@ -39,7 +39,13 @@ data class AppSettings(
     /** Berapa kali agent boleh lanjut sendiri saat batas langkah tercapai (0 = tanya pengguna). */
     val autoContinueRounds: Int = 2,
     /** Grup router untuk pekerjaan latar (ringkasan konteks, judul). null = pakai grup agent. */
-    val utilityGroupId: String? = null
+    val utilityGroupId: String? = null,
+    /** Penyedia pencarian web: auto (DuckDuckGo/Bing gratis), brave, tavily. */
+    val searchProvider: String = "auto",
+    /** Agent boleh mengingat fakta penting lintas chat. */
+    val memoryEnabled: Boolean = true,
+    /** Gaya jawaban global: default, ringkas, penjelasan, formal, santai. */
+    val responseStyle: String = "default"
 )
 
 class SettingsRepository(context: Context) {
@@ -76,7 +82,10 @@ class SettingsRepository(context: Context) {
         agentsV4 = prefs.getBoolean(K_AGENTS_V4, false),
         smartAssistantSeeded = prefs.getBoolean(K_SMART, false),
         autoContinueRounds = prefs.getInt(K_AUTO_CONT, 2),
-        utilityGroupId = prefs.getString(K_UTILITY, null)
+        utilityGroupId = prefs.getString(K_UTILITY, null),
+        searchProvider = prefs.getString(K_SEARCH, "auto") ?: "auto",
+        memoryEnabled = prefs.getBoolean(K_MEMORY, true),
+        responseStyle = prefs.getString(K_STYLE, "default") ?: "default"
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -107,6 +116,9 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_SMART, next.smartAssistantSeeded)
             .putInt(K_AUTO_CONT, next.autoContinueRounds)
             .putString(K_UTILITY, next.utilityGroupId)
+            .putString(K_SEARCH, next.searchProvider)
+            .putBoolean(K_MEMORY, next.memoryEnabled)
+            .putString(K_STYLE, next.responseStyle)
             .apply()
         _settings.value = next
     }
@@ -137,5 +149,8 @@ class SettingsRepository(context: Context) {
         private const val K_SMART = "smart_assistant_seeded"
         private const val K_AUTO_CONT = "auto_continue_rounds"
         private const val K_UTILITY = "utility_group_id"
+        private const val K_SEARCH = "search_provider"
+        private const val K_MEMORY = "memory_enabled"
+        private const val K_STYLE = "response_style"
     }
 }

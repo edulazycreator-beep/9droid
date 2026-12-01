@@ -110,6 +110,7 @@ import com.ninedroid.app.ui.components.GeneratedImage
 import com.ninedroid.app.ui.components.AnnotateImageDialog
 import com.ninedroid.app.system.ApkInstaller
 import com.ninedroid.app.domain.agent.ITERATION_LIMIT_MARKER
+import com.ninedroid.app.domain.agent.tools.CanvasTool
 import com.ninedroid.app.ui.components.HtmlPreviewDialog
 import androidx.compose.ui.platform.LocalUriHandler
 import com.ninedroid.app.ui.components.StatusDot
@@ -157,7 +158,9 @@ data class ChatActions(
     val onInstallApk: (String, Long?) -> Unit = { _, _ -> },
     val onGoal: (StartGoal) -> Unit = {},
     val onContinueTask: () -> Unit = {},
-    val onAnnotated: (String, ByteArray) -> Unit = { _, _ -> }
+    val onAnnotated: (String, ByteArray) -> Unit = { _, _ -> },
+    val onAnswer: (String?) -> Unit = {},
+    val onToggleThink: () -> Unit = {}
 )
 
 @Composable
@@ -276,6 +279,8 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
             onInstallApk = viewModel::installApk,
             onContinueTask = { viewModel.send("Lanjutkan tugas dari progres terakhir di atas sampai selesai.") },
             onAnnotated = viewModel::replaceWithAnnotated,
+            onAnswer = viewModel::answerQuestion,
+            onToggleThink = viewModel::toggleDeepThink,
             onGoal = { g ->
                 val agent = g.agentName?.let { n -> state.agents.firstOrNull { it.name.equals(n, true) } }
                     ?: state.agents.firstOrNull { it.isDefault }
@@ -1070,6 +1075,10 @@ private fun AssistantMessage(
             AttachmentJson.decode(message.attachmentsJson).filter { it.kind == AttachmentKind.IMAGE }
         }
         images.forEach { GeneratedImage(it) }
+        val canvasAtts = remember(message.attachmentsJson) {
+            AttachmentJson.decode(message.attachmentsJson).filter { CanvasTool.idFrom(it) != null }
+        }
+        CanvasCards(canvasAtts)
         val run = remember(message.content) { if (message.isError) null else ApkInstaller.findRun(message.content) }
         if (isLast && message.content.contains(ITERATION_LIMIT_MARKER)) {
             PrimaryButton("Lanjutkan", onClick = actions.onContinueTask, icon = NineIcons.Send, enabled = !busy)
@@ -1169,6 +1178,8 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
     val canSend = value.isNotBlank() || state.attachments.isNotEmpty()
     val tokens = state.contextTokens + TokenEstimator.estimate(value)
     Column(Modifier.fillMaxWidth()) {
+        state.question?.let { QuestionCard(it, actions.onAnswer) }
+        SlashSuggestions(value, state.skills) { actions.onInputChange(it) }
         AnimatedVisibility(
             visible = state.attachments.isNotEmpty() || state.importingAttachment,
             enter = expandVertically() + fadeIn(),
@@ -1257,9 +1268,11 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 30.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.End
+                .padding(start = 16.dp, end = 30.dp, top = 6.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            ThinkChip(state.deepThink, actions.onToggleThink)
             val label = if (tokens > 40) {
                 "~${TokenEstimator.format(tokens)} token konteks" +
                     if (tokens > ConversationSummarizer.THRESHOLD_TOKENS) " · akan diringkas" else ""

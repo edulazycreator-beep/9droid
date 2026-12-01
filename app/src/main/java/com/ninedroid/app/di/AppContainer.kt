@@ -31,6 +31,15 @@ import com.ninedroid.app.system.SharedInbox
 import com.ninedroid.app.system.TtsController
 import com.ninedroid.app.domain.agent.tools.CalculatorTool
 import com.ninedroid.app.domain.agent.tools.TodoTool
+import com.ninedroid.app.domain.agent.tools.WebSearchTool
+import com.ninedroid.app.domain.agent.tools.AskUserTool
+import com.ninedroid.app.domain.agent.tools.MemoryTool
+import com.ninedroid.app.domain.agent.tools.SearchPastChatsTool
+import com.ninedroid.app.domain.agent.tools.CanvasTool
+import com.ninedroid.app.domain.agent.tools.LoadSkillTool
+import com.ninedroid.app.data.repository.MemoryStore
+import com.ninedroid.app.data.repository.SkillStore
+import com.ninedroid.app.data.repository.CanvasStore
 import com.ninedroid.app.domain.agent.tools.DelegateAgentTool
 import com.ninedroid.app.domain.agent.tools.GitHubPagesTool
 import com.ninedroid.app.domain.agent.tools.GitHubReadFileTool
@@ -147,6 +156,9 @@ class AppContainer(context: Context) {
     val gitHubApi: GitHubApi by lazy { GitHubApi(okHttpClient, toolsRepository) }
     val gitHubFiles: GitHubFiles by lazy { GitHubFiles(gitHubApi) }
     val knowledgeStore: KnowledgeStore by lazy { KnowledgeStore(appContext) }
+    val memoryStore: MemoryStore by lazy { MemoryStore(appContext) }
+    val skillStore: SkillStore by lazy { SkillStore(appContext) }
+    val canvasStore: CanvasStore by lazy { CanvasStore(appContext) }
     val builtinAgents: BuiltinAgents by lazy { BuiltinAgents(appContext, agentRepository) }
     val runnerConnector: RunnerConnector by lazy {
         RunnerConnector(toolsRepository, mcpClient, agentRepository, builtinAgents, settingsRepository)
@@ -167,6 +179,12 @@ class AppContainer(context: Context) {
                 WebFetchTool(okHttpClient),
                 CalculatorTool(),
                 TodoTool(),
+                WebSearchTool(okHttpClient, settingsRepository, keyVault),
+                AskUserTool(),
+                MemoryTool(memoryStore),
+                SearchPastChatsTool(chatRepository),
+                CanvasTool(canvasStore),
+                LoadSkillTool(skillStore),
                 LocalNotesTool(notesRepository),
                 GitHubPagesTool(okHttpClient, toolsRepository, projectsRepository),
                 DelegateAgentTool(agentRepository, { agentOrchestrator }),
@@ -195,7 +213,10 @@ class AppContainer(context: Context) {
     }
 
     val agentOrchestrator: AgentOrchestrator by lazy {
-        AgentOrchestrator(routerEngine, toolRegistry, settingsRepository, attachmentStore, knowledgeStore)
+        AgentOrchestrator(
+            routerEngine, toolRegistry, settingsRepository, attachmentStore, knowledgeStore,
+            memoryStore, skillStore, canvasStore
+        )
     }
 
     /** Inisialisasi ringan: seed data default & mulai health monitor cooldown. */

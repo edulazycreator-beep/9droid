@@ -40,7 +40,9 @@ data class LlmRequest(
     val messages: List<LlmMessage>,
     val tools: List<ToolSpec> = emptyList(),
     val temperature: Float = 0.7f,
-    val maxTokens: Int = 4096
+    val maxTokens: Int = 4096,
+    /** Mode "Berpikir dalam": minta penalaran panjang pada model yang mendukung. */
+    val deepThink: Boolean = false
 )
 
 /** Endpoint siap pakai hasil resolusi Router (key + provider + model). */

@@ -129,12 +129,17 @@ object OpenAiAdapter : WireAdapter {
                 // dan menolak temperature non-default.
                 put("max_completion_tokens", request.maxTokens)
                 if (!isOpenAiReasoningModel(endpoint.model)) put("temperature", request.temperature)
+                if (request.deepThink && isOpenAiReasoningModel(endpoint.model)) put("reasoning_effort", "high")
             } else {
                 put("max_tokens", request.maxTokens)
                 put("temperature", request.temperature)
             }
             if (endpoint.providerType.supportsStreamUsage) {
                 putJsonObject("stream_options") { put("include_usage", true) }
+            }
+            if (request.deepThink && endpoint.providerType == ProviderType.OPENROUTER) {
+                // OpenRouter menormalkan parameter ini untuk semua model penalaran & mengabaikannya untuk yang lain.
+                putJsonObject("reasoning") { put("effort", "high") }
             }
             putJsonArray("messages") {
                 request.messages.forEach { m ->
@@ -619,6 +624,10 @@ object GeminiAdapter : WireAdapter {
             putJsonObject("generationConfig") {
                 put("temperature", request.temperature)
                 put("maxOutputTokens", request.maxTokens)
+                val m = endpoint.model.lowercase()
+                if (request.deepThink && (m.contains("2.5") || m.contains("gemini-3"))) {
+                    putJsonObject("thinkingConfig") { put("thinkingBudget", 12_000) }
+                }
             }
         }
         val base = endpoint.baseUrl.trimEnd('/')

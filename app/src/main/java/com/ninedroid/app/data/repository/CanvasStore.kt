@@ -1,0 +1,82 @@
+package com.ninedroid.app.data.repository
+
+import android.content.Context
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.UUID
+
+/**
+ * Kanvas (seperti Artifacts): dokumen/website/kode yang tampil di layar terpisah,
+ * bisa diedit dan punya riwayat versi. Disimpan sebagai file di penyimpanan aplikasi.
+ */
+class CanvasStore(context: Context) {
+
+    @Serializable
+    data class Meta(
+        val id: String,
+        val title: String,
+        /** markdown | html | code */
+        val type: String,
+        val language: String = "",
+        val sessionId: String = "",
+        val versions: Int = 1,
+        val updatedAt: Long = System.currentTimeMillis()
+    )
+
+    private val root = File(context.filesDir, "canvas").apply { mkdirs() }
+    private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
+
+    fun dir(id: String) = File(root, id.filter { it.isLetterOrDigit() || it == '-' })
+    fun metaFile(id: String) = File(dir(id), "meta.json")
+
+    fun get(id: String): Meta? = runCatching { json.decodeFromString(Meta.serializer(), metaFile(id).readText()) }.getOrNull()
+
+    fun content(id: String, version: Int? = null): String? {
+        val m = get(id) ?: return null
+        val v = (version ?: m.versions).coerceIn(1, m.versions)
+        return runCatching { File(dir(id), "v$v.txt").readText() }.getOrNull()
+    }
+
+    @Synchronized
+    fun create(title: String, type: String, language: String, content: String, sessionId: String): Meta {
+        val id = UUID.randomUUID().toString().take(8)
+        dir(id).mkdirs()
+        File(dir(id), "v1.txt").writeText(content)
+        val meta = Meta(id, title.trim().ifBlank { "Kanvas" }.take(80), normType(type), language, sessionId, 1)
+        metaFile(id).writeText(json.encodeToString(Meta.serializer(), meta))
+        return meta
+    }
+
+    @Synchronized
+    fun addVersion(id: String, content: String, title: String? = null): Meta? {
+        val m = get(id) ?: return null
+        val next = m.copy(versions = m.versions + 1, title = title?.takeIf { it.isNotBlank() } ?: m.title, updatedAt = System.currentTimeMillis())
+        File(dir(id), "v${next.versions}.txt").writeText(content)
+        metaFile(id).writeText(json.encodeToString(Meta.serializer(), next))
+        return next
+    }
+
+    fun forSession(sessionId: String): List<Meta> =
+        root.listFiles().orEmpty().mapNotNull { get(it.name) }.filter { it.sessionId == sessionId }.sortedBy { it.updatedAt }
+
+    fun fileExtension(m: Meta): String = when (m.type) {
+        "html" -> "html"
+        "code" -> m.language.lowercase().let {
+            when (it) {
+                "kotlin" -> "kt"; "python" -> "py"; "javascript", "js" -> "js"; "typescript", "ts" -> "ts"
+                "java" -> "java"; "json" -> "json"; "css" -> "css"; "bash", "sh" -> "sh"; "sql" -> "sql"
+                else -> it.ifBlank { "txt" }.take(6)
+            }
+        }
+        else -> "md"
+    }
+
+    companion object {
+        fun normType(t: String): String = when (t.lowercase().trim()) {
+            "html", "web", "website" -> "html"
+            "code", "kode" -> "code"
+            else -> "markdown"
+        }
+    }
+}

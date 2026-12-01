@@ -342,6 +342,13 @@ fun SettingsScreen(
                 )
             }
 
+            SectionHeader("Kecerdasan agent", Modifier.padding(top = 28.dp))
+            Group {
+                IntelligenceRows()
+                Divider(inset = 18.dp)
+                AgentBrainRows()
+            }
+
             SectionHeader("Lanjutan", Modifier.padding(top = 28.dp))
             Group {
                 StepperRow(
@@ -349,8 +356,6 @@ fun SettingsScreen(
                     settings.maxAgentIterations.toFloat(), { onMaxIterationsChange(it.toInt()) }, 1f..50f, 1f,
                     horizontalPadding = 18.dp
                 )
-                Divider(inset = 18.dp)
-                AgentBrainRows()
                 Divider(inset = 18.dp)
                 StepperRow(
                     "Batas hasil tool", "Ribuan karakter isi file/halaman yang dibaca agent. Lebih besar = lebih lengkap, tapi lebih boros token",

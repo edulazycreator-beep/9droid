@@ -38,7 +38,10 @@ class AgentConfigViewModel(private val container: AppContainer) : ViewModel() {
 
     private val repo = container.agentRepository
     private val toolsRepo = container.toolsRepository
-    private val tools = container.toolRegistry.all.map { ToolInfo(it.name, it.displayName, it.description) }
+    // Tool yang otomatis tersedia untuk agent (checklist, ingatan, kanvas, dll.) tidak perlu dipilih manual.
+    private val tools = container.toolRegistry.all
+        .filterNot { it.name in AUTO_TOOLS }
+        .map { ToolInfo(it.name, it.displayName, it.description) }
     private val ui = MutableStateFlow(AgentUi())
 
     val state: StateFlow<AgentConfigState> = combine(
@@ -253,3 +256,5 @@ class AgentConfigViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 }
+
+private val AUTO_TOOLS = setOf("update_todos", "ask_user", "memory", "search_past_chats", "canvas", "load_skill")

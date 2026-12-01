@@ -2,4 +2,5 @@
 <paths>
     <files-path name="attachments" path="attachments/" />
     <cache-path name="apk" path="apk/" />
+    <cache-path name="share" path="share/" />
 </paths>

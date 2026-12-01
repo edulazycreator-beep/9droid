@@ -45,6 +45,9 @@ class ChatRepository(private val dao: ChatDao) {
     suspend fun searchSessionIds(query: String): Set<String> =
         if (query.isBlank()) emptySet() else dao.searchSessionIds(query.trim()).toSet()
 
+    suspend fun searchMessages(query: String, limit: Int): List<MessageEntity> =
+        if (query.isBlank()) emptyList() else dao.searchMessages(query.trim(), limit)
+
     suspend fun setPinned(id: String, pinned: Boolean) = dao.setPinned(id, pinned)
 
     suspend fun setSummary(id: String, summary: String?, count: Int) = dao.setSummary(id, summary, count)

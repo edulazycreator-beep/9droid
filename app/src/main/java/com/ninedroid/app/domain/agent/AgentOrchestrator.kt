@@ -12,7 +12,19 @@ import com.ninedroid.app.domain.agent.tools.RunArtifacts
 import com.ninedroid.app.domain.agent.tools.AgentScope
 import com.ninedroid.app.domain.agent.tools.SearchKnowledgeTool
 import com.ninedroid.app.domain.agent.tools.TodoState
+import com.ninedroid.app.domain.agent.tools.AgentRunContext
+import com.ninedroid.app.domain.agent.tools.AskUserTool
+import com.ninedroid.app.domain.agent.tools.CanvasTool
+import com.ninedroid.app.domain.agent.tools.ChatSessionScope
+import com.ninedroid.app.domain.agent.tools.LoadSkillTool
+import com.ninedroid.app.domain.agent.tools.MemoryTool
+import com.ninedroid.app.domain.agent.tools.SearchPastChatsTool
+import com.ninedroid.app.domain.agent.tools.UserAskScope
+import com.ninedroid.app.data.repository.CanvasStore
+import com.ninedroid.app.data.repository.MemoryStore
+import com.ninedroid.app.data.repository.SkillStore
 import com.ninedroid.app.domain.agent.tools.TodoTool
+import com.ninedroid.app.domain.agent.tools.WebSearchTool
 import com.ninedroid.app.domain.pricing.PricingCatalog
 import com.ninedroid.app.domain.knowledge.KnowledgeStore
 import kotlin.coroutines.coroutineContext
@@ -104,7 +116,10 @@ class AgentOrchestrator(
     private val tools: ToolRegistry,
     private val settings: SettingsRepository,
     private val attachments: AttachmentStore,
-    private val knowledge: KnowledgeStore? = null
+    private val knowledge: KnowledgeStore? = null,
+    private val memory: MemoryStore? = null,
+    private val skills: SkillStore? = null,
+    private val canvases: CanvasStore? = null
 ) {
 
     suspend fun run(
@@ -114,17 +129,31 @@ class AgentOrchestrator(
         listener: AgentListener,
         userAttachments: List<Attachment> = emptyList(),
         summary: String? = null,
-        approver: ToolApprover? = null
+        approver: ToolApprover? = null,
+        deepThink: Boolean = false
     ): AgentResult {
         ToolLimits.maxOutput = (settings.current.toolOutputK.coerceIn(4, 200)) * 1000
         val knowledgeDocs = knowledge?.list(profile.id).orEmpty()
         // Agent yang bekerja multi-langkah otomatis mendapat daftar tugas (checklist).
         val withTodos = profile.toolList().isNotEmpty() && profile.maxIterations >= 6
-        val resolved = tools.resolve(
-            profile.toolList() +
-                (if (knowledgeDocs.isNotEmpty()) listOf(SearchKnowledgeTool.NAME) else emptyList()) +
-                (if (withTodos) listOf(TodoTool.NAME) else emptyList())
-        )
+        val ctx = coroutineContext
+        // Kemampuan ala Claude untuk agent tingkat atas (bukan sub-agent yang dipanggil agent lain).
+        val topLevel = (ctx[AgentRunContext]?.depth ?: 0) == 0
+        val sessionId = ctx[ChatSessionScope]?.sessionId
+        val useMemory = topLevel && memory != null && settings.current.memoryEnabled
+        val extras = buildList {
+            if (knowledgeDocs.isNotEmpty()) add(SearchKnowledgeTool.NAME)
+            if (withTodos) add(TodoTool.NAME)
+            if (topLevel) {
+                if (useMemory) add(MemoryTool.NAME)
+                if (sessionId != null) add(SearchPastChatsTool.NAME)
+                if (ctx[UserAskScope] != null) add(AskUserTool.NAME)
+                if (!skills?.all().isNullOrEmpty()) add(LoadSkillTool.NAME)
+            }
+            // Kanvas juga untuk sub-agent (mis. laporan Peneliti), tampil di jawaban agent induk.
+            if (canvases != null && sessionId != null && profile.toolList().isNotEmpty()) add(CanvasTool.NAME)
+        }
+        val resolved = tools.resolve((profile.toolList() + extras).distinct())
         val toolSpecs = resolved.specs()
         val policy = ToolPolicy(profile.domainList(), profile.confirmRiskyTools, approver?.let { SerialApprover(it) })
         val useLight = profile.lightRouterGroupId != null &&
@@ -139,7 +168,10 @@ class AgentOrchestrator(
         val knowledgeNote = if (knowledgeDocs.isEmpty()) "" else
             "\n\nDokumen pengetahuan milikmu: " + knowledgeDocs.joinToString { "\"${it.name}\" (${it.pages} hal.)" } +
                 ". Untuk pertanyaan yang berkaitan, cari dulu dengan search_knowledge dan kutip sumbernya [nama, hal. N]."
-        messages += LlmMessage.System(buildSystemPrompt(profile, resolved.tools.keys.toList(), summary) + knowledgeNote)
+        messages += LlmMessage.System(
+            buildSystemPrompt(profile, resolved.tools.keys.toList(), summary) + knowledgeNote +
+                claudeLikeNotes(resolved.tools.keys, useMemory, sessionId, deepThink)
+        )
         val recent = history
             .filter { !it.isError && (it.content.isNotBlank() || it.attachmentsJson != "[]") }
             .takeLast(MAX_HISTORY)
@@ -227,7 +259,8 @@ class AgentOrchestrator(
                     messages = messages.toList(),
                     tools = toolSpecs,
                     temperature = profile.temperature,
-                    maxTokens = profile.maxTokens
+                    maxTokens = profile.maxTokens,
+                    deepThink = deepThink
                 ),
                 listener = object : ApiRouterEngine.Listener {
                     override fun onAttempt(route: RouteInfo) {
@@ -559,6 +592,54 @@ class AgentOrchestrator(
             if (!summary.isNullOrBlank()) {
                 append("\n\nRingkasan percakapan sebelumnya (pesan lama telah diringkas):\n").append(summary)
             }
+        }
+    }
+
+    /** Gaya jawaban, mode berpikir, ingatan, skill, dan kanvas di chat ini. */
+    private fun claudeLikeNotes(enabled: Set<String>, useMemory: Boolean, sessionId: String?, deepThink: Boolean): String = buildString {
+        when (settings.current.responseStyle) {
+            "ringkas" -> append("\n\nGaya jawaban: ringkas & langsung ke inti; hindari pembuka dan pengulangan; pakai poin hanya bila perlu.")
+            "penjelasan" -> append("\n\nGaya jawaban: menjelaskan dengan sabar seperti guru — beri alasan, contoh konkret, dan langkah demi langkah.")
+            "formal" -> append("\n\nGaya jawaban: formal dan profesional, bahasa baku.")
+            "santai" -> append("\n\nGaya jawaban: santai dan bersahabat seperti teman, tetap jelas dan akurat.")
+        }
+        if (deepThink) {
+            append("\n\nMode BERPIKIR DALAM aktif: sebelum menjawab atau bertindak, analisis masalah secara menyeluruh — ")
+            append("pahami tujuan sebenarnya, pertimbangkan beberapa pendekatan beserta kelemahannya, cari kasus tepi, ")
+            append("verifikasi fakta/hitungan dengan tool bila bisa, lalu periksa ulang jawaban akhir sebelum dikirim.")
+        }
+        if (WebSearchTool.NAME in enabled) {
+            append("\nUntuk informasi yang bisa berubah atau terbaru (berita, harga, versi, siapa menjabat), cari dulu dengan web_search, ")
+            append("baca sumber dengan web_fetch, lalu sebutkan URL sumber. Jangan mengandalkan ingatan untuk hal terkini.")
+        }
+        if (AskUserTool.NAME in enabled) {
+            append("\nBila permintaan untuk pekerjaan besar ambigu dan salah tebak mahal, tanyakan dulu dengan ask_user (pilihan singkat). ")
+            append("Untuk hal kecil, putuskan sendiri dan sebutkan asumsimu.")
+        }
+        if (CanvasTool.NAME in enabled) {
+            append("\nHasil panjang yang akan disimpan/diedit/dibagikan (dokumen, halaman HTML, kode satu file) tulis di canvas, bukan di chat.")
+            val list = sessionId?.let { canvases?.forSession(it) }.orEmpty()
+            if (list.isNotEmpty()) {
+                append(" Kanvas di chat ini (ubah dengan action=update/edit + id): ")
+                append(list.takeLast(8).joinToString("; ") { "id=${it.id} \"${it.title}\" v${it.versions} (${it.type})" })
+                append('.')
+            }
+        }
+        if (LoadSkillTool.NAME in enabled) {
+            val list = skills?.promptList().orEmpty()
+            if (list.isNotBlank()) {
+                append("\n\nSkill tersedia (muat dengan load_skill bila tugas cocok; pengguna juga bisa memanggil /nama):\n").append(list)
+            }
+        }
+        if (SearchPastChatsTool.NAME in enabled) {
+            append("\nBila pengguna merujuk percakapan lama, cari dengan search_past_chats.")
+        }
+        if (useMemory) {
+            val block = memory?.promptBlock().orEmpty()
+            append("\n\nIngatan jangka panjang tentang pengguna (dari chat-chat sebelumnya; pakai bila relevan, jangan diumbar):\n")
+            append(block.ifBlank { "(belum ada)" })
+            append("\nSimpan fakta/preferensi penting yang dinyatakan pengguna dengan tool memory (action=save) secara diam-diam; ")
+            append("perbarui/hapus bila pengguna mengoreksi atau minta dilupakan.")
         }
     }
 

@@ -186,6 +186,9 @@ interface ChatDao {
     @Query("SELECT DISTINCT sessionId FROM messages WHERE content LIKE '%' || :q || '%'")
     suspend fun searchSessionIds(q: String): List<String>
 
+    @Query("SELECT * FROM messages WHERE isError = 0 AND content LIKE '%' || :q || '%' ORDER BY createdAt DESC LIMIT :limit")
+    suspend fun searchMessages(q: String, limit: Int): List<MessageEntity>
+
     @Query("UPDATE chat_sessions SET pinned = :pinned WHERE id = :id")
     suspend fun setPinned(id: String, pinned: Boolean)
 

@@ -16,6 +16,9 @@ RUN yes | sdkmanager --licenses > /dev/null \
     && sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0" > /dev/null
 RUN curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.10.2-bin.zip \
     && unzip -q /tmp/gradle.zip -d /opt && mv /opt/gradle-8.10.2 /opt/gradle && rm /tmp/gradle.zip
+# Pustaka dokumen & data: Word, Excel, PowerPoint, PDF, grafik.
+RUN pip install --no-cache-dir python-docx openpyxl python-pptx reportlab matplotlib pandas markdown pillow requests beautifulsoup4 \
+    && apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core fonts-noto-core && rm -rf /var/lib/apt/lists/*
 RUN git config --global user.name "9droid Runner" \
     && git config --global user.email "runner@9droid.local" \
     && git config --global init.defaultBranch main \

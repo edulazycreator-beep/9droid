@@ -15,6 +15,10 @@ import com.ninedroid.app.system.AgentRunService
 import com.ninedroid.app.domain.agent.tools.ChatSessionScope
 import com.ninedroid.app.domain.agent.AgentSteps
 import com.ninedroid.app.domain.agent.ConversationSummarizer
+import com.ninedroid.app.data.repository.SkillStore
+import com.ninedroid.app.domain.agent.tools.UserAsker
+import com.ninedroid.app.domain.agent.tools.UserAskScope
+import com.ninedroid.app.domain.agent.tools.UserQuestion
 import com.ninedroid.app.domain.agent.TokenEstimator
 import com.ninedroid.app.domain.agent.tools.ApprovalRequest
 import com.ninedroid.app.domain.agent.tools.ToolApprover
@@ -58,6 +62,9 @@ data class PendingApproval(val request: ApprovalRequest)
 
 enum class ApprovalChoice { ALLOW_ONCE, ALLOW_SESSION, ALLOW_SCOPE, DENY }
 
+/** Pertanyaan pilihan dari agent yang menunggu jawaban pengguna. */
+data class PendingQuestion(val question: UserQuestion)
+
 private data class LocalState(
     val sessionId: String? = null,
     val selectedAgentId: String? = null,
@@ -68,7 +75,9 @@ private data class LocalState(
     val approval: PendingApproval? = null,
     val searchQuery: String = "",
     val searchHits: Set<String>? = null,
-    val notice: String? = null
+    val notice: String? = null,
+    val question: PendingQuestion? = null,
+    val deepThink: Boolean = false
 )
 
 data class ChatUiState(
@@ -93,7 +102,11 @@ data class ChatUiState(
     val speakingMessageId: String? = null,
     /** id -> nama router group, untuk "Buat ulang dengan…". */
     val routerGroups: Map<String, String> = emptyMap(),
-    val notice: String? = null
+    val notice: String? = null,
+    val question: PendingQuestion? = null,
+    val deepThink: Boolean = false,
+    /** Untuk saran perintah "/" di kolom chat. */
+    val skills: List<SkillStore.Skill> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -115,14 +128,16 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         container.settingsRepository.settings,
         container.providerRepository.keys,
         container.providerRepository.groups,
-        container.tts.speakingId
-    ) { s, k, g, speaking -> Extras(s.showRouteBadge, k.isNotEmpty(), g.associate { it.id to it.name }, speaking) }
+        container.tts.speakingId,
+        container.skillStore.skills
+    ) { s, k, g, speaking, skills -> Extras(s.showRouteBadge, k.isNotEmpty(), g.associate { it.id to it.name }, speaking, skills) }
 
     private data class Extras(
         val showBadge: Boolean,
         val hasKeys: Boolean,
         val groupNames: Map<String, String>,
-        val speakingId: String?
+        val speakingId: String?,
+        val skills: List<SkillStore.Skill>
     )
 
     val state: StateFlow<ChatUiState> = combine(
@@ -159,7 +174,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             },
             speakingMessageId = extra.speakingId,
             routerGroups = extra.groupNames,
-            notice = st.notice
+            notice = st.notice,
+            question = st.question,
+            deepThink = st.deepThink,
+            skills = extra.skills
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatUiState())
 
@@ -332,7 +350,35 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun stop() {
         approvalDeferred?.complete(ApprovalChoice.DENY)
+        questionDeferred?.complete(null)
         job?.cancel()
+    }
+
+    fun toggleDeepThink() = local.update { it.copy(deepThink = !it.deepThink) }
+
+    // -----------------------------------------------------------------
+    // Pertanyaan pilihan dari agent (ask_user)
+    // -----------------------------------------------------------------
+
+    private var questionDeferred: CompletableDeferred<String?>? = null
+
+    private val asker = object : UserAsker {
+        override suspend fun ask(q: UserQuestion): String? {
+            val deferred = CompletableDeferred<String?>()
+            questionDeferred = deferred
+            local.update { it.copy(question = PendingQuestion(q)) }
+            AgentRunService.update(container.appContext, "Menunggu jawabanmu: ${q.question.take(60)}")
+            return try {
+                deferred.await()
+            } finally {
+                local.update { it.copy(question = null) }
+                questionDeferred = null
+            }
+        }
+    }
+
+    fun answerQuestion(answer: String?) {
+        questionDeferred?.complete(answer?.trim()?.takeIf { it.isNotEmpty() })
     }
 
     fun send(text: String) {
@@ -547,15 +593,18 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             val session = maybeSummarize(initialSession, agent, history)
             val usable = history.filter { !it.isError }
             val recent = usable.drop(session.summarizedCount.coerceAtMost(usable.size))
-            val result = withContext(ChatSessionScope(session.id)) {
+            // "/skill teks" → instruksi skill + permintaan (yang tersimpan di chat tetap teks asli).
+            val expanded = container.skillStore.expand(input) ?: input
+            val result = withContext(ChatSessionScope(session.id) + UserAskScope(asker)) {
                 container.agentOrchestrator.run(
                     profile = agent,
                     history = recent,
-                    userInput = input,
+                    userInput = expanded,
                     listener = listener,
                     userAttachments = attachments,
                     summary = session.summary,
-                    approver = approver
+                    approver = approver,
+                    deepThink = local.value.deepThink
                 )
             }
             val messageId = chatRepo.newId()
@@ -615,7 +664,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             )
         } finally {
             AgentRunService.stop(ctx)
-            local.update { it.copy(streaming = StreamingState(), approval = null) }
+            local.update { it.copy(streaming = StreamingState(), approval = null, question = null) }
         }
     }
 

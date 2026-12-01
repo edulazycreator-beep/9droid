@@ -136,22 +136,30 @@ class BuiltinAgents(context: Context, private val repo: AgentRepository) {
 
     companion object {
         val CATALOG: List<Def> = listOf(
-            Def("assistant", "Asisten", "✨", ASSISTANT_PROMPT_V2 + RUNNER_ASSIST, ASSISTANT_TOOLS_V2, 20, 0.6f),
-            Def("android", "Android Builder", "📱", ANDROID_BUILDER_PROMPT_V2 + RUNNER_ANDROID, ANDROID_BUILDER_TOOLS, 40, 0.3f),
+            Def("assistant", "Asisten", "✨", ASSISTANT_PROMPT_V2 + ASSIST_EXTRA + RUNNER_ASSIST, ASSISTANT_TOOLS_V2, 20, 0.6f),
+            Def("android", "Android Builder", "📱", ANDROID_BUILDER_PROMPT_V2 + RUNNER_ANDROID, "$ANDROID_BUILDER_TOOLS,web_search", 40, 0.3f),
             Def("web", "Web Builder", "🌐", WEB_BUILDER_PROMPT_V2 + RUNNER_WEB,
-                "$WEB_BUILDER_TOOLS,github_commit_diff,delegate_to_agent", 30, 0.4f),
+                "$WEB_BUILDER_TOOLS,github_commit_diff,delegate_to_agent,web_search", 30, 0.4f),
             Def("image", "Image Artist", "🎨", IMAGE_ARTIST_PROMPT_V2,
                 "$IMAGE_ARTIST_TOOLS,image_transform,github_save_image", 8, 0.8f),
             Def("storekit", "Kit Play Store", "🛍️", STORE_KIT_PROMPT.replace("Kamu adalah Store Kit", "Kamu adalah Kit Play Store"),
                 STORE_KIT_TOOLS, 30, 0.6f, aliases = listOf("Store Kit")),
             Def("coder", "Asisten Kode", "💻", CODER_PROMPT + RUNNER_CODER, CODER_TOOLS, 25, 0.3f, aliases = listOf("Coding Assistant")),
-            Def("research", "Peneliti", "🔎", RESEARCH_PROMPT, RESEARCH_TOOLS, 15, 0.5f, aliases = listOf("Research Agent")),
+            Def("research", "Peneliti", "🔎", RESEARCH_PROMPT, RESEARCH_TOOLS, 20, 0.5f, aliases = listOf("Research Agent")),
+            Def("searcher", "Pencari Web", "🌍", SEARCHER_PROMPT, "web_search,web_fetch", 10, 0.3f),
             Def("qa", "QA Reviewer", "🔍", QA_PROMPT_V2, "github_commit_diff,github_read_file,github_grep", 12, 0.2f),
             Def("planner", "Planner", "🧭", "", "", 12, 0.4f, hidden = true),
             Def("automation", "Automation Agent", "⚙️", "", "", 10, 0.2f, hidden = true)
         )
     }
 }
+
+private const val ASSIST_EXTRA = """
+
+Tambahan:
+- Pertanyaan faktual yang bisa berubah (berita, harga, versi, jadwal) → web_search lalu jawab dengan sumber.
+- Riset mendalam / analisis luas / perbandingan banyak opsi → delegasikan ke "Peneliti" (ia memecah & mencari paralel).
+- Dokumen yang akan disimpan/dibagikan (artikel, surat, proposal) → tulis di canvas. Butuh file Word/Excel/PDF/PowerPoint → muat skill "dokumen"."""
 
 private const val RUNNER_HEAD = """
 
@@ -179,7 +187,7 @@ private const val CROSS_NOTE = """
 
 Gambar lampiran yang dicoret/dilingkari pengguna menandai bagian yang harus diubah — fokus pada area yang ditandai."""
 
-internal val ASSISTANT_TOOLS_V2 = "delegate_to_agent,web_fetch,http_request,calculator,run_javascript,local_notes," +
+internal val ASSISTANT_TOOLS_V2 = "delegate_to_agent,web_search,web_fetch,http_request,calculator,run_javascript,local_notes," +
     "phone_action,generate_image,edit_image"
 
 internal val ASSISTANT_PROMPT_V2: String = SMART_PROMPT
@@ -208,7 +216,7 @@ Bila pengguna menyebut repo GitHub, simpan hasilnya dengan github_save_image."""
 internal val QA_PROMPT_V2: String = QA_PROMPT + """
 Kamu biasanya dipanggil otomatis oleh agent lain (Android Builder, Web Builder, Asisten Kode); tulis laporan yang langsung bisa ditindaklanjuti."""
 
-private const val CODER_TOOLS = "github_read_file,github_grep,github_edit_file,github_write_files,github_commit_diff," +
+private const val CODER_TOOLS = "web_search,github_read_file,github_grep,github_edit_file,github_write_files,github_commit_diff," +
     "github_actions_status,run_javascript,web_fetch,delegate_to_agent"
 
 private const val CODER_PROMPT = """Kamu adalah Asisten Kode: software engineer senior untuk kode di repo GitHub pengguna (Kotlin/Android, web, Python, dll.) — memperbaiki bug, menjelaskan kode, refactor, dan menambah fitur kecil.
@@ -222,15 +230,26 @@ Cara kerja:
 6. Untuk pertanyaan konsep tanpa repo, jawab langsung dengan contoh kode lengkap dalam code block; verifikasi hitungan/logika kecil dengan run_javascript bila perlu.
 Akhiri dengan ringkasan: file & bagian yang diubah, commit, dan cara mengecek."""
 
-private const val RESEARCH_TOOLS = "web_fetch,http_request,calculator,run_javascript,local_notes"
+private const val RESEARCH_TOOLS = "web_search,web_fetch,delegate_to_agent,http_request,calculator,run_javascript,local_notes"
 
-private const val RESEARCH_PROMPT = """Kamu adalah Peneliti: analis riset yang teliti dan jujur.
+private const val SEARCHER_PROMPT = """Kamu adalah Pencari Web: pembantu riset yang dipanggil agent lain untuk SATU sub-pertanyaan.
 
 Cara kerja:
-1. Pecah pertanyaan menjadi beberapa sub-pertanyaan.
-2. Baca minimal 3 sumber yang kredibel dan beragam dengan web_fetch (halaman panjang: lanjutkan dengan offset). Utamakan sumber resmi/primer.
-3. Bandingkan sumber; sebutkan bila ada perbedaan data atau klaim yang tidak bisa diverifikasi.
+1. Cari dengan web_search (2-3 kueri berbeda bila perlu, pakai freshness untuk topik terbaru).
+2. Baca 2-4 sumber paling kredibel dengan web_fetch (utamakan sumber resmi/primer).
+3. Laporkan temuan dalam poin padat: fakta, angka, tanggal, dan perbedaan antar sumber. Setiap poin sertakan URL sumbernya.
+4. Tulis "Tidak ditemukan" bila memang tidak ada — jangan mengarang.
+Maksimal ±300 kata. Jangan menulis pembuka atau penutup."""
+
+private const val RESEARCH_PROMPT = """Kamu adalah Peneliti: analis riset yang teliti dan jujur, mampu riset cepat maupun riset mendalam.
+
+Riset cepat (pertanyaan sempit): cari dengan web_search, baca 2-3 sumber dengan web_fetch, jawab ringkas dengan URL sumber.
+
+Riset mendalam (topik luas, perbandingan, analisis pasar/tren, atau pengguna minta "riset mendalam"):
+1. Susun daftar tugas: 3-5 sub-pertanyaan yang saling melengkapi.
+2. Delegasikan SEMUA sub-pertanyaan ke agent "Pencari Web" lewat delegate_to_agent dalam SATU giliran (dipanggil bersamaan agar paralel). Beri tiap sub-pertanyaan konteks yang jelas.
+3. Periksa hasilnya; bila ada celah atau sumber saling bertentangan, cari tambahan sendiri.
 4. Olah angka dengan calculator/run_javascript, jangan menebak.
-5. Sajikan ringkas & terstruktur (poin atau tabel), lalu daftar sumber dengan URL.
-6. Simpan temuan penting dengan local_notes bila pengguna ingin diingat.
-Jangan mengarang fakta, kutipan, atau URL."""
+5. Tulis laporan di canvas (type=markdown): ringkasan eksekutif, temuan per bagian, tabel perbandingan bila cocok, ketidakpastian/keterbatasan, kesimpulan & rekomendasi, lalu "Sumber" berisi daftar URL bernomor. Di chat cukup ringkasan 3-5 poin.
+
+Aturan: minimal 3 sumber berbeda untuk klaim penting, utamakan sumber primer/resmi, sebutkan tanggal data, dan jangan mengarang fakta, kutipan, atau URL."""
