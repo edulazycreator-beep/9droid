@@ -244,6 +244,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 AttachmentJson.decode(m.attachmentsJson).forEach { container.attachmentStore.delete(it) }
             }
             chatRepo.deleteSession(id)
+            container.answerVariants.clearSession(id)
             container.vpsSync.noteDeleted(id)
             if (local.value.sessionId == id) local.update { it.copy(sessionId = null) }
         }
@@ -270,6 +271,32 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     /** Markdown seluruh percakapan untuk diekspor. */
+    /**
+     * Bagikan percakapan sebagai halaman web hanya-baca yang di-host di VPS.
+     * Mengembalikan URL; gagal bila VPS Runner belum tersambung.
+     */
+    suspend fun shareLink(sessionId: String): String {
+        val md = exportMarkdown(sessionId)
+        val title = chatRepo.getSession(sessionId)?.title ?: "Percakapan"
+        val esc = { t: String -> t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+        val html = """<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)}</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<style>body{background:#0A0A0C;color:#E5E5E4;font:16px/1.65 system-ui,sans-serif;margin:0}
+main{max-width:760px;margin:0 auto;padding:40px 22px 80px}h1,h2,h3{color:#FAF8F9;letter-spacing:-.01em}
+pre{background:#121315;border:1px solid #222325;border-radius:12px;padding:14px;overflow:auto}code{font-family:ui-monospace,monospace;font-size:14px}
+a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquote{border-left:3px solid #222325;margin:0;padding-left:14px;color:#8C8C91}
+.top{color:#8C8C91;font-size:13px;margin-bottom:24px}table{border-collapse:collapse}td,th{border:1px solid #222325;padding:6px 10px}</style></head>
+<body><main><div class="top">Dibagikan dari 9droid · hanya-baca</div><div id="c"></div></main>
+<script id="md" type="text/markdown">${md.replace("</script", "<\\/script")}</script>
+<script>var t=document.getElementById('md').textContent;document.getElementById('c').innerHTML=window.marked?marked.parse(t):'<pre>'+t.replace(/[&<]/g,function(x){return x=='&'?'&amp;':'&lt;'})+'</pre>';</script>
+</body></html>"""
+        val file = java.io.File(container.appContext.cacheDir, "share-$sessionId.html").apply { writeText(html) }
+        val name = "${sessionId.take(8)}-${java.util.UUID.randomUUID().toString().take(6)}.html"
+        container.runnerApi.upload(file, "share", name)
+        return container.runnerApi.link("share", name).str("url") ?: error("Runner tidak memberi link")
+    }
+
     suspend fun exportMarkdown(sessionId: String): String {
         val session = chatRepo.getSession(sessionId)
         val messages = chatRepo.getMessages(sessionId)
@@ -407,6 +434,31 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun toggleDeepThink() = local.update { it.copy(deepThink = !it.deepThink) }
 
+    /** Folder untuk chat baru berikutnya (dipilih dari Riwayat → folder → Chat baru). */
+    var pendingFolderId: String? = null
+
+    fun newChatInFolder(folderId: String) {
+        newChat()
+        pendingFolderId = folderId
+    }
+
+    /** Instruksi & cuplikan dokumen folder proyek ikut dikirim ke agent (tidak tampil di chat). */
+    private fun folderWrap(sessionId: String, query: String, text: String): String {
+        val folder = container.folderStore.folderOf(sessionId) ?: return text
+        val hits = runCatching {
+            container.knowledgeStore.search(com.ninedroid.app.data.repository.FolderStore.knowledgeId(folder.id), query, 3)
+        }.getOrDefault(emptyList())
+        return buildString {
+            append(text)
+            append("\n\n[Folder proyek: ${folder.emoji} ${folder.name}]")
+            if (folder.instructions.isNotBlank()) append("\nInstruksi folder (selalu ikuti): ").append(folder.instructions.take(4000))
+            if (hits.isNotEmpty()) {
+                append("\nCuplikan dokumen folder yang relevan:")
+                hits.forEach { h -> append("\n- [${h.doc} hal. ${h.page}] ").append(h.text.replace(Regex("\\s+"), " ").take(700)) }
+            }
+        }
+    }
+
     /** Mode rencana: agent menyusun rencana dulu, lalu pengguna menyetujui sebelum dijalankan. */
     fun togglePlanFirst() = local.update { it.copy(planFirst = !it.planFirst) }
 
@@ -486,7 +538,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val usable = history.filter { !it.isError }
         val recent = usable.drop(session.summarizedCount.coerceAtMost(usable.size))
         val runId = try {
-            val expanded = planWrap((container.skillStore.expand(input) ?: input) + uploadNote(attachments))
+            val expanded = folderWrap(session.id, input, planWrap((container.skillStore.expand(input) ?: input) + uploadNote(attachments)))
             container.remoteChat.start(session, agent, recent, expanded, local.value.deepThink)
         } catch (e: CancellationException) {
             local.update { it.copy(streaming = StreamingState()) }
@@ -699,6 +751,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             val session = local.value.sessionId?.let { chatRepo.getSession(it) }
                 ?: chatRepo.createSession(title, agent.id).also { s ->
                     local.update { it.copy(sessionId = s.id) }
+                    // Chat baru yang dimulai dari dalam folder langsung masuk folder itu.
+                    pendingFolderId?.let { container.folderStore.move(s.id, it) }
+                    pendingFolderId = null
                 }
             val history = chatRepo.getMessages(session.id)
             chatRepo.saveMessage(
@@ -757,6 +812,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             if (idx < 0 || all[idx].role != MessageRole.USER) return@launch
             val original = all[idx]
             val agent = state.value.selectedAgent ?: agentRepo.getDefault() ?: return@launch
+            saveVariant(sessionId, all, idx)
             val session = truncateFrom(chatRepo.getSession(sessionId) ?: return@launch, all, idx)
             chatRepo.saveMessage(
                 MessageEntity(
@@ -787,10 +843,22 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             if (userIdx < 0) return@launch
             val base = state.value.selectedAgent ?: agentRepo.getDefault() ?: return@launch
             val agent = if (routerGroupId != null) base.copy(routerGroupId = routerGroupId, lightRouterGroupId = null) else base
+            saveVariant(sessionId, all, userIdx)
             val session = truncateFrom(chatRepo.getSession(sessionId) ?: return@launch, all, userIdx + 1)
             val user = all[userIdx]
             runAgent(session, agent, all.take(userIdx), user.content, AttachmentJson.decode(user.attachmentsJson))
         }
+    }
+
+    /** Simpan jawaban lama untuk pesan pengguna ke-[userIdx] sebelum dibuat ulang (untuk ‹ 1/2 ›). */
+    private fun saveVariant(sessionId: String, all: List<MessageEntity>, userIdx: Int) {
+        val position = all.take(userIdx + 1).count { it.role == MessageRole.USER } - 1
+        val answer = all.drop(userIdx + 1).takeWhile { it.role != MessageRole.USER }.lastOrNull { it.role == MessageRole.ASSISTANT && !it.isError }
+            ?: return
+        container.answerVariants.add(
+            container.answerVariants.key(sessionId, position),
+            com.ninedroid.app.domain.agent.AnswerVariants.Variant(all[userIdx].content, answer.content, answer.model)
+        )
     }
 
     /** Salin percakapan sampai pesan ini ke sesi baru, lalu buka sesi tersebut. */
@@ -902,7 +970,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             val usable = history.filter { !it.isError }
             val recent = usable.drop(session.summarizedCount.coerceAtMost(usable.size))
             // "/skill teks" → instruksi skill + permintaan (yang tersimpan di chat tetap teks asli).
-            val expanded = planWrap((container.skillStore.expand(input) ?: input) + uploadNote(attachments))
+            val expanded = folderWrap(session.id, input, planWrap((container.skillStore.expand(input) ?: input) + uploadNote(attachments)))
             val result = withContext(ChatSessionScope(session.id) + UserAskScope(asker)) {
                 container.agentOrchestrator.run(
                     profile = agent,

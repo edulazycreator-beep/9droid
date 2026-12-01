@@ -128,6 +128,7 @@ import com.ninedroid.app.ui.theme.Radius
 import com.ninedroid.app.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -166,7 +167,10 @@ data class ChatActions(
     val onRetryLocal: () -> Unit = {},
     /** Kirim teks langsung (mis. umpan balik 👎 "perbaiki jawaban"). */
     val onSendText: (String) -> Unit = {},
-    val onTogglePlan: () -> Unit = {}
+    val onTogglePlan: () -> Unit = {},
+    val onNewChatInFolder: (String) -> Unit = {},
+    val onVoiceMode: () -> Unit = {},
+    val onShareLink: (String) -> Unit = {}
 )
 
 @Composable
@@ -183,10 +187,19 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         viewModel.addAttachments(uris)
     }
+    // Mode suara: dengar → kirim otomatis → jawaban dibacakan → dengar lagi, sampai dibatalkan.
+    var voiceMode by remember { mutableStateOf(false) }
+    var awaitingReply by remember { mutableStateOf(false) }
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
-            if (text.isNotBlank()) input = if (input.isBlank()) text else "$input $text"
+            if (voiceMode && text.isNotBlank()) {
+                viewModel.send(text)
+                awaitingReply = true
+            } else if (text.isNotBlank()) input = if (input.isBlank()) text else "$input $text"
+        } else if (voiceMode) {
+            voiceMode = false
+            scope.launch { snackbar.showSnackbar("Mode suara berhenti") }
         }
     }
     val exportDoc = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
@@ -216,6 +229,17 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
         } catch (e: ActivityNotFoundException) {
             scope.launch { snackbar.showSnackbar("Pengenalan suara tidak tersedia di perangkat ini") }
         }
+    }
+
+    // Jawaban selesai → bacakan; selesai dibacakan → dengarkan lagi.
+    LaunchedEffect(voiceMode, awaitingReply, state.streaming.active) {
+        if (!voiceMode || !awaitingReply || state.streaming.active) return@LaunchedEffect
+        val last = state.messages.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return@LaunchedEffect
+        awaitingReply = false
+        container.tts.speak(last.id, last.content)
+        kotlinx.coroutines.delay(400)
+        container.tts.speakingId.first { it == null }
+        if (voiceMode) startVoice()
     }
 
     LaunchedEffect(state.error) {
@@ -263,6 +287,23 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
             onRetryLocal = { viewModel.retryLast(forceLocal = true) },
             onSendText = { viewModel.send(it) },
             onTogglePlan = viewModel::togglePlanFirst,
+            onShareLink = { id ->
+                scope.launch {
+                    snackbar.showSnackbar("Membuat link…")
+                    runCatching { viewModel.shareLink(id) }.onSuccess { url ->
+                        context.startActivity(
+                            Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, url) }, "Bagikan link percakapan")
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }.onFailure { snackbar.showSnackbar("Gagal membuat link: ${it.message}") }
+                }
+            },
+            onVoiceMode = {
+                voiceMode = true
+                scope.launch { snackbar.showSnackbar("Mode suara: bicara, jawaban dibacakan. Batalkan pendengar untuk berhenti.") }
+                startVoice()
+            },
+            onNewChatInFolder = viewModel::newChatInFolder,
             onDeleteMessage = viewModel::deleteMessage,
             onNewChat = viewModel::newChat,
             onOpenSession = viewModel::openSession,
@@ -454,12 +495,43 @@ private fun HistorySheet(
 ) {
     val fmt = remember { SimpleDateFormat("d MMM, HH.mm", Locale("id", "ID")) }
     var query by remember { mutableStateOf(state.searchQuery) }
+    val folderStore = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container.folderStore
+    val folders by folderStore.folders.collectAsState()
+    val links by folderStore.links.collectAsState()
+    var folderFilter by remember { mutableStateOf<String?>(null) }
+    var editingFolder by remember { mutableStateOf<com.ninedroid.app.data.repository.FolderStore.Folder?>(null) }
+    editingFolder?.let { f ->
+        FolderEditor(f, onDismiss = { editingFolder = null }, onSaved = { folderFilter = it.id; editingFolder = null },
+            onDeleted = { folderFilter = null; editingFolder = null })
+    }
+    val activeFolder = folders.firstOrNull { it.id == folderFilter }
     Sheet(
         title = "Riwayat",
         subtitle = if (state.sessions.isEmpty()) "Belum ada percakapan" else "${state.sessions.size} percakapan",
         onDismiss = onDismiss,
-        footer = { PrimaryButton("Chat baru", onClick = onNewChat, icon = NineIcons.Plus, modifier = Modifier.fillMaxWidth()) }
+        footer = {
+            PrimaryButton(
+                if (activeFolder != null) "Chat baru di ${activeFolder.name}" else "Chat baru",
+                onClick = { if (activeFolder != null) { actions.onNewChatInFolder(activeFolder.id); onDismiss() } else onNewChat() },
+                icon = NineIcons.Plus, modifier = Modifier.fillMaxWidth()
+            )
+        }
     ) {
+        // Folder proyek: filter + buat/atur folder.
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            FolderChip("Semua", folderFilter == null) { folderFilter = null }
+            folders.forEach { f -> FolderChip("${f.emoji} ${f.name}", folderFilter == f.id) { folderFilter = f.id } }
+            FolderChip("＋ Folder", false) { editingFolder = com.ninedroid.app.data.repository.FolderStore.Folder("", "", "📁", "") }
+        }
+        if (activeFolder != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    activeFolder.instructions.ifBlank { "Belum ada instruksi folder." }.take(120),
+                    style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText, maxLines = 2, modifier = Modifier.weight(1f)
+                )
+                GhostButton("Atur", onClick = { editingFolder = activeFolder }, icon = NineIcons.Settings, color = NineColors.SecondaryText)
+            }
+        }
         if (state.sessions.isNotEmpty()) {
             SoftTextField(
                 value = query,
@@ -484,7 +556,7 @@ private fun HistorySheet(
                     PrimaryButton("Mulai chat baru", onClick = onNewChat, icon = NineIcons.Plus)
                 }
             }
-            state.filteredSessions.forEach { s ->
+            state.filteredSessions.filter { folderFilter == null || links[it.id] == folderFilter }.forEach { s ->
                 val agent = state.agents.firstOrNull { it.id == s.agentProfileId }
                 val selected = s.id == state.currentSession?.id
                 Box(
@@ -494,7 +566,8 @@ private fun HistorySheet(
                 ) {
                     ListRow(
                         title = s.title,
-                        subtitle = "${agent?.name ?: "Agent"} · ${fmt.format(Date(s.updatedAt))}",
+                        subtitle = (folders.firstOrNull { it.id == links[s.id] }?.let { "${it.emoji} ${it.name} · " } ?: "") +
+                            "${agent?.name ?: "Agent"} · ${fmt.format(Date(s.updatedAt))}",
                         leading = {
                             Box(
                                 Modifier
@@ -526,6 +599,24 @@ private fun SessionMenu(session: ChatSessionEntity?, actions: ChatActions, onVps
     var renaming by remember { mutableStateOf(false) }
     var title by remember(session?.id) { mutableStateOf(session?.title.orEmpty()) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var pickFolder by remember { mutableStateOf(false) }
+    if (pickFolder && session != null) {
+        val store = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container.folderStore
+        val folders by store.folders.collectAsState()
+        Dialog(onDismissRequest = { pickFolder = false; onDismiss() }) {
+            Column(Modifier.widthIn(max = 400.dp).background(NineColors.Elevated, Radius.Panel).padding(vertical = 14.dp)) {
+                Text("Pindahkan ke folder", style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText,
+                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
+                MenuRow(NineIcons.Close, "Tanpa folder") { store.move(session.id, null); pickFolder = false; onDismiss() }
+                folders.forEach { f -> MenuRow(NineIcons.Folder, "${f.emoji} ${f.name}") { store.move(session.id, f.id); pickFolder = false; onDismiss() } }
+                if (folders.isEmpty()) {
+                    Text("Belum ada folder. Buat di Riwayat → ＋ Folder.", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText,
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
+                }
+            }
+        }
+        return
+    }
     if (confirmDelete && session != null) {
         ConfirmDialog(
             title = "Hapus percakapan?",
@@ -577,7 +668,12 @@ private fun SessionMenu(session: ChatSessionEntity?, actions: ChatActions, onVps
                     onDismiss()
                 }
                 MenuRow(NineIcons.Edit, "Ganti judul") { renaming = true }
-                MenuRow(NineIcons.Share, "Ekspor ke Markdown") {
+                MenuRow(NineIcons.Folder, "Pindahkan ke folder…") { pickFolder = true }
+                MenuRow(NineIcons.Share, "Bagikan sebagai link (via VPS)") {
+                    actions.onShareLink(session.id)
+                    onDismiss()
+                }
+                MenuRow(NineIcons.File, "Ekspor ke Markdown") {
                     actions.onExportSession(session.id)
                     onDismiss()
                 }
@@ -773,7 +869,11 @@ private fun MessageList(state: ChatUiState, actions: ChatActions) {
                         speaking = state.speakingMessageId == msg.id,
                         busy = streaming.active,
                         routerGroups = state.routerGroups,
-                        actions = actions
+                        actions = actions,
+                        variantKey = state.currentSession?.let { s ->
+                            val pos = state.messages.takeWhile { it.id != msg.id }.count { it.role == MessageRole.USER } - 1
+                            if (pos >= 0) "${s.id}#$pos" else null
+                        }
                     )
                 }
             }
@@ -1195,9 +1295,17 @@ private fun AssistantMessage(
     speaking: Boolean,
     busy: Boolean,
     routerGroups: Map<String, String>,
-    actions: ChatActions
+    actions: ChatActions,
+    variantKey: String? = null
 ) {
     var menu by remember { mutableStateOf(false) }
+    // Versi jawaban sebelumnya (‹ 1/2 ›): hanya tampilan, riwayat untuk agent tetap jawaban terbaru.
+    val context = LocalContext.current
+    val variants = remember(variantKey, message.id) {
+        variantKey?.let { (context.applicationContext as com.ninedroid.app.NineDroidApplication).container.answerVariants.list(it) }.orEmpty()
+    }
+    var shown by remember(message.id, variants.size) { mutableIntStateOf(variants.size) }
+    val old = variants.getOrNull(shown)
     if (menu) AssistantMenu(message, isLast, routerGroups, actions, onDismiss = { menu = false })
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
@@ -1233,8 +1341,19 @@ private fun AssistantMessage(
                 }
             }
         } else {
-            val isPlan = message.content.contains(PLAN_MARKER)
-            SelectionContainer { MarkdownText(if (isPlan) message.content.replace(PLAN_MARKER, "").trimEnd() else message.content) }
+            if (variants.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconCircleButton(NineIcons.Back, "Versi sebelumnya", { if (shown > 0) shown-- }, size = 30.dp, iconSize = 14.dp, tint = NineColors.TertiaryText, enabled = shown > 0)
+                    Text("${shown + 1}/${variants.size + 1}", style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText)
+                    IconCircleButton(NineIcons.ChevronRight, "Versi berikutnya", { if (shown < variants.size) shown++ }, size = 30.dp, iconSize = 14.dp, tint = NineColors.TertiaryText, enabled = shown < variants.size)
+                    if (old != null) {
+                        Text(" · versi lama" + (old.model?.let { " · $it" } ?: ""), style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText, maxLines = 1)
+                    }
+                }
+            }
+            val body = old?.content ?: message.content
+            val isPlan = old == null && body.contains(PLAN_MARKER)
+            SelectionContainer { MarkdownText(body.replace(PLAN_MARKER, "").trimEnd()) }
             if (isPlan && isLast && !busy) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PrimaryButton("Jalankan rencana", icon = NineIcons.Send, onClick = {
@@ -1429,6 +1548,10 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                             plusMenu = false
                             actions.onAttach()
                         }
+                        MenuRow(NineIcons.Speaker, "Mode suara (ngobrol bolak-balik)") {
+                            plusMenu = false
+                            actions.onVoiceMode()
+                        }
                         MenuRow(NineIcons.Sliders, if (state.planFirst) "Rencanakan dulu: aktif" else "Rencanakan dulu (setujui sebelum dijalankan)") {
                             actions.onTogglePlan()
                             plusMenu = false
@@ -1564,3 +1687,64 @@ private fun ChatApprovalPreview() = ChatPreviewHost(
         )
     )
 )
+
+
+@Composable
+private fun FolderChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (selected) NineColors.InverseText else NineColors.SecondaryText,
+        maxLines = 1,
+        modifier = Modifier
+            .background(if (selected) NineColors.InverseGround else NineColors.Surface, Radius.Pill)
+            .pressable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    )
+}
+
+/** Atur folder proyek: nama, ikon, instruksi, dan dokumen yang selalu dipakai agent di folder ini. */
+@Composable
+private fun FolderEditor(
+    initial: com.ninedroid.app.data.repository.FolderStore.Folder,
+    onDismiss: () -> Unit,
+    onSaved: (com.ninedroid.app.data.repository.FolderStore.Folder) -> Unit,
+    onDeleted: () -> Unit
+) {
+    val store = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container.folderStore
+    var name by remember { mutableStateOf(initial.name) }
+    var emoji by remember { mutableStateOf(initial.emoji) }
+    var instr by remember { mutableStateOf(initial.instructions) }
+    val isNew = initial.id.isBlank()
+    Sheet(
+        title = if (isNew) "Folder baru" else initial.name,
+        subtitle = "Instruksi & dokumen folder otomatis dipakai agent di semua chat dalam folder ini.",
+        onDismiss = onDismiss,
+        footer = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                PrimaryButton("Simpan", enabled = name.isNotBlank(), onClick = {
+                    onSaved(store.upsert(initial.copy(name = name.trim(), emoji = emoji.ifBlank { "📁" }.take(4), instructions = instr.trim())))
+                })
+                if (!isNew) GhostButton("Hapus folder", icon = NineIcons.Trash, color = NineColors.TertiaryText, onClick = {
+                    store.delete(initial.id)
+                    onDeleted()
+                })
+            }
+        }
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            SoftTextField(value = emoji, onValueChange = { emoji = it }, label = "Ikon", modifier = Modifier.width(84.dp))
+            SoftTextField(value = name, onValueChange = { name = it }, label = "Nama folder", placeholder = "mis. Toko Online", modifier = Modifier.weight(1f))
+        }
+        SoftTextField(
+            value = instr, onValueChange = { instr = it }, label = "Instruksi folder",
+            placeholder = "mis. Repo: user/toko. Pakai gaya /web-minimal. Bahasa santai.", singleLine = false, minLines = 4, maxLines = 14
+        )
+        if (!isNew) {
+            Text("Dokumen folder", style = MaterialTheme.typography.titleSmall, color = NineColors.PrimaryText)
+            com.ninedroid.app.ui.screens.agents.KnowledgeSection(com.ninedroid.app.data.repository.FolderStore.knowledgeId(initial.id))
+        } else {
+            Text("Simpan dulu, lalu buka Atur untuk menambah dokumen.", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+        }
+    }
+}

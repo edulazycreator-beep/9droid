@@ -165,6 +165,8 @@ class AppContainer(context: Context) {
     val memoryStore: MemoryStore by lazy { MemoryStore(appContext) }
     val skillStore: SkillStore by lazy { SkillStore(appContext) }
     val canvasStore: CanvasStore by lazy { CanvasStore(appContext) }
+    val folderStore: com.ninedroid.app.data.repository.FolderStore by lazy { com.ninedroid.app.data.repository.FolderStore(appContext) }
+    val answerVariants: com.ninedroid.app.domain.agent.AnswerVariants by lazy { com.ninedroid.app.domain.agent.AnswerVariants(appContext) }
     val builtinAgents: BuiltinAgents by lazy { BuiltinAgents(appContext, agentRepository) }
     val runnerApi: RunnerApi by lazy { RunnerApi(okHttpClient, toolsRepository) }
     val vpsSync: com.ninedroid.app.domain.runner.VpsSync by lazy {

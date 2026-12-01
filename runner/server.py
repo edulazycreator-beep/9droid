@@ -2785,7 +2785,9 @@ class Handler(BaseHTTPRequestHandler):
                 target = safe_join(WS_DIR / ws_name(ws), rel)
             except ValueError:
                 return self._send(403, b"forbidden")
-            return self._file(target, attachment=True)
+            # Chat yang dibagikan (_share) & ?lihat=1 ditampilkan di browser, bukan diunduh.
+            inline = ws_name(ws) == "share" or "lihat=1" in (urllib.parse.urlparse(self.path).query or "")
+            return self._file(target, attachment=not inline)
         m = re.match(r"^/p/([a-z0-9-]+)(/.*)?$", path)
         if m:
             name, rest = m.group(1), m.group(2)
