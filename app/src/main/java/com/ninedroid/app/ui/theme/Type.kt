@@ -72,7 +72,7 @@ val NineTypography = Typography(
 fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 /** Gaya kode monospace. */
-val CodeStyle = TextStyle(
+val CodeStyle get() = TextStyle(
     fontFamily = FontFamily.Monospace,
     fontSize = 13.sp,
     lineHeight = 20.sp,

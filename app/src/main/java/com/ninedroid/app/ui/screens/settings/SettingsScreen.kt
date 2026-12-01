@@ -362,6 +362,17 @@ fun SettingsScreen(
 
             SectionHeader("Suara & tampilan", Modifier.padding(top = 28.dp).then(anchor("Suara & tampilan")))
             Group {
+                Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Tema", style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
+                    val repo = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container.settingsRepository
+                    PillSegmented(
+                        options = listOf("dark", "light", "system"),
+                        selected = settings.theme,
+                        onSelect = { t -> repo.update { it.copy(theme = t) } },
+                        label = { when (it) { "dark" -> "Gelap"; "light" -> "Terang"; else -> "Ikuti sistem" } }
+                    )
+                }
+                Divider(inset = 18.dp)
                 SwitchRow(
                     title = "Bacakan balasan otomatis",
                     subtitle = "Gunakan text-to-speech perangkat setelah agent selesai menjawab",
@@ -535,6 +546,7 @@ private val SETTINGS_INDEX = listOf(
     Triple("Backup ke GitHub", "Backup ke GitHub", true),
     Triple("Suara (bicara & dengarkan)", "Suara & tampilan", true),
     Triple("Tampilan", "Suara & tampilan", true),
+    Triple("Tema terang / gelap", "Suara & tampilan", true),
     Triple("Ekspor / impor data", "Data", true),
     Triple("Hapus semua chat", "Data", true),
     Triple("Hapus log routing", "Data", true),

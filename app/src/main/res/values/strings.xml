@@ -3,6 +3,10 @@
     <string name="app_name">9droid</string>
     <string name="tile_label">Chat 9droid</string>
     <string name="widget_hint">Tanya 9droid…</string>
+    <string name="vps_widget_title">🖥️ VPS 9droid</string>
+    <string name="vps_widget_empty">Belum ada data — buka 9droid sekali</string>
+    <string name="vps_widget_description">Status VPS: tugas berjalan, RAM, dan disk</string>
+    <string name="vps_widget_label">Status VPS</string>
     <string name="widget_description">Mulai chat atau bicara ke agent 9droid dari layar utama</string>
     <string name="mic_description">Bicara ke agent</string>
 </resources>

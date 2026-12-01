@@ -64,3 +64,38 @@ class QuickChatWidget : AppWidgetProvider() {
         }
     }
 }
+
+
+/**
+ * Widget status VPS: tugas berjalan, RAM & disk. Diperbarui oleh pemeriksa latar (±15 menit)
+ * dan saat aplikasi ditutup — hanya bila widget ini dipasang (hemat kuota tunnel).
+ */
+class VpsStatusWidget : AppWidgetProvider() {
+
+    override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) = render(context)
+
+    companion object {
+        private const val PREFS = "ninedroid_vps_widget"
+
+        fun installed(context: Context): Boolean = AppWidgetManager.getInstance(context)
+            .getAppWidgetIds(android.content.ComponentName(context, VpsStatusWidget::class.java)).isNotEmpty()
+
+        fun save(context: Context, title: String, detail: String) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("title", title).putString("detail", detail).apply()
+            render(context)
+        }
+
+        fun render(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(android.content.ComponentName(context, VpsStatusWidget::class.java))
+            if (ids.isEmpty()) return
+            val views = RemoteViews(context.packageName, R.layout.widget_vps_status).apply {
+                prefs.getString("title", null)?.let { setTextViewText(R.id.vps_title, it) }
+                prefs.getString("detail", null)?.let { setTextViewText(R.id.vps_detail, it) }
+                setOnClickPendingIntent(R.id.vps_root, launchPending(context, MainActivity.ACTION_NEW_CHAT, 42))
+            }
+            ids.forEach { manager.updateAppWidget(it, views) }
+        }
+    }
+}

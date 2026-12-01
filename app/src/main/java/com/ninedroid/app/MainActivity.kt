@@ -71,7 +71,10 @@ class MainActivity : ComponentActivity() {
     private fun syncVps(minGapMs: Long) {
         val container = (application as NineDroidApplication).container
         if (System.currentTimeMillis() - container.vpsSync.lastSync < minGapMs) return
-        container.appScope.launch { runCatching { container.vpsSync.sync() } }
+        container.appScope.launch {
+            runCatching { container.vpsSync.sync() }
+            runCatching { com.ninedroid.app.domain.runner.refreshVpsWidget(applicationContext, container.runnerApi) }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

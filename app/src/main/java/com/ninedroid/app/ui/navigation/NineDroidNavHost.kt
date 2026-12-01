@@ -105,6 +105,9 @@ fun NineDroidNavHost() {
                 .fillMaxSize()
                 .background(NineColors.PageGround)
         )
+        !settings.onboardingDone && !settings.introSeen -> com.ninedroid.app.ui.screens.onboarding.IntroScreen(
+            onDone = { container.settingsRepository.update { it.copy(introSeen = true) } }
+        )
         !settings.onboardingDone -> {
             val vm: OnboardingViewModel = viewModel { OnboardingViewModel(container) }
             OnboardingRoute(vm, onFinish = {})

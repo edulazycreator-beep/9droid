@@ -170,6 +170,34 @@ class VpsTaskWorker(appContext: Context, params: WorkerParameters) : CoroutineWo
         runCatching { container.vpsTasks.sync() }
         runCatching { container.remoteChat.syncPending() }
         runCatching { container.vpsSync.sync() }
+        runCatching { refreshVpsWidget(applicationContext, container.runnerApi) }
         return Result.success()
     }
+}
+
+
+/** Perbarui widget "Status VPS" (hanya bila dipasang di layar utama). */
+suspend fun refreshVpsWidget(context: Context, api: RunnerApi) {
+    if (!com.ninedroid.app.system.VpsStatusWidget.installed(context)) return
+    if (api.conn() == null) {
+        com.ninedroid.app.system.VpsStatusWidget.save(context, "🖥️ VPS belum tersambung", "Sambungkan di Pengaturan → VPS Runner")
+        return
+    }
+    val info = runCatching { api.info() }.getOrNull()
+    if (info == null) {
+        com.ninedroid.app.system.VpsStatusWidget.save(context, "🔴 VPS tidak terjangkau", "Cek tunnel: 9runner status")
+        return
+    }
+    val running = runCatching { api.tasks().objs("tasks").count { it.str("status") == "running" } }.getOrDefault(0)
+    val mem = info.obj("mem")
+    val total = mem?.long("total") ?: 0L
+    val ram = if (total > 0) ((total - (mem?.long("available") ?: 0L)) * 100 / total) else 0
+    val disk = info.obj("disk")
+    val free = (disk?.long("free") ?: 0L) / 1_073_741_824
+    val time = java.text.SimpleDateFormat("HH.mm", java.util.Locale("id", "ID")).format(java.util.Date())
+    com.ninedroid.app.system.VpsStatusWidget.save(
+        context,
+        if (running > 0) "🟢 VPS · $running tugas berjalan" else "🟢 VPS online",
+        "RAM $ram% · disk kosong $free GB · $time"
+    )
 }

@@ -91,6 +91,17 @@
         </service>
 
         <receiver
+            android:name=".system.VpsStatusWidget"
+            android:exported="true"
+            android:label="@string/vps_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_vps_status_info" />
+        </receiver>
+        <receiver
             android:name=".system.QuickChatWidget"
             android:exported="true"
             android:label="@string/tile_label">

@@ -328,12 +328,12 @@ object InlineMarkdown {
 // =====================================================================
 
 object SyntaxHighlighter {
-    private val keywordColor = SyntaxColors.Keyword
-    private val stringColor = SyntaxColors.String
-    private val commentColor = SyntaxColors.Comment
-    private val numberColor = SyntaxColors.Number
-    private val functionColor = SyntaxColors.Function
-    private val typeColor = SyntaxColors.Type
+    private val keywordColor get() = SyntaxColors.Keyword
+    private val stringColor get() = SyntaxColors.String
+    private val commentColor get() = SyntaxColors.Comment
+    private val numberColor get() = SyntaxColors.Number
+    private val functionColor get() = SyntaxColors.Function
+    private val typeColor get() = SyntaxColors.Type
 
     private val keywords = setOf(
         // umum

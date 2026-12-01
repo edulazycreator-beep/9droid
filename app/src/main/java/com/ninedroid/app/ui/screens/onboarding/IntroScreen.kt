@@ -1,0 +1,124 @@
+package com.ninedroid.app.ui.screens.onboarding
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
+import com.ninedroid.app.ui.components.AmbientGlowBox
+import com.ninedroid.app.ui.components.GhostButton
+import com.ninedroid.app.ui.components.PrimaryButton
+import com.ninedroid.app.ui.theme.NineColors
+import com.ninedroid.app.ui.theme.NineIcons
+import com.ninedroid.app.ui.theme.NineSpacing
+import com.ninedroid.app.ui.theme.Radius
+
+/** Pengenalan singkat 3 layar untuk pengguna baru, sebelum pengaturan awal. */
+@Composable
+fun IntroScreen(onDone: () -> Unit) {
+    data class Page(val emoji: String, val title: String, val body: String, val points: List<String>)
+    val pages = remember {
+        listOf(
+            Page(
+                "💬", "Satu agent, banyak kemampuan",
+                "Ngobrol seperti biasa — agent bisa mencari di web, membaca dokumen, menulis kode, dan membuat gambar.",
+                listOf("Ketik / untuk skill siap pakai", "＋ untuk lampiran, mode rencana & suara", "Semua key API-mu dipakai bergantian otomatis")
+            ),
+            Page(
+                "📁", "Hasil kerja tersimpan rapi",
+                "Aplikasi Android, website, dan gambar buatan agent muncul di tab Proyek — siap dipasang, dibuka, atau dilanjutkan.",
+                listOf("Pasang APK langsung dari HP", "Riwayat versi & tombol perbaiki build", "Folder proyek untuk chat yang berkaitan")
+            ),
+            Page(
+                "🖥️", "Kerja tetap jalan di VPS",
+                "Sambungkan VPS (opsional) agar agent punya komputer sendiri: build lebih cepat dan tetap bekerja walau HP ditutup.",
+                listOf("Notifikasi instan saat selesai", "Sinkron & backup chat antar-HP", "Bisa diatur nanti di Pengaturan")
+            )
+        )
+    }
+    var index by remember { mutableIntStateOf(0) }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(NineColors.PageGround)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.End) {
+            GhostButton("Lewati", onClick = onDone, color = NineColors.TertiaryText)
+        }
+        AnimatedContent(
+            targetState = index,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            modifier = Modifier.weight(1f),
+            label = "intro"
+        ) { i ->
+            val p = pages[i]
+            AmbientGlowBox(Modifier.fillMaxSize(), intensity = 0.18f, spread = 0.9f, bias = Offset(0.85f, 0.15f)) {
+                Column(
+                    Modifier.fillMaxSize().padding(horizontal = NineSpacing.ScreenHWide),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Box(Modifier.size(72.dp).background(NineColors.Surface, Radius.Panel), contentAlignment = Alignment.Center) {
+                        Text(p.emoji, style = MaterialTheme.typography.headlineLarge)
+                    }
+                    Spacer(Modifier.height(28.dp))
+                    Text(p.title, style = MaterialTheme.typography.displaySmall, color = NineColors.PrimaryText)
+                    Spacer(Modifier.height(12.dp))
+                    Text(p.body, style = MaterialTheme.typography.bodyLarge, color = NineColors.TertiaryText)
+                    Spacer(Modifier.height(24.dp))
+                    p.points.forEach { pt ->
+                        Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(6.dp).background(NineColors.PrimaryText, Radius.Pill))
+                            Spacer(Modifier.width(12.dp))
+                            Text(pt, style = MaterialTheme.typography.bodyMedium, color = NineColors.SecondaryText)
+                        }
+                    }
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = NineSpacing.ScreenHWide, vertical = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            pages.indices.forEach { i ->
+                Box(
+                    Modifier
+                        .padding(end = 6.dp)
+                        .size(width = if (i == index) 22.dp else 7.dp, height = 7.dp)
+                        .background(if (i == index) NineColors.PrimaryText else NineColors.FaintText, Radius.Pill)
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            PrimaryButton(
+                if (index < pages.lastIndex) "Lanjut" else "Mulai",
+                icon = NineIcons.ChevronRight,
+                onClick = { if (index < pages.lastIndex) index++ else onDone() }
+            )
+        }
+    }
+}
