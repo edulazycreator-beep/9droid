@@ -27,7 +27,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -1129,6 +1129,9 @@ Workspace default: {ws}. File unggahan pengguna ada di /uploads.
 Akhiri dengan laporan ringkas dalam bahasa pengguna: apa yang dikerjakan, hasil, dan link (file_link/preview/APK)."""
 
 
+LLM_UA = "okhttp/4.12.0"
+
+
 def call_llm(endpoints: list, messages: list, tools: list, temperature: float = 0.3, deep=False, cancel=None) -> dict:
     last = "tidak ada endpoint model"
     for ep in endpoints:
@@ -1147,7 +1150,9 @@ def call_llm(endpoints: list, messages: list, tools: list, temperature: float = 
             body.pop("temperature", None)
         if deep and "openrouter.ai" in base:
             body["reasoning"] = {"effort": "high"}
-        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {ep.get('api_key', '')}"}
+        # User-Agent bawaan Python ("Python-urllib") sering diblokir Cloudflare (error 1010) — pakai UA klien HP.
+        headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": LLM_UA,
+                   "Authorization": f"Bearer {ep.get('api_key', '')}"}
         if "anthropic.com" in base:
             headers["x-api-key"] = ep.get("api_key", "")
         headers.update(ep.get("headers") or {})
@@ -1342,7 +1347,8 @@ def tool_generate_image(a, run=None):
         body = {"model": ep["model"], "prompt": prompt, "n": 1, "size": size}
         if "dall-e" in ep["model"]:
             body["response_format"] = "b64_json"
-        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {ep.get('api_key', '')}"}
+        headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": LLM_UA,
+                   "Authorization": f"Bearer {ep.get('api_key', '')}"}
         headers.update(ep.get("headers") or {})
         try:
             req = urllib.request.Request(base + "/images/generations", data=json.dumps(body).encode(), headers=headers, method="POST")
