@@ -73,7 +73,7 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun RouterDashboardRoute(viewModel: RouterDashboardViewModel, onOpenKeyPool: () -> Unit) {
+fun RouterDashboardRoute(viewModel: RouterDashboardViewModel, onOpenKeyPool: () -> Unit, onBack: (() -> Unit)? = null) {
     val state by viewModel.state.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -98,6 +98,7 @@ fun RouterDashboardRoute(viewModel: RouterDashboardViewModel, onOpenKeyPool: () 
         onOpenKeyPool = onOpenKeyPool,
         onClearLogs = viewModel::clearLogs,
         onResetStats = viewModel::resetStats,
+        onBack = onBack,
         snackbar = snackbar
     )
 }
@@ -112,7 +113,8 @@ fun RouterDashboardScreen(
     onOpenKeyPool: () -> Unit,
     onClearLogs: () -> Unit,
     onResetStats: () -> Unit,
-    snackbar: SnackbarHostState = remember { SnackbarHostState() }
+    snackbar: SnackbarHostState = remember { SnackbarHostState() },
+    onBack: (() -> Unit)? = null
 ) {
     var confirmReset by remember { mutableStateOf(false) }
     var expandedKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -128,8 +130,9 @@ fun RouterDashboardScreen(
         ) {
             item {
                 ScreenHeader(
-                    title = "Router",
-                    subtitle = "${state.groups.size} group · ${state.rows.size} key",
+                    title = "Grup model",
+                    subtitle = "${state.groups.size} grup · ${state.rows.size} key",
+                    leading = onBack?.let { back -> { IconCircleButton(NineIcons.Back, "Kembali", back) } },
                     actions = {
                         IconCircleButton(NineIcons.Refresh, "Reset statistik", { confirmReset = true })
                         IconCircleButton(NineIcons.Key, "Kelola key", onOpenKeyPool)

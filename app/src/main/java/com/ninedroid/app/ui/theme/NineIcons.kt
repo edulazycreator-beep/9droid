@@ -274,6 +274,23 @@ object NineIcons {
         }
     }
 
+    val Folder: ImageVector by lazy {
+        icon("Folder") {
+            moveTo(3f, 7f)
+            lineTo(3f, 18f)
+            curveTo(3f, 19.1f, 3.9f, 20f, 5f, 20f)
+            lineTo(19f, 20f)
+            curveTo(20.1f, 20f, 21f, 19.1f, 21f, 18f)
+            lineTo(21f, 9f)
+            curveTo(21f, 7.9f, 20.1f, 7f, 19f, 7f)
+            lineTo(12f, 7f)
+            lineTo(10f, 4.5f)
+            lineTo(5f, 4.5f)
+            curveTo(3.9f, 4.5f, 3f, 5.4f, 3f, 6.5f)
+            close()
+        }
+    }
+
     val Eye: ImageVector by lazy {
         icon("Eye") {
             moveTo(2.5f, 12f)

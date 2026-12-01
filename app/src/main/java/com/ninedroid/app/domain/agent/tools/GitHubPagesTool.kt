@@ -26,7 +26,8 @@ import java.util.concurrent.TimeUnit
  */
 class GitHubPagesTool(
     baseClient: OkHttpClient,
-    private val toolsRepo: ToolsRepository
+    private val toolsRepo: ToolsRepository,
+    private val projects: com.ninedroid.app.data.repository.ProjectsRepository? = null
 ) : AgentTool {
 
     private val client = baseClient.newBuilder()
@@ -77,6 +78,7 @@ class GitHubPagesTool(
         val existing = call(token, "GET", "/repos/$owner/$repo/pages")
         if (existing.code == 200) {
             val url = existing.json().str("html_url") ?: defaultUrl(owner, repo)
+            projects?.record("$owner/$repo", type = "web", siteUrl = url)
             return@withContext "GitHub Pages sudah aktif untuk $owner/$repo.\nURL: $url\n" +
                 "Setiap push ke branch sumber akan memperbarui website dalam 1–2 menit."
         }
@@ -91,10 +93,14 @@ class GitHubPagesTool(
         when (created.code) {
             201, 200 -> {
                 val url = created.json().str("html_url") ?: defaultUrl(owner, repo)
+                projects?.record("$owner/$repo", type = "web", siteUrl = url)
                 "GitHub Pages berhasil diaktifkan untuk $owner/$repo (branch $branch, folder $path).\n" +
                     "URL: $url\nBuild pertama butuh sekitar 1–2 menit sebelum website bisa dibuka."
             }
-            409 -> "GitHub Pages sudah aktif untuk $owner/$repo.\nURL: ${defaultUrl(owner, repo)}"
+            409 -> {
+                projects?.record("$owner/$repo", type = "web", siteUrl = defaultUrl(owner, repo))
+                "GitHub Pages sudah aktif untuk $owner/$repo.\nURL: ${defaultUrl(owner, repo)}"
+            }
             401 -> throw IOException("Token GitHub ditolak (401). Token mungkin salah atau kedaluwarsa.")
             403 -> throw IOException(
                 "Akses ditolak (403). Tambahkan izin 'Pages: Read and write' (dan 'Administration: Read and write' " +

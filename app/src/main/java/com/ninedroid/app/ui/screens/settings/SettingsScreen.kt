@@ -59,7 +59,12 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun SettingsRoute(viewModel: SettingsViewModel) {
+fun SettingsRoute(
+    viewModel: SettingsViewModel,
+    onOpenRouter: () -> Unit = {},
+    onOpenKeys: () -> Unit = {},
+    onOpenProjects: () -> Unit = {}
+) {
     val settings by viewModel.settings.collectAsState()
     val message by viewModel.message.collectAsState()
     val busy by viewModel.busy.collectAsState()
@@ -117,7 +122,9 @@ fun SettingsRoute(viewModel: SettingsViewModel) {
             onBackupNow = viewModel::backupToGitHub,
             onRestore = viewModel::restoreFromGitHub,
             onToolOutputChange = viewModel::setToolOutputK,
-            onClearScopes = viewModel::clearAllowedScopes
+            onClearScopes = viewModel::clearAllowedScopes,
+            onOpenKeys = onOpenKeys,
+            onOpenRouter = onOpenRouter
         )
     )
 }
@@ -134,7 +141,9 @@ data class SettingsExtraActions(
     val onBackupNow: () -> Unit = {},
     val onRestore: () -> Unit = {},
     val onToolOutputChange: (Int) -> Unit = {},
-    val onClearScopes: () -> Unit = {}
+    val onClearScopes: () -> Unit = {},
+    val onOpenKeys: () -> Unit = {},
+    val onOpenRouter: () -> Unit = {}
 )
 
 @Composable
@@ -154,10 +163,6 @@ fun SettingsScreen(
     extra: SettingsExtraActions = SettingsExtraActions()
 ) {
     var confirm by remember { mutableStateOf<Triple<String, String, () -> Unit>?>(null) }
-    var showProjects by remember { mutableStateOf(false) }
-    var showGallery by remember { mutableStateOf(false) }
-    if (showProjects) ProjectsDialog(onDismiss = { showProjects = false })
-    if (showGallery) GalleryDialog(onDismiss = { showGallery = false })
 
     Box(
         Modifier
@@ -170,39 +175,22 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 40.dp)
         ) {
-            ScreenHeader(title = "Settings", subtitle = "9droid ${BuildConfig.VERSION_NAME}")
+            ScreenHeader(title = "Pengaturan", subtitle = "9droid ${BuildConfig.VERSION_NAME}")
 
-            SectionHeader("Agent", Modifier.padding(top = 28.dp))
+            SectionHeader("Model & API key", Modifier.padding(top = 28.dp))
             Group {
-                StepperRow(
-                    "Batas iterasi", "Berlaku untuk semua agent",
-                    settings.maxAgentIterations.toFloat(), { onMaxIterationsChange(it.toInt()) }, 1f..50f, 1f,
-                    horizontalPadding = 18.dp
-                )
-                Divider(inset = 18.dp)
-                StepperRow(
-                    "Batas hasil tool", "Isi file/halaman yang dibaca agent. Lebih besar = lebih lengkap, tapi lebih boros token",
-                    settings.toolOutputK.toFloat(), { extra.onToolOutputChange(it.toInt()) }, 8f..128f, 8f,
-                    format = { "${it.toInt()}k karakter" }, horizontalPadding = 18.dp
-                )
-                Divider(inset = 18.dp)
-                StepperRow(
-                    "Timeout stream", "Tunggu respons model",
-                    settings.requestTimeoutSec.toFloat(), { onTimeoutChange(it.toInt()) }, 15f..600f, 15f,
-                    format = { "${it.toInt()}s" }, horizontalPadding = 18.dp
-                )
+                ActionRow(NineIcons.Key, "API key & provider", "Tambah key, pilih model, harga & budget", false, extra.onOpenKeys)
+                Divider(inset = 68.dp)
+                ActionRow(NineIcons.Router, "Grup model & statistik", "Strategi router, biaya, log & kesehatan key", false, extra.onOpenRouter)
                 Divider(inset = 18.dp)
                 SwitchRow(
-                    title = "Info rute di balasan",
-                    subtitle = "Provider dan alias key",
-                    checked = settings.showRouteBadge,
-                    onCheckedChange = onShowBadgeChange,
+                    title = "Fallback lintas provider",
+                    subtitle = "Bila semua key grup gagal (server sibuk, limit, kuota), coba key dari provider lain",
+                    checked = settings.crossProviderFallback,
+                    onCheckedChange = extra.onCrossProviderChange,
                     horizontalPadding = 18.dp
                 )
-            }
-
-            SectionHeader("Router & notifikasi", Modifier.padding(top = 28.dp))
-            Group {
+                Divider(inset = 18.dp)
                 Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Health check otomatis", style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
                     Text(
@@ -224,59 +212,17 @@ fun SettingsScreen(
                         }
                     )
                 }
-                Divider(inset = 18.dp)
-                SwitchRow(
-                    title = "Fallback lintas provider",
-                    subtitle = "Bila semua key grup gagal (server sibuk, limit, kuota), coba key dari provider lain",
-                    checked = settings.crossProviderFallback,
-                    onCheckedChange = extra.onCrossProviderChange,
-                    horizontalPadding = 18.dp
-                )
-                Divider(inset = 18.dp)
-                SwitchRow(
-                    title = "Notifikasi key error",
-                    subtitle = "Saat key gagal autentikasi, kuota habis, atau health check gagal",
-                    checked = settings.notifyKeyErrors,
-                    onCheckedChange = extra.onNotifyChange,
-                    horizontalPadding = 18.dp
-                )
             }
 
-            SectionHeader("Suara", Modifier.padding(top = 28.dp))
+            SectionHeader("Integrasi", Modifier.padding(top = 28.dp))
             Group {
-                SwitchRow(
-                    title = "Bacakan balasan otomatis",
-                    subtitle = "Gunakan text-to-speech perangkat setelah agent selesai menjawab",
-                    checked = settings.ttsAutoRead,
-                    onCheckedChange = extra.onTtsAutoChange,
-                    leading = { IconBadge(NineIcons.Speaker) },
+                ListRow(
+                    title = "GitHub & server lain",
+                    subtitle = "Hubungkan di tab Agent → Server MCP (GitHub, Notion, dll.). Dipakai untuk membuat aplikasi & website.",
+                    subtitleMaxLines = 3,
+                    leading = { IconBadge(NineIcons.Agents) },
                     horizontalPadding = 18.dp
                 )
-            }
-
-            SectionHeader("Konfigurasi", Modifier.padding(top = 28.dp))
-            Group {
-                ActionRow(NineIcons.Upload, "Ekspor ke .json", if (includeSecrets) "Termasuk API key" else "Tanpa API key", busy, onExport)
-                Divider(inset = 68.dp)
-                ActionRow(NineIcons.Download, "Impor dari .json", "Provider, group & agent", false, onImport)
-                Divider(inset = 68.dp)
-                SwitchRow(
-                    title = "Sertakan API key",
-                    subtitle = if (includeSecrets) "File berisi key dalam teks biasa" else "Aman untuk dibagikan",
-                    checked = includeSecrets,
-                    onCheckedChange = onIncludeSecretsChange,
-                    leading = { IconBadge(NineIcons.Key) },
-                    horizontalPadding = 18.dp
-                )
-            }
-
-            SectionHeader("Pustaka", Modifier.padding(top = 28.dp))
-            Group {
-                ActionRow(NineIcons.Agents, "Proyek Android", "Repo buatan agent, status build & pasang APK", false) {
-                    showProjects = true
-                }
-                Divider(inset = 68.dp)
-                ActionRow(NineIcons.Eye, "Galeri gambar", "Semua gambar hasil generate", false) { showGallery = true }
                 Divider(inset = 68.dp)
                 ActionRow(
                     NineIcons.Shield, "Izin tersimpan",
@@ -293,8 +239,7 @@ fun SettingsScreen(
                     }
                 }
             }
-
-            SectionHeader("Backup GitHub", Modifier.padding(top = 28.dp))
+            SectionHeader("Backup ke GitHub", Modifier.padding(top = 28.dp))
             Group {
                 var repoName by remember(settings.backupRepo) { mutableStateOf(settings.backupRepo) }
                 Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -342,8 +287,50 @@ fun SettingsScreen(
                 )
             }
 
-            SectionHeader("Keamanan", Modifier.padding(top = 28.dp))
+
+            SectionHeader("Suara & tampilan", Modifier.padding(top = 28.dp))
             Group {
+                SwitchRow(
+                    title = "Bacakan balasan otomatis",
+                    subtitle = "Gunakan text-to-speech perangkat setelah agent selesai menjawab",
+                    checked = settings.ttsAutoRead,
+                    onCheckedChange = extra.onTtsAutoChange,
+                    leading = { IconBadge(NineIcons.Speaker) },
+                    horizontalPadding = 18.dp
+                )
+                Divider(inset = 18.dp)
+                SwitchRow(
+                    title = "Info rute di balasan",
+                    subtitle = "Provider dan alias key",
+                    checked = settings.showRouteBadge,
+                    onCheckedChange = onShowBadgeChange,
+                    horizontalPadding = 18.dp
+                )
+            }
+
+            SectionHeader("Data", Modifier.padding(top = 28.dp))
+            Group {
+                ActionRow(NineIcons.Upload, "Ekspor ke .json", if (includeSecrets) "Termasuk API key" else "Tanpa API key", busy, onExport)
+                Divider(inset = 68.dp)
+                ActionRow(NineIcons.Download, "Impor dari .json", "Provider, group & agent", false, onImport)
+                Divider(inset = 68.dp)
+                SwitchRow(
+                    title = "Sertakan API key",
+                    subtitle = if (includeSecrets) "File berisi key dalam teks biasa" else "Aman untuk dibagikan",
+                    checked = includeSecrets,
+                    onCheckedChange = onIncludeSecretsChange,
+                    leading = { IconBadge(NineIcons.Key) },
+                    horizontalPadding = 18.dp
+                )
+                Divider(inset = 68.dp)
+                ActionRow(NineIcons.Chat, "Hapus riwayat chat", null, false) {
+                    confirm = Triple("Hapus riwayat chat?", "Semua percakapan dihapus permanen.", onClearChats)
+                }
+                Divider(inset = 68.dp)
+                ActionRow(NineIcons.Pulse, "Hapus log routing", null, false) {
+                    confirm = Triple("Hapus log routing?", "Riwayat fallback dan health check dihapus.", onClearLogs)
+                }
+                Divider(inset = 68.dp)
                 ListRow(
                     title = "Android Keystore",
                     subtitle = "API key dienkripsi AES-256-GCM dengan master key di hardware. Database hanya menyimpan versi tersamar, dan cloud backup dimatikan.",
@@ -353,20 +340,35 @@ fun SettingsScreen(
                 )
             }
 
-            SectionHeader("Data", Modifier.padding(top = 28.dp))
+            SectionHeader("Lanjutan", Modifier.padding(top = 28.dp))
             Group {
-                ActionRow(NineIcons.Chat, "Hapus riwayat chat", null, false) {
-                    confirm = Triple("Hapus riwayat chat?", "Semua percakapan dihapus permanen.", onClearChats)
-                }
+                StepperRow(
+                    "Batas iterasi", "Berlaku untuk semua agent",
+                    settings.maxAgentIterations.toFloat(), { onMaxIterationsChange(it.toInt()) }, 1f..50f, 1f,
+                    horizontalPadding = 18.dp
+                )
+                Divider(inset = 18.dp)
+                StepperRow(
+                    "Batas hasil tool", "Isi file/halaman yang dibaca agent. Lebih besar = lebih lengkap, tapi lebih boros token",
+                    settings.toolOutputK.toFloat(), { extra.onToolOutputChange(it.toInt()) }, 8f..128f, 8f,
+                    format = { "${it.toInt()}k karakter" }, horizontalPadding = 18.dp
+                )
+                Divider(inset = 18.dp)
+                StepperRow(
+                    "Timeout stream", "Tunggu respons model",
+                    settings.requestTimeoutSec.toFloat(), { onTimeoutChange(it.toInt()) }, 15f..600f, 15f,
+                    format = { "${it.toInt()}s" }, horizontalPadding = 18.dp
+                )
+                Divider(inset = 18.dp)
+                SwitchRow(
+                    title = "Notifikasi key error",
+                    subtitle = "Saat key gagal autentikasi, kuota habis, atau health check gagal",
+                    checked = settings.notifyKeyErrors,
+                    onCheckedChange = extra.onNotifyChange,
+                    horizontalPadding = 18.dp
+                )
                 Divider(inset = 68.dp)
-                ActionRow(NineIcons.Pulse, "Hapus log routing", null, false) {
-                    confirm = Triple("Hapus log routing?", "Riwayat fallback dan health check dihapus.", onClearLogs)
-                }
-            }
-
-            SectionHeader("Bantuan", Modifier.padding(top = 28.dp))
-            Group {
-                ActionRow(NineIcons.Agents, "Ulangi panduan awal", "Tampilkan lagi onboarding 3 langkah", false, extra.onReplayOnboarding)
+                ActionRow(NineIcons.Agents, "Ulangi panduan awal", "API key → GitHub → pilih tujuan", false, extra.onReplayOnboarding)
             }
 
             Text(

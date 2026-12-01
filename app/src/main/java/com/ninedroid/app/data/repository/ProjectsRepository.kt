@@ -9,7 +9,15 @@ import kotlinx.serialization.json.Json
 class ProjectsRepository(context: Context) {
 
     @Serializable
-    data class Project(val repo: String, val appName: String = "", val packageName: String = "", val createdAt: Long = 0L)
+    data class Project(
+        val repo: String,
+        val appName: String = "",
+        val packageName: String = "",
+        val createdAt: Long = 0L,
+        /** "android", "web", atau "" (belum diketahui). */
+        val type: String = "",
+        val siteUrl: String = ""
+    )
 
     private val prefs = context.getSharedPreferences("ninedroid_projects", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -20,14 +28,19 @@ class ProjectsRepository(context: Context) {
     }.getOrDefault(emptyList()).sortedByDescending { it.createdAt }
 
     @Synchronized
-    fun record(repo: String, appName: String = "", packageName: String = "") {
+    fun record(repo: String, appName: String = "", packageName: String = "", type: String = "", siteUrl: String = "") {
         val list = all().toMutableList()
         val idx = list.indexOfFirst { it.repo.equals(repo, true) }
         if (idx >= 0) {
             val p = list[idx]
-            list[idx] = p.copy(appName = appName.ifBlank { p.appName }, packageName = packageName.ifBlank { p.packageName })
+            list[idx] = p.copy(
+                appName = appName.ifBlank { p.appName },
+                packageName = packageName.ifBlank { p.packageName },
+                type = type.ifBlank { p.type },
+                siteUrl = siteUrl.ifBlank { p.siteUrl }
+            )
         } else {
-            list += Project(repo, appName, packageName, System.currentTimeMillis())
+            list += Project(repo, appName, packageName, System.currentTimeMillis(), type, siteUrl)
         }
         prefs.edit().putString(KEY, json.encodeToString(serializer, list)).apply()
     }

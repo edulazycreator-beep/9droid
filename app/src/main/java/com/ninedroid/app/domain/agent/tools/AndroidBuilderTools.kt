@@ -163,7 +163,7 @@ class AndroidScaffoldTool(
         val branch = files.defaultBranch(token, repo)
         val map = AndroidScaffold.files(appName, pkg, minSdk, args.string("theme_color").orEmpty())
         val sha = files.writeFiles(token, repo, branch, map, "Proyek Android awal: $appName")
-        projects?.record(repo.toString(), appName, pkg)
+        projects?.record(repo.toString(), appName, pkg, type = "android")
         val pkgPath = pkg.replace('.', '/')
         return buildString {
             appendLine("Template Android ditulis ke $repo @$branch (commit $sha, ${map.size} file). Build GitHub Actions otomatis berjalan.")

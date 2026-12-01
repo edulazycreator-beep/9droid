@@ -152,7 +152,8 @@ data class ChatActions(
     val onEditMessage: (String, String) -> Unit = { _, _ -> },
     val onRegenerate: (String, String?) -> Unit = { _, _ -> },
     val onBranch: (String) -> Unit = {},
-    val onInstallApk: (String, Long?) -> Unit = { _, _ -> }
+    val onInstallApk: (String, Long?) -> Unit = { _, _ -> },
+    val onGoal: (StartGoal) -> Unit = {}
 )
 
 @Composable
@@ -216,10 +217,12 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
             snackbar.showSnackbar(it)
         }
     }
-    LaunchedEffect(inbox) {
+    LaunchedEffect(inbox, state.agents.isNotEmpty()) {
         val p = inbox ?: return@LaunchedEffect
         if (p.openRouter) return@LaunchedEffect
+        if (p.agentName != null && state.agents.isEmpty()) return@LaunchedEffect
         if (p.newChat) viewModel.newChat()
+        p.agentName?.let { name -> state.agents.firstOrNull { it.name.equals(name, true) }?.let { viewModel.selectAgent(it.id) } }
         p.text?.takeIf { it.isNotBlank() }?.let { input = if (input.isBlank()) it else "$input\n$it" }
         if (p.uris.isNotEmpty()) viewModel.addAttachments(p.uris)
         container.sharedInbox.consume()
@@ -260,7 +263,16 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
             onEditMessage = viewModel::editAndResend,
             onRegenerate = viewModel::regenerate,
             onBranch = viewModel::branchFrom,
-            onInstallApk = viewModel::installApk
+            onInstallApk = viewModel::installApk,
+            onGoal = { g ->
+                val agent = g.agentName?.let { n -> state.agents.firstOrNull { it.name.equals(n, true) } }
+                    ?: state.agents.firstOrNull { it.isDefault }
+                agent?.let { viewModel.selectAgent(it.id) }
+                input = g.prompt
+                if (g.agentName != null && agent?.name?.equals(g.agentName, true) != true) {
+                    scope.launch { snackbar.showSnackbar("Agent ${g.agentName} belum ada; memakai agent default.") }
+                }
+            }
         )
     )
 }
@@ -711,6 +723,23 @@ private fun MessageList(state: ChatUiState, actions: ChatActions) {
     }
 }
 
+/** Tujuan di layar awal: agent yang dipilih + contoh prompt. */
+data class StartGoal(val emoji: String, val title: String, val subtitle: String, val agentName: String?, val prompt: String)
+
+val START_GOALS = listOf(
+    StartGoal("📱", "Aplikasi Android", "Dibuat, di-build & siap dipasang", "Android Builder",
+        "Buatkan aplikasi Android: "),
+    StartGoal("🌐", "Website", "Langsung online di GitHub Pages", "Web Builder",
+        "Buatkan website: "),
+    StartGoal("🎨", "Gambar", "Buat baru atau edit foto", "Image Artist",
+        "Buatkan gambar: "),
+    StartGoal("📚", "Tanya dokumen", "Jawaban dari PDF/catatanmu", null,
+        "Berdasarkan dokumen saya, "),
+    StartGoal("⚙️", "Bantu di HP", "Alarm, pengingat, pesan, aplikasi", null,
+        "Tolong "),
+    StartGoal("💬", "Ngobrol saja", "Tanya apa pun", null, "")
+)
+
 @Composable
 private fun EmptyChat(state: ChatUiState, actions: ChatActions) {
     Column(
@@ -726,15 +755,21 @@ private fun EmptyChat(state: ChatUiState, actions: ChatActions) {
             bias = Offset(0.2f, 0.55f)
         ) {
             Column(
-                Modifier.padding(horizontal = NineSpacing.ScreenHWide, vertical = 56.dp),
+                Modifier.padding(horizontal = NineSpacing.ScreenHWide, vertical = 40.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("Halo.", style = MaterialTheme.typography.displayMedium, color = NineColors.PrimaryText)
                 Text(
-                    if (state.hasKeys) "Apa yang ingin dikerjakan?" else "Satu langkah lagi.",
+                    if (state.hasKeys) "Mau buat apa hari ini?" else "Satu langkah lagi.",
                     style = MaterialTheme.typography.displaySmall,
-                    color = NineColors.TertiaryText
+                    color = NineColors.PrimaryText
                 )
+                if (state.hasKeys) {
+                    Text(
+                        "Pilih tujuan, atau langsung ketik di bawah.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = NineColors.TertiaryText
+                    )
+                }
             }
         }
         Column(
@@ -750,21 +785,28 @@ private fun EmptyChat(state: ChatUiState, actions: ChatActions) {
                 Spacer(Modifier.height(8.dp))
                 PrimaryButton("Tambah API key", onClick = actions.onOpenKeys, icon = NineIcons.Key, modifier = Modifier.fillMaxWidth())
             } else {
-                listOf(
-                    "Hitung (1.5^10 + sqrt(2)) / 3",
-                    "Ringkas https://example.com dalam 3 poin",
-                    "Ingat: rilis v1.0 hari Jumat"
-                ).forEach { s ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(NineColors.Surface, Radius.Field)
-                            .pressable(scaleTo = 0.98f) { actions.onInputChange(s) }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(s, style = MaterialTheme.typography.bodyMedium, color = NineColors.SecondaryText, modifier = Modifier.weight(1f))
-                        Icon(NineIcons.Send, null, tint = NineColors.FaintText, modifier = Modifier.size(16.dp))
+                START_GOALS.chunked(2).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { g ->
+                            Column(
+                                Modifier
+                                    .weight(1f)
+                                    .background(NineColors.Surface, Radius.Panel)
+                                    .pressable(scaleTo = 0.97f) { actions.onGoal(g) }
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(g.emoji, style = MaterialTheme.typography.titleLarge)
+                                Text(g.title, style = MaterialTheme.typography.titleSmall, color = NineColors.PrimaryText)
+                                Text(
+                                    g.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NineColors.TertiaryText,
+                                    maxLines = 2
+                                )
+                            }
+                        }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }

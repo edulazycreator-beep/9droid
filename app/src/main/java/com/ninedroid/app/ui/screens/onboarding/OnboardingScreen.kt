@@ -1,5 +1,8 @@
 package com.ninedroid.app.ui.screens.onboarding
 
+import com.ninedroid.app.ui.screens.chat.StartGoal
+import com.ninedroid.app.ui.screens.chat.START_GOALS
+import com.ninedroid.app.ui.components.pressable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -66,6 +69,12 @@ fun OnboardingRoute(viewModel: OnboardingViewModel, onFinish: () -> Unit) {
         onFinish = {
             viewModel.finish()
             onFinish()
+        },
+        onGitHubToken = viewModel::setGitHubToken,
+        onConnectGitHub = viewModel::connectGitHub,
+        onGoal = { g ->
+            viewModel.finishWithGoal(g)
+            onFinish()
         }
     )
 }
@@ -89,7 +98,10 @@ fun OnboardingScreen(
     onCustomModel: (String) -> Unit,
     onStep: (Int) -> Unit,
     onTest: () -> Unit,
-    onFinish: () -> Unit
+    onFinish: () -> Unit,
+    onGitHubToken: (String) -> Unit = {},
+    onConnectGitHub: () -> Unit = {},
+    onGoal: (StartGoal) -> Unit = {}
 ) {
     Column(
         Modifier
@@ -105,7 +117,7 @@ fun OnboardingScreen(
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (state.step == 1) IconCircleButton(NineIcons.Back, "Kembali", { onStep(0) }) else Spacer(Modifier.size(44.dp))
+            if (state.step > 0) IconCircleButton(NineIcons.Back, "Kembali", { onStep(state.step - 1) }) else Spacer(Modifier.size(44.dp))
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center) {
                 repeat(3) { i ->
                     Box(
@@ -117,7 +129,11 @@ fun OnboardingScreen(
                     )
                 }
             }
-            if (state.step < 2) GhostButton("Lewati", onClick = onFinish, color = NineColors.TertiaryText) else Spacer(Modifier.size(44.dp))
+            GhostButton(
+                "Lewati",
+                onClick = { if (state.step == 1) onStep(2) else onFinish() },
+                color = NineColors.TertiaryText
+            )
         }
         AnimatedContent(
             targetState = state.step,
@@ -128,9 +144,9 @@ fun OnboardingScreen(
             modifier = Modifier.weight(1f)
         ) { step ->
             when (step) {
-                0 -> Welcome(onNext = { onStep(1) })
-                1 -> ConnectStep(state, onSelectType, onSecret, onCustomUrl, onCustomModel, onTest)
-                else -> Done(onFinish)
+                0 -> ConnectStep(state, onSelectType, onSecret, onCustomUrl, onCustomModel, onTest)
+                1 -> GitHubStep(state, onGitHubToken, onConnectGitHub)
+                else -> GoalStep(onGoal)
             }
         }
     }
@@ -196,7 +212,7 @@ private fun ConnectStep(
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Hubungkan provider", style = MaterialTheme.typography.headlineMedium, color = NineColors.PrimaryText)
+                Text("Hubungkan API key", style = MaterialTheme.typography.headlineMedium, color = NineColors.PrimaryText)
                 Text(
                     "Pilih satu untuk memulai. Provider & key lain bisa ditambah nanti di Router → Key pool.",
                     style = MaterialTheme.typography.bodyMedium,
@@ -276,6 +292,95 @@ private fun Done(onFinish: () -> Unit) {
                 .fillMaxWidth()
                 .padding(horizontal = NineSpacing.ScreenH, vertical = 16.dp)
         )
+    }
+}
+
+/** Langkah 2: hubungkan GitHub (opsional) untuk membuat aplikasi & website. */
+@Composable
+private fun GitHubStep(state: OnboardingState, onToken: (String) -> Unit, onConnect: () -> Unit) {
+    val uri = LocalUriHandler.current
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = NineSpacing.ScreenH, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text("Hubungkan GitHub", style = MaterialTheme.typography.headlineMedium, color = NineColors.PrimaryText)
+            Text(
+                "Opsional. Dibutuhkan untuk membuat aplikasi Android & website: agent membuat repo, menulis kode, " +
+                    "membangun APK, dan mempublikasikan website di akun GitHub-mu.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = NineColors.TertiaryText
+            )
+            Text(
+                "Buat Personal Access Token (fine-grained) dengan izin: Contents, Workflows, Administration, Pages " +
+                    "(Read and write) dan Actions (Read).",
+                style = MaterialTheme.typography.bodySmall,
+                color = NineColors.TertiaryText
+            )
+            GhostButton(
+                "Buat token di GitHub",
+                onClick = { uri.openUri("https://github.com/settings/personal-access-tokens/new") },
+                icon = NineIcons.Share
+            )
+            SoftTextField(
+                value = state.githubToken,
+                onValueChange = onToken,
+                label = "Token GitHub",
+                placeholder = "github_pat_…",
+                monospace = true,
+                isSecret = true
+            )
+            state.githubMessage?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall,
+                    color = if (it.startsWith("Terhubung")) NineColors.StatusActive else NineColors.StatusError)
+            }
+        }
+        PrimaryButton(
+            if (state.githubBusy) "Menghubungkan…" else "Hubungkan",
+            onClick = onConnect,
+            enabled = state.githubToken.isNotBlank() && !state.githubBusy,
+            loading = state.githubBusy,
+            icon = NineIcons.Key,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = NineSpacing.ScreenH, vertical = 16.dp)
+        )
+    }
+}
+
+/** Langkah 3: pilih tujuan pertama. */
+@Composable
+private fun GoalStep(onGoal: (StartGoal) -> Unit) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = NineSpacing.ScreenH, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text("Mau buat apa hari ini?", style = MaterialTheme.typography.headlineMedium, color = NineColors.PrimaryText)
+        Text("Pilih tujuan pertama. Semua bisa diakses lagi dari layar Chat.",
+            style = MaterialTheme.typography.bodyMedium, color = NineColors.TertiaryText)
+        START_GOALS.forEach { g ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(NineColors.Surface, Radius.Panel)
+                    .pressable(scaleTo = 0.98f) { onGoal(g) }
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(g.emoji, style = MaterialTheme.typography.headlineSmall)
+                Column(Modifier.weight(1f)) {
+                    Text(g.title, style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText)
+                    Text(g.subtitle, style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+                }
+            }
+        }
     }
 }
 

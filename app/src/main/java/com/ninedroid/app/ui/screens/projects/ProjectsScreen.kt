@@ -1,0 +1,244 @@
+package com.ninedroid.app.ui.screens.projects
+
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.ninedroid.app.NineDroidApplication
+import com.ninedroid.app.data.repository.ProjectsRepository
+import com.ninedroid.app.domain.attachments.Attachment
+import com.ninedroid.app.domain.attachments.AttachmentJson
+import com.ninedroid.app.domain.attachments.AttachmentKind
+import com.ninedroid.app.system.ApkInstaller
+import com.ninedroid.app.system.SharedInbox
+import com.ninedroid.app.ui.components.GhostButton
+import com.ninedroid.app.ui.components.HtmlPreviewDialog
+import com.ninedroid.app.ui.components.ImageViewer
+import com.ninedroid.app.ui.components.ScreenHeader
+import com.ninedroid.app.ui.components.SecondaryButton
+import com.ninedroid.app.ui.components.pressable
+import com.ninedroid.app.ui.screens.chat.installApkMessage
+import com.ninedroid.app.ui.screens.settings.GalleryThumb
+import com.ninedroid.app.ui.screens.settings.ProjectCard
+import com.ninedroid.app.ui.theme.NineColors
+import com.ninedroid.app.ui.theme.NineIcons
+import com.ninedroid.app.ui.theme.NineSpacing
+import com.ninedroid.app.ui.theme.Radius
+import kotlinx.coroutines.launch
+import java.io.File
+
+/** Tab Proyek: semua hasil kerja — aplikasi Android, website, dan gambar. */
+@Composable
+fun ProjectsScreen(onOpenChat: () -> Unit) {
+    val context = LocalContext.current
+    val container = (context.applicationContext as NineDroidApplication).container
+    var tab by remember { mutableIntStateOf(0) }
+    var version by remember { mutableIntStateOf(0) }
+    val projects = remember(version) { container.projectsRepository.all() }
+
+    fun continueInChat(p: ProjectsRepository.Project, web: Boolean) {
+        container.sharedInbox.post(
+            SharedInbox.Payload(
+                text = "Lanjutkan proyek ${p.repo}: ",
+                newChat = true,
+                agentName = if (web) "Web Builder" else "Android Builder"
+            )
+        )
+        onOpenChat()
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader(title = "Proyek", subtitle = "Aplikasi, website & gambar buatan agent")
+        Row(
+            Modifier
+                .padding(horizontal = NineSpacing.ScreenH, vertical = 14.dp)
+                .background(NineColors.Surface, Radius.Pill)
+                .padding(4.dp)
+        ) {
+            listOf("Aplikasi", "Website", "Gambar").forEachIndexed { i, label ->
+                val selected = tab == i
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .background(if (selected) NineColors.InverseGround else androidx.compose.ui.graphics.Color.Transparent, Radius.Pill)
+                        .pressable(scaleTo = 0.97f) { tab = i }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = androidx.compose.ui.Alignment.Center
+                ) {
+                    Text(label, style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) NineColors.InverseText else NineColors.SecondaryText)
+                }
+            }
+        }
+        when (tab) {
+            0 -> AppsList(
+                projects.filter { it.type != "web" },
+                onChanged = { version++ },
+                onContinue = { continueInChat(it, web = false) }
+            )
+            1 -> WebsList(
+                projects.filter { it.type == "web" },
+                onChanged = { version++ },
+                onContinue = { continueInChat(it, web = true) }
+            )
+            else -> ImagesGrid()
+        }
+    }
+}
+
+@Composable
+private fun EmptyHint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = NineColors.TertiaryText,
+        modifier = Modifier.padding(horizontal = NineSpacing.ScreenH, vertical = 24.dp))
+}
+
+@Composable
+private fun AppsList(
+    projects: List<ProjectsRepository.Project>,
+    onChanged: () -> Unit,
+    onContinue: (ProjectsRepository.Project) -> Unit
+) {
+    val context = LocalContext.current
+    val container = (context.applicationContext as NineDroidApplication).container
+    val uri = LocalUriHandler.current
+    val scope = rememberCoroutineScope()
+    val runs = remember { mutableStateMapOf<String, ApkInstaller.RunInfo?>() }
+    var busy by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(projects) {
+        projects.forEach { p ->
+            if (!runs.containsKey(p.repo)) launch { runs[p.repo] = runCatching { container.apkInstaller.latestRun(p.repo) }.getOrNull() }
+        }
+    }
+    if (projects.isEmpty()) {
+        EmptyHint("Belum ada aplikasi. Di tab Chat, pilih \"Aplikasi Android\" lalu jelaskan aplikasi yang kamu mau.")
+        return
+    }
+    LazyColumn(
+        contentPadding = PaddingValues(start = NineSpacing.ScreenH, end = NineSpacing.ScreenH, bottom = 120.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        items(projects, key = { it.repo }) { p ->
+            ProjectCard(
+                p = p,
+                run = runs[p.repo],
+                loaded = runs.containsKey(p.repo),
+                busy = busy == p.repo,
+                onInstall = {
+                    busy = p.repo
+                    scope.launch {
+                        val msg = installApkMessage(container, p.repo, null)
+                        busy = null
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }
+                },
+                onOpenRepo = { uri.openUri("https://github.com/${p.repo}") },
+                onOpenRun = { uri.openUri(runs[p.repo]?.url ?: "https://github.com/${p.repo}/actions") },
+                onRemove = {
+                    container.projectsRepository.remove(p.repo)
+                    onChanged()
+                },
+                onContinue = { onContinue(p) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun WebsList(
+    projects: List<ProjectsRepository.Project>,
+    onChanged: () -> Unit,
+    onContinue: (ProjectsRepository.Project) -> Unit
+) {
+    val context = LocalContext.current
+    val container = (context.applicationContext as NineDroidApplication).container
+    val uri = LocalUriHandler.current
+    var preview by remember { mutableStateOf<String?>(null) }
+    preview?.let { HtmlPreviewDialog(html = "", onDismiss = { preview = null }, url = it) }
+    if (projects.isEmpty()) {
+        EmptyHint("Belum ada website. Di tab Chat, pilih \"Website\" lalu jelaskan website yang kamu mau.")
+        return
+    }
+    LazyColumn(
+        contentPadding = PaddingValues(start = NineSpacing.ScreenH, end = NineSpacing.ScreenH, bottom = 120.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        items(projects, key = { it.repo }) { p ->
+            val site = p.siteUrl.ifBlank { "https://${p.repo.substringBefore('/')}.github.io/${p.repo.substringAfter('/')}/" }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(NineColors.Surface, Radius.Panel)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(p.appName.ifBlank { p.repo.substringAfter('/') }, style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText)
+                Text(site, style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryButton("Pratinjau", icon = NineIcons.Eye, onClick = { preview = site })
+                    GhostButton("Buka", onClick = { uri.openUri(site) }, icon = NineIcons.Share)
+                }
+                SecondaryButton("Lanjutkan di chat", icon = NineIcons.Chat, onClick = { onContinue(p) })
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GhostButton("Repo", onClick = { uri.openUri("https://github.com/${p.repo}") }, icon = NineIcons.Share)
+                    GhostButton("Hapus dari daftar", onClick = {
+                        container.projectsRepository.remove(p.repo)
+                        onChanged()
+                    }, icon = NineIcons.Trash, color = NineColors.TertiaryText)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImagesGrid() {
+    val container = (LocalContext.current.applicationContext as NineDroidApplication).container
+    val images by produceState<List<Attachment>?>(initialValue = null) {
+        value = container.chatRepository.generatedImageMessages()
+            .flatMap { AttachmentJson.decode(it.attachmentsJson) }
+            .filter { it.kind == AttachmentKind.IMAGE && File(it.path).exists() }
+    }
+    var open by remember { mutableStateOf<Attachment?>(null) }
+    val list = images
+    when {
+        list == null -> Unit
+        list.isEmpty() -> EmptyHint("Belum ada gambar. Di tab Chat, pilih \"Gambar\" lalu jelaskan gambar yang kamu mau.")
+        else -> LazyVerticalGrid(
+            columns = GridCells.Adaptive(110.dp),
+            contentPadding = PaddingValues(start = NineSpacing.ScreenH, end = NineSpacing.ScreenH, bottom = 120.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(list, key = { it.id }) { a -> GalleryThumb(a) { open = a } }
+        }
+    }
+    open?.let { ImageViewer(it, onDismiss = { open = null }) }
+}

@@ -96,7 +96,9 @@ class SharedInbox {
         val uris: List<android.net.Uri> = emptyList(),
         val newChat: Boolean = false,
         val startVoice: Boolean = false,
-        val openRouter: Boolean = false
+        val openRouter: Boolean = false,
+        /** Pilih agent berdasarkan nama (mis. dari tab Proyek / layar tujuan). */
+        val agentName: String? = null
     )
 
     private val _payload = MutableStateFlow<Payload?>(null)

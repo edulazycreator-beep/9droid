@@ -129,7 +129,7 @@ fun GalleryDialog(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun GalleryThumb(a: Attachment, onClick: () -> Unit) {
+internal fun GalleryThumb(a: Attachment, onClick: () -> Unit) {
     val bmp by produceState<ImageBitmap?>(initialValue = null, a.path) {
         value = withContext(Dispatchers.IO) {
             runCatching { BitmapFactory.decodeFile(a.path, BitmapFactory.Options().apply { inSampleSize = 4 })?.asImageBitmap() }.getOrNull()
@@ -203,7 +203,7 @@ fun ProjectsDialog(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun ProjectCard(
+internal fun ProjectCard(
     p: ProjectsRepository.Project,
     run: ApkInstaller.RunInfo?,
     loaded: Boolean,
@@ -211,7 +211,8 @@ private fun ProjectCard(
     onInstall: () -> Unit,
     onOpenRepo: () -> Unit,
     onOpenRun: () -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    onContinue: (() -> Unit)? = null
 ) {
     Column(
         Modifier
@@ -238,6 +239,9 @@ private fun ProjectCard(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             SecondaryButton("Pasang APK", icon = NineIcons.Download, loading = busy, enabled = !busy, onClick = onInstall)
             GhostButton("Actions", onClick = onOpenRun, icon = NineIcons.Pulse)
+        }
+        if (onContinue != null) {
+            SecondaryButton("Lanjutkan di chat", icon = NineIcons.Chat, onClick = onContinue)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GhostButton("Repo", onClick = onOpenRepo, icon = NineIcons.Share)

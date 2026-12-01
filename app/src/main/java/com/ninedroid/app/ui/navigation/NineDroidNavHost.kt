@@ -70,6 +70,7 @@ import com.ninedroid.app.ui.screens.keys.KeyPoolViewModel
 import com.ninedroid.app.ui.screens.router.RouterDashboardRoute
 import com.ninedroid.app.ui.screens.router.RouterDashboardViewModel
 import com.ninedroid.app.ui.screens.settings.SettingsRoute
+import com.ninedroid.app.ui.screens.projects.ProjectsScreen
 import com.ninedroid.app.ui.screens.settings.SettingsViewModel
 import com.ninedroid.app.ui.theme.NineColors
 import com.ninedroid.app.ui.theme.NineDroidTheme
@@ -78,6 +79,7 @@ import com.ninedroid.app.ui.theme.NineIcons
 object Routes {
     const val CHAT = "chat"
     const val ROUTER = "router"
+    const val PROJECTS = "projects"
     const val AGENTS = "agents"
     const val SETTINGS = "settings"
     const val KEY_POOL = "router/keys"
@@ -85,9 +87,9 @@ object Routes {
 
 enum class TopLevelTab(val route: String, val label: String, val icon: ImageVector) {
     CHAT(Routes.CHAT, "Chat", NineIcons.Chat),
-    ROUTER(Routes.ROUTER, "Router", NineIcons.Router),
-    AGENTS(Routes.AGENTS, "Agents", NineIcons.Agents),
-    SETTINGS(Routes.SETTINGS, "Settings", NineIcons.Settings)
+    PROJECTS(Routes.PROJECTS, "Proyek", NineIcons.Folder),
+    AGENTS(Routes.AGENTS, "Agent", NineIcons.Agents),
+    SETTINGS(Routes.SETTINGS, "Pengaturan", NineIcons.Settings)
 }
 
 /** Gerbang onboarding → shell utama. */
@@ -121,7 +123,7 @@ private fun MainShell() {
     val route = backStack?.destination?.route
     val activeTab = when {
         route == null -> TopLevelTab.CHAT
-        route.startsWith(Routes.ROUTER) -> TopLevelTab.ROUTER
+        route.startsWith(Routes.ROUTER) -> TopLevelTab.SETTINGS
         else -> TopLevelTab.entries.firstOrNull { it.route == route } ?: TopLevelTab.CHAT
     }
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -166,9 +168,20 @@ private fun MainShell() {
                 val vm: ChatViewModel = viewModel { ChatViewModel(container) }
                 ChatRoute(vm, onOpenKeys = { navController.navigate(Routes.KEY_POOL) })
             }
-            composable(Routes.ROUTER) {
+            composable(Routes.PROJECTS) {
+                ProjectsScreen(onOpenChat = { navController.navigateTab(Routes.CHAT) })
+            }
+            composable(
+                Routes.ROUTER,
+                enterTransition = { slideInHorizontally(tween(260)) { it / 4 } + fadeIn(tween(260)) },
+                popExitTransition = { slideOutHorizontally(tween(220)) { it / 4 } + fadeOut(tween(220)) }
+            ) {
                 val vm: RouterDashboardViewModel = viewModel { RouterDashboardViewModel(container) }
-                RouterDashboardRoute(vm, onOpenKeyPool = { navController.navigate(Routes.KEY_POOL) })
+                RouterDashboardRoute(
+                    vm,
+                    onOpenKeyPool = { navController.navigate(Routes.KEY_POOL) },
+                    onBack = { navController.popBackStack() }
+                )
             }
             composable(
                 Routes.KEY_POOL,
@@ -184,7 +197,12 @@ private fun MainShell() {
             }
             composable(Routes.SETTINGS) {
                 val vm: SettingsViewModel = viewModel { SettingsViewModel(container) }
-                SettingsRoute(vm)
+                SettingsRoute(
+                    vm,
+                    onOpenRouter = { navController.navigate(Routes.ROUTER) },
+                    onOpenKeys = { navController.navigate(Routes.KEY_POOL) },
+                    onOpenProjects = { navController.navigateTab(Routes.PROJECTS) }
+                )
             }
         }
     }
@@ -250,6 +268,6 @@ private fun NavHostController.navigateTab(route: String) {
 @Composable
 private fun BottomBarPreview() {
     NineDroidTheme {
-        NineBottomBar(active = TopLevelTab.ROUTER, onSelect = {})
+        NineBottomBar(active = TopLevelTab.PROJECTS, onSelect = {})
     }
 }

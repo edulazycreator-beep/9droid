@@ -158,7 +158,7 @@ class AppContainer(context: Context) {
                 WebFetchTool(okHttpClient),
                 CalculatorTool(),
                 LocalNotesTool(notesRepository),
-                GitHubPagesTool(okHttpClient, toolsRepository),
+                GitHubPagesTool(okHttpClient, toolsRepository, projectsRepository),
                 DelegateAgentTool(agentRepository, { agentOrchestrator }),
                 GitHubReadFileTool(gitHubFiles),
                 GitHubGrepTool(gitHubFiles),
