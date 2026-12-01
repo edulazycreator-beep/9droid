@@ -23,8 +23,13 @@ class SkillStore(context: Context) {
     private val _skills = MutableStateFlow(load())
     val skills: StateFlow<List<Skill>> = _skills.asStateFlow()
 
+    // Catatan: dipanggil saat _skills diinisialisasi, jadi JANGAN menyentuh _skills di sini.
     private fun load(): List<Skill> {
-        val raw = prefs.getString(KEY, null) ?: return DEFAULTS.also { save(it) }
+        val raw = prefs.getString(KEY, null)
+        if (raw == null) {
+            prefs.edit().putString(KEY, json.encodeToString(serializer, DEFAULTS)).apply()
+            return DEFAULTS
+        }
         return runCatching { json.decodeFromString(serializer, raw) }.getOrDefault(DEFAULTS)
     }
 
