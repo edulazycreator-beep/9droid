@@ -1437,7 +1437,8 @@ VPS_CHAT_NOTE = """
 - Komputer: container Linux per workspace (/work permanen; lampiran pengguna di /uploads) dengan git, gh (GitHub CLI, sudah login lewat GH_TOKEN bila tersedia), Node 22, Python, JDK 17 + Android SDK, ffmpeg.
 - GitHub di mode ini lewat shell: `git clone https://github.com/OWNER/REPO`, edit dengan write_files, lalu `git add -A && git commit -m ... && git push`; repo baru: `gh repo create NAMA --public --clone`; status Actions: `gh run list -R OWNER/REPO`; GitHub Pages: `gh api -X POST repos/OWNER/REPO/pages -f source[branch]=main -f source[path]=/`. Tool github_* versi HP tidak ada di sini — pakai git/gh.
 - Aplikasi Android: android_scaffold → kode → build_android (APK ditandatangani kunci tetap) → kirim link APK.
-- Website: tulis file → publish_preview (atau GitHub Pages) → PERIKSA dengan browse (mobile & desktop) sebelum melapor."""
+- Website: tulis file → publish_preview (atau GitHub Pages) → PERIKSA dengan browse (mobile & desktop) sebelum melapor.
+- Memberi file ke pengguna (PDF, Excel, APK, gambar…): SELALU pakai URL https dari file_link, contoh [Unduh laporan.pdf](https://…/dl/…). Jangan menulis path /work/… atau sandbox:/… sebagai link — pengguna tidak bisa membukanya."""
 
 
 def risk_of(name: str, args: dict) -> str:
@@ -1785,12 +1786,30 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
     return final
 
 
+def linkify_paths(text: str, ws: str) -> str:
+    """Ubah link ke path container (/work/…, /uploads/…, sandbox:/…) menjadi link unduh https yang bisa diketuk."""
+    def repl(m):
+        label, target = m.group(1), m.group(3)
+        if target.startswith("/uploads/"):
+            p, w, rel = UPLOAD_DIR / target[len("/uploads/"):], "_uploads", target[len("/uploads/"):]
+        else:
+            rel = target[len("/work/"):] if target.startswith("/work/") else target.lstrip("/")
+            p, w = ws_path(ws) / rel, ws
+        try:
+            if p.resolve().is_file():
+                return f"[{label}]({file_link(w, rel)})"
+        except OSError:
+            pass
+        return m.group(0)
+    return re.sub(r"\[([^\]]+)\]\((sandbox:|file://|computer://)?(/(?:work|uploads)/[^)\s]+|[A-Za-z0-9_./-]+\.[A-Za-z0-9]{2,5})\)", repl, text)
+
+
 def chat_run_thread(run):
     try:
         msgs = list(run.pop("_history", []))
         msgs.append({"role": "user", "content": run["input"]})
         text = agent_loop(run, run["agent"], msgs, 0, None)
-        run["text"] = text or "(selesai tanpa teks)"
+        run["text"] = linkify_paths(text or "(selesai tanpa teks)", run["workspace"])
         run["status"] = "done"
     except Exception as e:
         run["status"] = "cancelled" if run.get("_cancel") else "error"

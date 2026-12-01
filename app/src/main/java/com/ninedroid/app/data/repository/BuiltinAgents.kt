@@ -163,7 +163,8 @@ Tambahan:
 
 private const val RUNNER_HEAD = """
 
-VPS Runner (hanya bila tool runner__* tersedia — komputer Linux pribadi pengguna; perintah berjalan di container terpisah per workspace, folder /work permanen; lampiran pengguna ada di /uploads):"""
+VPS Runner (hanya bila tool runner__* tersedia — komputer Linux pribadi pengguna; perintah berjalan di container terpisah per workspace, folder /work permanen; lampiran pengguna ada di /uploads):
+- Memberi file ke pengguna: SELALU pakai URL https dari runner__file_link sebagai link, mis. [Unduh laporan.pdf](https://…). Jangan menulis path /work/… sebagai link — tidak bisa diketuk."""
 
 private const val RUNNER_ANDROID = RUNNER_HEAD + """
 - Setelah kode di-push ke GitHub, build langsung dengan runner__build_android(repo="owner/repo", workspace="<nama-repo>") — jauh lebih cepat dari GitHub Actions. Kirim link unduh APK ke pengguna.
