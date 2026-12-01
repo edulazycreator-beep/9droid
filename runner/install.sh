@@ -98,7 +98,9 @@ grep -q '^kotlin.daemon.jvmargs=' "$GPF" || echo 'kotlin.daemon.jvmargs=-Xmx1536
 sed -i 's/^RUNNER_IDLE_STOP_MIN=120$/RUNNER_IDLE_STOP_MIN=30/' "$ETC/env"
 
 say "Membangun image kerja (JDK, Android SDK, Gradle, Node, Python) — sekitar 5–10 menit pertama kali…"
-docker build -q -t 9runner-ws -f "$APP/Dockerfile" "$APP" >/dev/null
+# Gagal (mis. server paket sedang bermasalah)? Coba lagi sekali dengan log lengkap supaya penyebabnya terlihat.
+docker build -q -t 9runner-ws -f "$APP/Dockerfile" "$APP" >/dev/null \
+  || { warn "Build image gagal — mencoba lagi dengan log lengkap…"; sleep 10; docker build --progress=plain -t 9runner-ws -f "$APP/Dockerfile" "$APP"; }
 # Container lama memakai image lama; buat ulang saat dipakai lagi.
 docker ps -aq --filter "name=^9r-" | xargs -r docker rm -f >/dev/null
 
