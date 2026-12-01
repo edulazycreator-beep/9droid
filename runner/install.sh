@@ -19,6 +19,9 @@ if [ -z "$NGROK_DOMAIN" ] && [ -f "$ETC/env" ]; then NGROK_DOMAIN="$(sed -n 's/^
 NGROK_DOMAIN="${NGROK_DOMAIN#https://}"; NGROK_DOMAIN="${NGROK_DOMAIN%/}"
 # Cloudflare Tunnel bernama (domain sendiri, tanpa buka port — cocok untuk VPS di balik NAT):
 #   curl -fsSL .../install.sh | sudo CF_TOKEN=eyJ... CF_HOST=runner.domainmu.com bash
+# Website buatan agent di <nama>.SITES_DOMAIN (butuh wildcard DNS/tunnel *.SITES_DOMAIN → runner):
+SITES_DOMAIN="${SITES_DOMAIN:-}"
+if [ -z "$SITES_DOMAIN" ] && [ -f "$ETC/env" ]; then SITES_DOMAIN="$(sed -n 's/^RUNNER_SITES_DOMAIN=//p' "$ETC/env")"; fi
 CF_TOKEN="${CF_TOKEN:-}"
 CF_HOST="${CF_HOST:-}"
 if [ -z "$CF_TOKEN" ] && [ -f "$ETC/env" ]; then CF_TOKEN="$(sed -n 's/^RUNNER_CF_TOKEN=//p' "$ETC/env")"; fi
@@ -77,9 +80,10 @@ grep -q '^RUNNER_DOMAIN=' "$ETC/env" || echo 'RUNNER_DOMAIN=' >> "$ETC/env"
 sed -i "s|^RUNNER_DOMAIN=.*|RUNNER_DOMAIN=$DOMAIN|" "$ETC/env"
 grep -q '^RUNNER_NGROK_DOMAIN=' "$ETC/env" || echo 'RUNNER_NGROK_DOMAIN=' >> "$ETC/env"
 sed -i "s|^RUNNER_NGROK_DOMAIN=.*|RUNNER_NGROK_DOMAIN=$NGROK_DOMAIN|" "$ETC/env"
-for k in CF_TOKEN CF_HOST; do grep -q "^RUNNER_$k=" "$ETC/env" || echo "RUNNER_$k=" >> "$ETC/env"; done
+for k in CF_TOKEN CF_HOST SITES_DOMAIN; do grep -q "^RUNNER_$k=" "$ETC/env" || echo "RUNNER_$k=" >> "$ETC/env"; done
 sed -i "s|^RUNNER_CF_TOKEN=.*|RUNNER_CF_TOKEN=$CF_TOKEN|" "$ETC/env"
 sed -i "s|^RUNNER_CF_HOST=.*|RUNNER_CF_HOST=$CF_HOST|" "$ETC/env"
+sed -i "s|^RUNNER_SITES_DOMAIN=.*|RUNNER_SITES_DOMAIN=$SITES_DOMAIN|" "$ETC/env"
 set -a; . "$ETC/env"; set +a
 
 if [ ! -f "$DATA/cache/gradle/gradle.properties" ]; then

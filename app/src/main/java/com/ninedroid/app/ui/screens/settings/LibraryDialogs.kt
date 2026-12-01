@@ -215,7 +215,8 @@ internal fun ProjectCard(
     onRemove: () -> Unit,
     onContinue: (() -> Unit)? = null,
     onMoveToWeb: (() -> Unit)? = null,
-    onFix: (() -> Unit)? = null
+    onFix: (() -> Unit)? = null,
+    onHistory: (() -> Unit)? = null
 ) {
     Column(
         Modifier
@@ -249,6 +250,9 @@ internal fun ProjectCard(
         }
         if (onContinue != null) {
             SecondaryButton("Lanjutkan di chat", icon = NineIcons.Chat, onClick = onContinue)
+        }
+        if (onHistory != null) {
+            GhostButton("Riwayat versi", onClick = onHistory, icon = NineIcons.History, color = NineColors.SecondaryText)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GhostButton("Repo", onClick = onOpenRepo, icon = NineIcons.Share)

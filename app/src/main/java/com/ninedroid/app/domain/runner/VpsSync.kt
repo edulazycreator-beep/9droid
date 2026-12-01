@@ -23,7 +23,7 @@ import java.util.UUID
  * - Notifikasi instan dari VPS memakai ntfy dengan topik acak milik perangkat ini.
  */
 class VpsSync(
-    context: Context,
+    private val context: Context,
     private val api: RunnerApi,
     private val dao: ChatDao,
     private val memory: MemoryStore,
@@ -85,6 +85,7 @@ class VpsSync(
             val sessions = dao.allSessions().filter { it.updatedAt > since || full }
             val messages = sessions.flatMap { s -> dao.getMessages(s.id) }.filter { !it.isError || it.content.isNotBlank() }
             val canvasList = canvases.all().filter { it.updatedAt > since || full }
+            uploadAttachments(messages)
             val deleted = prefs.getStringSet("deleted", emptySet()).orEmpty()
             val payload = mapOf(
                 "device" to deviceId,
@@ -139,8 +140,8 @@ class VpsSync(
                         providerName = o.str("providerName"), keyAlias = o.str("keyAlias"), model = o.str("model"),
                         promptTokens = o.long("promptTokens").toInt(), completionTokens = o.long("completionTokens").toInt(),
                         isError = o.bool("isError"), createdAt = o.long("createdAt"),
-                        // Lampiran berupa file lokal perangkat asal — tidak ikut disalin.
-                        attachmentsJson = "[]", costMicros = o.long("costMicros")
+                        // Lampiran: file diunduh dari VPS lalu path-nya diarahkan ke folder lokal.
+                        attachmentsJson = localAttachments(o.str("attachmentsJson")), costMicros = o.long("costMicros")
                     )
                 )
                 received++
@@ -185,6 +186,49 @@ class VpsSync(
         "id" to m.id, "sessionId" to m.sessionId, "role" to m.role.name, "content" to m.content, "stepsJson" to m.stepsJson,
         "providerName" to m.providerName, "keyAlias" to m.keyAlias, "model" to m.model,
         "promptTokens" to m.promptTokens, "completionTokens" to m.completionTokens, "isError" to m.isError,
-        "createdAt" to m.createdAt, "costMicros" to m.costMicros
+        "createdAt" to m.createdAt, "costMicros" to m.costMicros, "attachmentsJson" to m.attachmentsJson
     )
+
+    // ---------------------------------------------------------------- lampiran
+
+    private val attDir get() = java.io.File(context.filesDir, "attachments").apply { mkdirs() }
+
+    private fun filesOf(a: com.ninedroid.app.domain.attachments.Attachment) = listOf(a.path) + a.pageImagePaths
+
+    /** Unggah file lampiran yang belum ada di VPS (ws "sync-files"), maks 25 MB per file. */
+    private suspend fun uploadAttachments(messages: List<MessageEntity>) {
+        val done = prefs.getStringSet("uploaded", emptySet()).orEmpty().toMutableSet()
+        val before = done.size
+        for (m in messages) {
+            if (m.attachmentsJson == "[]") continue
+            for (a in com.ninedroid.app.domain.attachments.AttachmentJson.decode(m.attachmentsJson)) {
+                for (p in filesOf(a)) {
+                    val f = java.io.File(p)
+                    if (!f.isFile || f.length() > 25L * 1024 * 1024 || f.name in done) continue
+                    runCatching { api.upload(f, "sync-files", f.name) }.onSuccess { done.add(f.name) }
+                }
+            }
+        }
+        if (done.size != before) prefs.edit().putStringSet("uploaded", done).apply()
+    }
+
+    /** Arahkan path lampiran ke folder lokal; unduh dari VPS file yang belum ada di HP ini. */
+    private suspend fun localAttachments(raw: String?): String {
+        val list = com.ninedroid.app.domain.attachments.AttachmentJson.decode(raw)
+        if (list.isEmpty()) return "[]"
+        suspend fun local(p: String): String {
+            val target = java.io.File(attDir, java.io.File(p).name)
+            if (!target.exists()) {
+                runCatching {
+                    val url = api.link("sync-files", target.name).str("url") ?: error("tanpa url")
+                    val tmp = java.io.File(attDir, target.name + ".part")
+                    java.net.URL(url).openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                    tmp.renameTo(target)
+                }
+            }
+            return target.absolutePath
+        }
+        val mapped = list.map { a -> a.copy(path = local(a.path), pageImagePaths = a.pageImagePaths.map { local(it) }) }
+        return com.ninedroid.app.domain.attachments.AttachmentJson.encode(mapped)
+    }
 }

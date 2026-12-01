@@ -124,6 +124,18 @@ fun ProjectsScreen(onOpenChat: () -> Unit) {
     val appCount = projects.count { it.type != "web" }
     val webCount = projects.count { it.type == "web" }
 
+    var historyOf by remember { mutableStateOf<ProjectsRepository.Project?>(null) }
+    historyOf?.let { p ->
+        VersionHistory(p, onDismiss = { historyOf = null }, onRestore = { sha, msg ->
+            historyOf = null
+            continueInChat(
+                p, web = p.type == "web",
+                ask = "Kembalikan repo ${p.repo} ke versi commit $sha (\"$msg\"): buat commit baru yang membatalkan perubahan setelahnya " +
+                    "(jangan hapus riwayat/force-push), lalu build/publikasikan ulang dan pastikan berhasil."
+            )
+        })
+    }
+
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(title = "Proyek", subtitle = "Aplikasi, website & gambar buatan agent")
         if (tab != 2 && projects.size > 3) {
@@ -167,6 +179,7 @@ fun ProjectsScreen(onOpenChat: () -> Unit) {
                 onChanged = { version++ },
                 onContinue = { continueInChat(it, web = false) },
                 onFix = { continueInChat(it, web = false, ask = "Build terakhir ${it.repo} gagal. Baca log error-nya lalu perbaiki sampai build berhasil.") },
+                onHistory = { historyOf = it },
                 onMove = { p ->
                     container.projectsRepository.setType(p.repo, "web")
                     version++
@@ -174,6 +187,7 @@ fun ProjectsScreen(onOpenChat: () -> Unit) {
             )
             1 -> WebsList(
                 shown.filter { it.type == "web" },
+                onHistory = { historyOf = it },
                 onChanged = { version++ },
                 onContinue = { continueInChat(it, web = true) },
                 onMove = { p ->
@@ -208,7 +222,8 @@ private fun AppsList(
     onChanged: () -> Unit,
     onContinue: (ProjectsRepository.Project) -> Unit,
     onMove: (ProjectsRepository.Project) -> Unit,
-    onFix: (ProjectsRepository.Project) -> Unit = {}
+    onFix: (ProjectsRepository.Project) -> Unit = {},
+    onHistory: (ProjectsRepository.Project) -> Unit = {}
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as NineDroidApplication).container
@@ -251,7 +266,8 @@ private fun AppsList(
                 },
                 onContinue = { onContinue(p) },
                 onMoveToWeb = { onMove(p) },
-                onFix = { onFix(p) }
+                onFix = { onFix(p) },
+                onHistory = { onHistory(p) }
             )
         }
     }
@@ -260,6 +276,7 @@ private fun AppsList(
 @Composable
 private fun WebsList(
     projects: List<ProjectsRepository.Project>,
+    onHistory: (ProjectsRepository.Project) -> Unit = {},
     onChanged: () -> Unit,
     onContinue: (ProjectsRepository.Project) -> Unit,
     onMove: (ProjectsRepository.Project) -> Unit
@@ -293,6 +310,7 @@ private fun WebsList(
                     GhostButton("Buka", onClick = { uri.openUri(site) }, icon = NineIcons.Share)
                 }
                 SecondaryButton("Lanjutkan di chat", icon = NineIcons.Chat, onClick = { onContinue(p) })
+                GhostButton("Riwayat versi", onClick = { onHistory(p) }, icon = NineIcons.History, color = NineColors.SecondaryText)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GhostButton("Repo", onClick = { uri.openUri("https://github.com/${p.repo}") }, icon = NineIcons.Share)
                     GhostButton("Hapus dari daftar", onClick = {
@@ -329,4 +347,47 @@ private fun ImagesGrid() {
         }
     }
     open?.let { ImageViewer(it, onDismiss = { open = null }) }
+}
+
+
+/** Riwayat versi proyek: 15 commit terakhir, dengan pilihan kembali ke salah satunya lewat agent. */
+@Composable
+private fun VersionHistory(p: ProjectsRepository.Project, onDismiss: () -> Unit, onRestore: (String, String) -> Unit) {
+    val container = (LocalContext.current.applicationContext as NineDroidApplication).container
+    val uri = LocalUriHandler.current
+    data class C(val sha: String, val msg: String, val date: String)
+    val commits by produceState<List<C>?>(null) {
+        value = runCatching {
+            val token = container.gitHubApi.requireToken()
+            val r = container.gitHubApi.call(token, "GET", "/repos/${p.repo}/commits?per_page=15")
+            val arr = org.json.JSONArray(r.body)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                val c = o.getJSONObject("commit")
+                C(o.getString("sha").take(7), c.getString("message").lineSequence().first().take(90),
+                    c.getJSONObject("author").optString("date").take(16).replace('T', ' '))
+            }
+        }.getOrDefault(emptyList())
+    }
+    com.ninedroid.app.ui.components.Sheet(
+        title = "Riwayat versi",
+        subtitle = p.appName.ifBlank { p.repo.substringAfter('/') } + " · ketuk versi untuk kembali ke sana",
+        onDismiss = onDismiss
+    ) {
+        val list = commits
+        when {
+            list == null -> Text("Memuat…", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+            list.isEmpty() -> Text("Riwayat tidak bisa dimuat (cek GitHub tersambung).", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+            else -> list.forEachIndexed { i, c ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Text(c.msg, style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText, maxLines = 2)
+                    Text("${c.sha} · ${c.date}" + if (i == 0) " · versi sekarang" else "", style = MaterialTheme.typography.labelSmall, color = NineColors.TertiaryText)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (i > 0) GhostButton("Kembali ke versi ini", onClick = { onRestore(c.sha, c.msg) }, icon = NineIcons.History, color = NineColors.SecondaryText)
+                        GhostButton("Lihat", onClick = { uri.openUri("https://github.com/${p.repo}/commit/${c.sha}") }, icon = NineIcons.Share, color = NineColors.TertiaryText)
+                    }
+                }
+            }
+        }
+    }
 }

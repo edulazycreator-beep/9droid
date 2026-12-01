@@ -257,7 +257,22 @@ private fun StatusTab() {
     }
     Card {
         Label("Perawatan")
+        i.obj("backup")?.let { b ->
+            val last = b.num("last")
+            Body(
+                when {
+                    b.str("error") != null -> "Backup terakhir gagal: ${b.str("error")}"
+                    last > 0 -> "Backup harian otomatis · terakhir ${ago(last)} · ${b.long("size") / 1_048_576} MB · ${b.str("repo")}"
+                    else -> "Backup harian otomatis (jam 02–04) ke repo GitHub private 9droid-vps-backup."
+                },
+                NineColors.TertiaryText
+            )
+        }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SecondaryButton("Backup sekarang", icon = NineIcons.Upload, onClick = {
+                message = "Memulai backup…"
+                scope.launch { message = runCatching { api.action("backup").str("message") }.getOrElse { it.message } }
+            })
             SecondaryButton("Bebaskan RAM", icon = NineIcons.Bolt, onClick = {
                 // Aman: hanya menghentikan daemon build yang menganggur, tidak menyentuh build yang berjalan.
                 message = "Membebaskan RAM…"

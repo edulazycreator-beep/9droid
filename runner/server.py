@@ -37,6 +37,8 @@ CPUS = str(min(float(os.environ.get("RUNNER_CPUS", "8") or 8), float(os.cpu_coun
 MEMORY = os.environ.get("RUNNER_MEMORY", "12g")
 IDLE_STOP_SEC = int(os.environ.get("RUNNER_IDLE_STOP_MIN", "30")) * 60
 PUBLIC_URL_ENV = os.environ.get("RUNNER_PUBLIC_URL", "").rstrip("/")
+# Domain untuk website buatan agent: <nama>.SITES_DOMAIN (butuh wildcard DNS/tunnel ke runner).
+SITES_DOMAIN = os.environ.get("RUNNER_SITES_DOMAIN", "").strip().strip(".").lower()
 TUNNEL_LOG = Path(os.environ.get("RUNNER_TUNNEL_LOG", "/var/log/9runner-tunnel.log"))
 GITHUB_TOKEN = os.environ.get("RUNNER_GITHUB_TOKEN", "")
 KEY_PASS = os.environ.get("RUNNER_KEY_PASS", "")
@@ -652,6 +654,8 @@ def tool_publish_preview(a):
     shutil.copytree(src, tmp, ignore=shutil.ignore_patterns(".git", "node_modules"))
     shutil.rmtree(dest, ignore_errors=True)
     tmp.rename(dest)
+    if SITES_DOMAIN:
+        return f"Website aktif: https://{name}.{SITES_DOMAIN}/ (juga {public_url()}/p/{name}/)"
     return f"Preview aktif: {public_url()}/p/{name}/"
 
 
@@ -829,6 +833,7 @@ def tool_service(a):
         time.sleep(6)
         logs = docker("logs", "--tail", "40", cname).stdout + docker("logs", "--tail", "40", cname).stderr
         return (f"Layanan '{name}' berjalan ({svc_status(name)}).\nURL publik: {public_url()}/s/{name}/\n"
+                + (f"Domain sendiri: https://{name}.{SITES_DOMAIN}/\n" if SITES_DOMAIN else "") +
                 f"Aplikasi harus mendengarkan di 0.0.0.0:$PORT ({port}). Prefix URL /s/{name} dibuang sebelum diteruskan.\n"
                 f"Menyala lagi otomatis setelah VPS restart.\n\n--- log awal ---\n{clip(logs.strip(), 4000)}")
     if name not in services:
@@ -2310,6 +2315,108 @@ def watchdog_loop() -> None:
         time.sleep(60)
 
 
+# ---------------------------------------------------------------------------
+# Backup harian VPS → rilis di repo GitHub private "9droid-vps-backup"
+# ---------------------------------------------------------------------------
+
+BACKUP_FILE = DATA / "backup.json"
+BACKUP_EXCLUDE = ("node_modules", ".gradle", "build", ".git", "__pycache__", ".venv", "venv", ".next", "dist", ".cache")
+
+
+def _gh_token() -> str:
+    try:
+        return json.loads((DATA / "agent.json").read_text()).get("github_token") or GITHUB_TOKEN
+    except (OSError, ValueError):
+        return GITHUB_TOKEN
+
+
+def _gh(method: str, url: str, token: str, body=None, data: bytes = None, ctype: str = "application/json"):
+    payload = data if data is not None else (json.dumps(body).encode() if body is not None else None)
+    req = urllib.request.Request(url, data=payload, method=method, headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "User-Agent": "9droid-runner",
+        "Content-Type": ctype})
+    try:
+        with urllib.request.urlopen(req, timeout=600) as r:
+            raw = r.read()
+            return r.status, (json.loads(raw) if raw else {})
+    except urllib.error.HTTPError as e:
+        return e.code, {}
+
+
+def run_backup() -> str:
+    token = _gh_token()
+    if not token:
+        raise RuntimeError("Token GitHub belum ada di VPS (buka chat VPS sekali atau isi RUNNER_GITHUB_TOKEN).")
+    st, me = _gh("GET", "https://api.github.com/user", token)
+    if st != 200:
+        raise RuntimeError(f"Token GitHub ditolak (HTTP {st})")
+    owner, repo = me["login"], "9droid-vps-backup"
+    st, _ = _gh("GET", f"https://api.github.com/repos/{owner}/{repo}", token)
+    if st == 404:
+        st, _ = _gh("POST", "https://api.github.com/user/repos", token,
+                    {"name": repo, "private": True, "auto_init": True, "description": "Backup harian 9droid Runner"})
+        if st not in (200, 201):
+            raise RuntimeError(f"Gagal membuat repo backup (HTTP {st})")
+        time.sleep(3)
+    stamp = time.strftime("%Y-%m-%d-%H%M")
+    work = DATA / "backup-tmp"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    # Dump tiap database PostgreSQL.
+    for name in load_json(DB_FILE, {}):
+        r = subprocess.run(["docker", "exec", f"9db-{name}", "pg_dump", "-U", "app", "app"], capture_output=True, timeout=900)
+        if r.returncode == 0:
+            (work / f"db-{name}.sql").write_bytes(r.stdout)
+    archive = work / f"9runner-{stamp}.tar.gz"
+    import tarfile
+
+    def skip(ti):
+        parts = Path(ti.name).parts
+        return None if any(p in BACKUP_EXCLUDE for p in parts) or ti.size > 95 * 1024 * 1024 else ti
+    with tarfile.open(archive, "w:gz") as tar:
+        for f in (SYNC_FILE, SCHED_FILE, SERVICES_FILE, DB_FILE):
+            if f.exists():
+                tar.add(f, arcname=f"data/{f.name}")
+        for f in work.glob("db-*.sql"):
+            tar.add(f, arcname=f"db/{f.name}")
+        if WS_DIR.exists():
+            tar.add(WS_DIR, arcname="ws", filter=skip)
+    size = archive.stat().st_size
+    if size > 1900 * 1024 * 1024:
+        raise RuntimeError("Backup lebih dari 1,9 GB — bersihkan workspace besar dulu.")
+    st, rel = _gh("POST", f"https://api.github.com/repos/{owner}/{repo}/releases", token,
+                  {"tag_name": f"backup-{stamp}", "name": f"Backup {stamp}", "body": "Backup otomatis 9droid Runner"})
+    if st not in (200, 201):
+        raise RuntimeError(f"Gagal membuat rilis backup (HTTP {st})")
+    upload = rel["upload_url"].split("{")[0] + f"?name={archive.name}"
+    st, _ = _gh("POST", upload, token, data=archive.read_bytes(), ctype="application/gzip")
+    shutil.rmtree(work, ignore_errors=True)
+    if st not in (200, 201):
+        raise RuntimeError(f"Gagal mengunggah backup (HTTP {st})")
+    # Simpan 7 backup terakhir.
+    st, rels = _gh("GET", f"https://api.github.com/repos/{owner}/{repo}/releases?per_page=50", token)
+    if st == 200:
+        for old in sorted([r for r in rels if r.get("tag_name", "").startswith("backup-")], key=lambda r: r["tag_name"], reverse=True)[7:]:
+            _gh("DELETE", f"https://api.github.com/repos/{owner}/{repo}/releases/{old['id']}", token)
+            _gh("DELETE", f"https://api.github.com/repos/{owner}/{repo}/git/refs/tags/{old['tag_name']}", token)
+    save_json(BACKUP_FILE, {"last": time.time(), "size": size, "repo": f"{owner}/{repo}"})
+    return f"Backup {size // 1048576} MB tersimpan di github.com/{owner}/{repo}/releases"
+
+
+def backup_loop() -> None:
+    time.sleep(300)
+    while True:
+        info = load_json(BACKUP_FILE, {})
+        if os.environ.get("RUNNER_BACKUP", "1") != "0" and time.time() - info.get("last", 0) > 23 * 3600 \
+                and time.localtime().tm_hour in (2, 3, 4):
+            try:
+                run_backup()
+            except Exception as e:
+                save_json(BACKUP_FILE, dict(info, last=time.time() - 20 * 3600, error=str(e)))  # coba lagi ±3 jam lagi
+                notify("⚠️ Backup VPS gagal", str(e)[:300])
+        time.sleep(1800)
+
+
 HANDLERS = {
     "shell": tool_shell, "job_status": tool_job_status, "write_files": tool_write_files,
     "read_file": tool_read_file, "list_files": tool_list_files, "file_link": tool_file_link,
@@ -2405,6 +2512,7 @@ def api_info() -> dict:
         "workspaces": sorted(p.name for p in WS_DIR.iterdir() if p.is_dir()),
         "previews": [{"name": p.name, "url": f"{public_url()}/p/{p.name}/"}
                      for p in sorted(PREVIEW_DIR.iterdir()) if p.is_dir() and not p.name.startswith(".")],
+        "backup": load_json(BACKUP_FILE, {}),
         "services": [{"name": n, "status": svc_status(n), "url": f"{public_url()}/s/{n}/", "command": c.get("command", "")}
                      for n, c in services.items()],
         "databases": [{"name": n, "status": db_status(n)} for n in dbs],
@@ -2479,6 +2587,14 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
             except OSError:
                 subprocess.Popen(["nohup", "/usr/local/bin/9runner", "update"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return 200, {"ok": True, "message": "Update berjalan di latar (±1–10 menit). Runner akan restart sendiri."}
+        if act == "backup":
+            def go():
+                try:
+                    notify("💾 Backup VPS selesai", run_backup())
+                except Exception as e:
+                    notify("⚠️ Backup VPS gagal", str(e)[:300])
+            threading.Thread(target=go, daemon=True).start()
+            return 200, {"ok": True, "message": "Backup berjalan di latar — hasilnya dikirim lewat notifikasi."}
         if act == "free_mem":
             r = free_memory()
             return 200, {"ok": True, **r, "message": f"Daemon build yang menganggur dihentikan di {r['cleaned']} workspace. "
@@ -2729,7 +2845,23 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
+    def _vhost(self) -> None:
+        """<nama>.SITES_DOMAIN → layanan (/s/nama) atau website statis (/p/nama)."""
+        if not SITES_DOMAIN:
+            return
+        host = (self.headers.get("Host") or "").split(":")[0].lower()
+        if not host.endswith("." + SITES_DOMAIN):
+            return
+        name = host[: -len(SITES_DOMAIN) - 1]
+        if not re.fullmatch(r"[a-z0-9-]+", name) or self.path.startswith(("/api/", "/mcp", "/dl/")):
+            return
+        if (PREVIEW_DIR / name).is_dir():
+            self.path = f"/p/{name}{self.path}"
+        else:
+            self.path = f"/s/{name}{self.path}"
+
     def _other(self):
+        self._vhost()
         path = urllib.parse.urlparse(self.path).path
         if path.startswith("/s/"):
             return self._proxy()
@@ -2740,6 +2872,7 @@ class Handler(BaseHTTPRequestHandler):
     do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _other
 
     def do_POST(self):
+        self._vhost()
         path = urllib.parse.urlparse(self.path).path
         if path.startswith("/api/"):
             return self._api("POST")
@@ -2765,6 +2898,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, json.dumps(reply, ensure_ascii=False).encode(), "application/json")
 
     def do_GET(self):
+        self._vhost()
         parsed = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(parsed.path)
         if path in ("/", "/health"):
@@ -2843,6 +2977,7 @@ def main():
     if not NO_DOCKER:
         threading.Thread(target=idle_reaper, daemon=True).start()
         threading.Thread(target=watchdog_loop, daemon=True).start()
+        threading.Thread(target=backup_loop, daemon=True).start()
     threading.Thread(target=scheduler_loop, daemon=True).start()
     for f in CHAT_DIR.glob("*.json"):
         r = load_run(f.stem)

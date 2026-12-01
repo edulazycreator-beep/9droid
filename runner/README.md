@@ -81,3 +81,14 @@ salin tokennya, lalu tambahkan Public Hostname `runner.domainmu.com` → `HTTP` 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/edulazycreator-beep/9droid/main/runner/install.sh | sudo CF_TOKEN=eyJ... CF_HOST=runner.domainmu.com bash
 ```
+
+## Website buatan agent di subdomain sendiri
+
+Dengan Cloudflare Tunnel bernama: di tunnel, tambahkan Public Hostname `*.domainmu.com` → `HTTP` → `localhost:8787`
+(dan DNS CNAME `*` → `<id-tunnel>.cfargotunnel.com` bila belum dibuat otomatis). Lalu pasang ulang dengan `SITES_DOMAIN`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/edulazycreator-beep/9droid/main/runner/install.sh | sudo SITES_DOMAIN=domainmu.com bash
+```
+
+Website statis (`publish_preview`, nama `toko`) tampil di `https://toko.domainmu.com`, layanan backend (`service`, nama `api`) di `https://api.domainmu.com`.
