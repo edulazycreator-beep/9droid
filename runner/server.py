@@ -35,7 +35,7 @@ PORT = int(os.environ.get("RUNNER_PORT", "8787"))
 IMAGE = os.environ.get("RUNNER_IMAGE", "9runner-ws")
 CPUS = str(min(float(os.environ.get("RUNNER_CPUS", "8") or 8), float(os.cpu_count() or 1)))
 MEMORY = os.environ.get("RUNNER_MEMORY", "12g")
-IDLE_STOP_SEC = int(os.environ.get("RUNNER_IDLE_STOP_MIN", "120")) * 60
+IDLE_STOP_SEC = int(os.environ.get("RUNNER_IDLE_STOP_MIN", "30")) * 60
 PUBLIC_URL_ENV = os.environ.get("RUNNER_PUBLIC_URL", "").rstrip("/")
 TUNNEL_LOG = Path(os.environ.get("RUNNER_TUNNEL_LOG", "/var/log/9runner-tunnel.log"))
 GITHUB_TOKEN = os.environ.get("RUNNER_GITHUB_TOKEN", "")
@@ -205,10 +205,30 @@ def gh_env() -> list:
     return ["-e", f"GH_TOKEN={tok}", "-e", f"GITHUB_TOKEN={tok}"] if tok else []
 
 
+def free_memory() -> dict:
+    """Hentikan daemon Gradle/Kotlin yang menganggur di semua workspace (container & file tetap)."""
+    names = [] if NO_DOCKER else docker("ps", "--filter", "name=^9r-", "--filter", "label=9runner.rev",
+                                        "--format", "{{.Names}}").stdout.split()
+    stopped = 0
+    for name in names:
+        ws = name[3:]
+        if any(j.ws == ws and j.running() for j in JOBS.values()):
+            continue  # jangan ganggu build yang sedang berjalan
+        r = subprocess.run(["docker", "exec", name, "sh", "-c",
+                            "pkill -f GradleDaemon; pkill -f KotlinCompileDaemon; pkill -f GradleWorkerMain; true"],
+                           capture_output=True)
+        stopped += r.returncode == 0
+    return {"containers": len(names), "cleaned": stopped}
+
+
 def idle_reaper() -> None:
     while True:
-        time.sleep(600)
+        time.sleep(120)
         now = time.time()
+        # Container yang menyala sejak sebelum runner restart belum tercatat — mulai hitung idle-nya sekarang.
+        if not NO_DOCKER:
+            for name in docker("ps", "--filter", "name=^9r-", "--filter", "label=9runner.rev", "--format", "{{.Names}}").stdout.split():
+                _last_used.setdefault(name[3:], now)
         for ws, t in list(_last_used.items()):
             busy = any(j.ws == ws and j.running() for j in JOBS.values())
             if not busy and now - t > IDLE_STOP_SEC:
@@ -2380,6 +2400,10 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
             except OSError:
                 subprocess.Popen(["nohup", "/usr/local/bin/9runner", "update"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return 200, {"ok": True, "message": "Update berjalan di latar (±1–10 menit). Runner akan restart sendiri."}
+        if act == "free_mem":
+            r = free_memory()
+            return 200, {"ok": True, **r, "message": f"Daemon build yang menganggur dihentikan di {r['cleaned']} workspace. "
+                                                       "Container yang tidak dipakai 30 menit juga dimatikan otomatis."}
         if act == "rotate_token":
             # Kunci baru langsung berlaku; kunci lama ditolak. Disimpan ke env supaya bertahan setelah restart.
             global TOKEN

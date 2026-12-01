@@ -65,7 +65,7 @@ RUNNER_HOST=127.0.0.1
 RUNNER_PORT=8787
 RUNNER_CPUS=$CPUS
 RUNNER_MEMORY=${MEM}g
-RUNNER_IDLE_STOP_MIN=120
+RUNNER_IDLE_STOP_MIN=30
 # Isi bila repo GitHub kamu private (token fine-grained, izin Contents: Read):
 RUNNER_GITHUB_TOKEN=
 RUNNER_PUBLIC_URL=
@@ -90,6 +90,12 @@ org.gradle.parallel=true
 org.gradle.caching=true
 GP
 fi
+# Hemat RAM: daemon Gradle mati sendiri setelah 10 menit menganggur, daemon Kotlin dibatasi.
+GPF="$DATA/cache/gradle/gradle.properties"
+grep -q '^org.gradle.daemon.idletimeout=' "$GPF" || echo 'org.gradle.daemon.idletimeout=600000' >> "$GPF"
+grep -q '^kotlin.daemon.jvmargs=' "$GPF" || echo 'kotlin.daemon.jvmargs=-Xmx1536m' >> "$GPF"
+# Container workspace yang tidak dipakai 30 menit dimatikan (dulu 120).
+sed -i 's/^RUNNER_IDLE_STOP_MIN=120$/RUNNER_IDLE_STOP_MIN=30/' "$ETC/env"
 
 say "Membangun image kerja (JDK, Android SDK, Gradle, Node, Python) — sekitar 5–10 menit pertama kali…"
 docker build -q -t 9runner-ws -f "$APP/Dockerfile" "$APP" >/dev/null

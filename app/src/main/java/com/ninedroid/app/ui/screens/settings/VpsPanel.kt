@@ -258,6 +258,11 @@ private fun StatusTab() {
     Card {
         Label("Perawatan")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SecondaryButton("Bebaskan RAM", icon = NineIcons.Bolt, onClick = {
+                // Aman: hanya menghentikan daemon build yang menganggur, tidak menyentuh build yang berjalan.
+                message = "Membebaskan RAM…"
+                scope.launch { message = runCatching { api.action("free_mem").str("message") }.getOrElse { it.message } }
+            })
             SecondaryButton("Restart runner", icon = NineIcons.Refresh, onClick = { confirm = "restart" })
             SecondaryButton("Bersihkan container", icon = NineIcons.Trash, onClick = { confirm = "cleanup" })
             SecondaryButton("Update runner", icon = NineIcons.Download, onClick = { confirm = "update" })
