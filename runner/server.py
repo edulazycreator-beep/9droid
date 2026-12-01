@@ -27,7 +27,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -45,7 +45,7 @@ APP_DIR = Path(os.environ.get("RUNNER_APP", "/opt/9runner"))
 RUNNER_TZ = os.environ.get("RUNNER_TZ", "Asia/Jakarta")
 NETWORK = "9runner-net"
 # Naikkan bila mount/konfigurasi container berubah: container lama dibuat ulang otomatis (file /work tetap).
-CONTAINER_REV = "2"
+CONTAINER_REV = "3"
 
 WS_DIR = DATA / "ws"
 JOB_DIR = DATA / "jobs"
@@ -173,10 +173,10 @@ def ensure_container(ws: str) -> None:
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError(f"Gagal menyalakan container: {r.stderr.strip()}")
-        if GITHUB_TOKEN:
-            subprocess.run(["docker", "exec", name, "bash", "-lc",
-                            "git config --global credential.helper '!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f'"],
-                           capture_output=True)
+        # Kredensial git membaca $GH_TOKEN saat dipakai (dikirim 9droid per perintah).
+        subprocess.run(["docker", "exec", name, "bash", "-lc",
+                        "git config --global credential.helper '!f() { test -n \"$GH_TOKEN\" && echo username=x-access-token && echo password=$GH_TOKEN; }; f'"],
+                       capture_output=True)
 
 
 _net_ok = False
@@ -193,6 +193,16 @@ def ensure_network() -> None:
 
 def docker(*args, timeout=120) -> subprocess.CompletedProcess:
     return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+
+
+def gh_env() -> list:
+    tok = ""
+    try:
+        tok = json.loads((DATA / "agent.json").read_text()).get("github_token") or ""
+    except (OSError, ValueError):
+        pass
+    tok = tok or GITHUB_TOKEN
+    return ["-e", f"GH_TOKEN={tok}", "-e", f"GITHUB_TOKEN={tok}"] if tok else []
 
 
 def idle_reaper() -> None:
@@ -224,7 +234,7 @@ class Job:
             argv = ["bash", "-lc", script]
             cwd = str(ws_path(ws))
         else:
-            argv = ["docker", "exec", "-w", "/work", container_name(ws), "bash", "-lc", script]
+            argv = ["docker", "exec", *gh_env(), "-w", "/work", container_name(ws), "bash", "-lc", script]
             cwd = None
         self.fh = open(self.log, "wb")
         self.proc = subprocess.Popen(argv, stdout=self.fh, stderr=subprocess.STDOUT, cwd=cwd,
@@ -657,7 +667,7 @@ def exec_json(ws: str, argv: list, timeout: int = 300) -> dict:
     if NO_DOCKER:
         r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, cwd=str(ws_path(ws)))
     else:
-        r = subprocess.run(["docker", "exec", "-w", "/work", container_name(ws), *argv],
+        r = subprocess.run(["docker", "exec", *gh_env(), "-w", "/work", container_name(ws), *argv],
                            capture_output=True, text=True, timeout=timeout)
     lines = [l for l in r.stdout.strip().splitlines() if l.strip()]
     if r.returncode != 0 or not lines:
@@ -1119,14 +1129,24 @@ Workspace default: {ws}. File unggahan pengguna ada di /uploads.
 Akhiri dengan laporan ringkas dalam bahasa pengguna: apa yang dikerjakan, hasil, dan link (file_link/preview/APK)."""
 
 
-def call_llm(endpoints: list, messages: list, tools: list) -> dict:
+def call_llm(endpoints: list, messages: list, tools: list, temperature: float = 0.3, deep=False, cancel=None) -> dict:
     last = "tidak ada endpoint model"
     for ep in endpoints:
+        if cancel and cancel():
+            raise RuntimeError("Dihentikan pengguna")
         base = str(ep.get("base_url", "")).rstrip("/")
         url = base if base.endswith("/chat/completions") else base + "/chat/completions"
-        body = {"model": ep["model"], "messages": messages, "tools": tools, "temperature": 0.3}
+        body = {"model": ep["model"], "messages": messages, "temperature": temperature}
+        if tools:
+            body["tools"] = tools
         if ep.get("max_tokens"):
             body["max_tokens"] = int(ep["max_tokens"])
+        m = str(ep["model"]).lower().split("/")[-1]
+        if deep and re.match(r"^(o1|o3|o4|gpt-5)", m):
+            body["reasoning_effort"] = "high"
+            body.pop("temperature", None)
+        if deep and "openrouter.ai" in base:
+            body["reasoning"] = {"effort": "high"}
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {ep.get('api_key', '')}"}
         if "anthropic.com" in base:
             headers["x-api-key"] = ep.get("api_key", "")
@@ -1208,6 +1228,583 @@ def run_agent_task(t, endpoints=None, system=None):
     t["finished"] = time.time()
     save_task(t)
     TASKS.pop(t["id"], None)
+
+
+# ---------------------------------------------------------------------------
+# Mesin chat VPS: seluruh percakapan 9droid dikerjakan di VPS (tetap jalan walau HP mati)
+# ---------------------------------------------------------------------------
+
+CHAT_DIR = DATA / "chat"
+CHAT_DIR.mkdir(parents=True, exist_ok=True)
+RUNS: dict = {}          # id -> state (in-memory, dipersist ke disk)
+_run_lock = threading.RLock()
+
+
+def gh_token() -> str:
+    return load_json(AGENT_CFG, {}).get("github_token") or GITHUB_TOKEN
+
+
+def safe_calc(expr: str) -> str:
+    import ast
+    import math
+    import operator as op
+    ops = {ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul, ast.Div: op.truediv, ast.Pow: op.pow,
+           ast.Mod: op.mod, ast.USub: op.neg, ast.UAdd: op.pos, ast.FloorDiv: op.floordiv}
+    funcs = {k: getattr(math, k) for k in ("sqrt", "sin", "cos", "tan", "log", "log10", "log2", "exp", "floor", "ceil",
+                                             "asin", "acos", "atan", "fabs")}
+    funcs.update(abs=abs, round=round, min=min, max=max, pow=pow)
+    consts = {"pi": math.pi, "e": math.e}
+
+    def ev(n):
+        if isinstance(n, ast.Expression):
+            return ev(n.body)
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):
+            return n.value
+        if isinstance(n, ast.BinOp) and type(n.op) in ops:
+            return ops[type(n.op)](ev(n.left), ev(n.right))
+        if isinstance(n, ast.UnaryOp) and type(n.op) in ops:
+            return ops[type(n.op)](ev(n.operand))
+        if isinstance(n, ast.Name) and n.id in consts:
+            return consts[n.id]
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in funcs:
+            return funcs[n.func.id](*[ev(a) for a in n.args])
+        raise ValueError("ekspresi tidak didukung")
+    return f"{expr} = {ev(ast.parse(expr.replace('^', '**'), mode='eval'))}"
+
+
+def tool_calculator(a):
+    return safe_calc(str(a.get("expression") or ""))
+
+
+def tool_http_request(a):
+    url = str(a.get("url") or "")
+    if not re.match(r"^https?://", url):
+        raise ValueError("url harus http(s)")
+    method = str(a.get("method") or "GET").upper()
+    body = a.get("body")
+    data = (body if isinstance(body, str) else json.dumps(body)).encode() if body is not None else None
+    headers = {"User-Agent": UA}
+    headers.update({str(k): str(v) for k, v in (a.get("headers") or {}).items()})
+    if data and "Content-Type" not in headers:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return f"HTTP {r.status}\n" + clip(r.read(2_000_000).decode(errors="replace"), 8000)
+    except urllib.error.HTTPError as e:
+        return f"HTTP {e.code}\n" + clip(e.read().decode(errors="replace"), 4000)
+
+
+def tool_run_javascript(a):
+    code = str(a.get("code") or "")
+    ws = ws_name(a.get("workspace") or "default")
+    path = ws_path(ws) / ".9runner" / f"js-{secrets.token_hex(3)}.js"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(code)
+    job = Job(ws, f"node /work/.9runner/{path.name}", "node")
+    JOBS[job.id] = job
+    wait_job(job, 60)
+    return describe_job(job)
+
+
+def tool_android_scaffold(a):
+    tpl = load_json(AGENT_CFG, {}).get("android_template") or {}
+    if not tpl:
+        raise ValueError("Template Android belum dikirim 9droid (buka 9droid sekali saat terhubung).")
+    name = str(a.get("app_name") or "").strip()
+    pkg = str(a.get("package_name") or "").strip().lower()
+    if not name or not re.match(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$", pkg):
+        raise ValueError("app_name & package_name (mis. com.nama.aplikasi) wajib")
+    ws = ws_name(a.get("workspace") or pkg.split(".")[-1])
+    dest = safe_join(ws_path(ws), str(a.get("path") or "."))
+    count = 0
+    for rel, content in tpl.items():
+        rel2 = rel.replace("zzpkg/zzapp/zzname", pkg.replace(".", "/"))
+        content = content.replace("zzpkg.zzapp.zzname", pkg).replace("ZZAPPNAMEZZ", name)
+        target = safe_join(dest, rel2)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+        count += 1
+    return (f"Template Android ({count} file) ditulis ke /work/{dest.relative_to(ws_path(ws).resolve()) if dest != ws_path(ws).resolve() else ''} "
+            f"(workspace {ws}). Lanjutkan: ubah layar di app/src/main/java/{pkg.replace('.', '/')}/, lalu build_android(path=...) "
+            "atau git init + gh repo create untuk menyimpannya di GitHub.")
+
+
+def tool_generate_image(a, run=None):
+    eps = (run or {}).get("image_endpoints") or load_json(AGENT_CFG, {}).get("image_endpoints") or []
+    if not eps:
+        raise ValueError("Tidak ada model gambar di router 9droid.")
+    prompt = str(a.get("prompt") or "").strip()
+    size = str(a.get("size") or "1024x1024")
+    last = ""
+    for ep in eps:
+        base = str(ep["base_url"]).rstrip("/")
+        body = {"model": ep["model"], "prompt": prompt, "n": 1, "size": size}
+        if "dall-e" in ep["model"]:
+            body["response_format"] = "b64_json"
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {ep.get('api_key', '')}"}
+        headers.update(ep.get("headers") or {})
+        try:
+            req = urllib.request.Request(base + "/images/generations", data=json.dumps(body).encode(), headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=240) as r:
+                data = json.loads(r.read().decode())
+            item = (data.get("data") or [{}])[0]
+            raw = base64.b64decode(item["b64_json"]) if item.get("b64_json") else urllib.request.urlopen(item["url"], timeout=60).read()
+            ws = ws_name(a.get("workspace") or "gambar")
+            rel = f"_images/{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}.png"
+            p = ws_path(ws) / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(raw)
+            if run is not None:
+                run.setdefault("images", []).append({"ws": ws, "path": rel, "prompt": prompt[:80]})
+            return f"Gambar dibuat ({ep['model']}) dan akan tampil di chat. File: /work/{rel} (workspace {ws}) · {file_link(ws, rel)}"
+        except Exception as e:
+            last = str(e)
+    raise RuntimeError(f"Gagal membuat gambar: {last}")
+
+
+ENGINE_TOOL_DEFS = WEB_TOOL_DEFS + [
+    {"name": "http_request", "description": "HTTP request ke API (GET/POST/PUT/PATCH/DELETE).",
+     "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}, "method": {"type": "string"},
+                                                      "headers": {"type": "object"}, "body": {}}, "required": ["url"]}},
+    {"name": "calculator", "description": "Hitung ekspresi matematika (+ - * / ^ %, sqrt, sin, log, …).",
+     "inputSchema": {"type": "object", "properties": {"expression": {"type": "string"}}, "required": ["expression"]}},
+    {"name": "run_javascript", "description": "Jalankan kode JavaScript (Node 22) dan kembalikan output console.",
+     "inputSchema": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
+    {"name": "android_scaffold", "description": "Tulis template proyek Android (Kotlin + Compose, siap build) ke workspace.",
+     "inputSchema": {"type": "object", "properties": {"app_name": {"type": "string"}, "package_name": {"type": "string"},
+                                                      "workspace": WS_PROP, "path": {"type": "string"}},
+                     "required": ["app_name", "package_name"]}},
+    {"name": "generate_image", "description": "Buat gambar dari teks dengan model gambar router; gambar tampil di chat.",
+     "inputSchema": {"type": "object", "properties": {"prompt": {"type": "string"}, "size": {"type": "string"},
+                                                      "workspace": WS_PROP}, "required": ["prompt"]}},
+    {"name": "update_todos", "description": "Buat/perbarui daftar tugas untuk pekerjaan multi-langkah (kirim seluruh daftar; status pending/in_progress/done).",
+     "inputSchema": {"type": "object", "properties": {"todos": {"type": "array", "items": {"type": "object", "properties": {
+         "text": {"type": "string"}, "status": {"type": "string", "enum": ["pending", "in_progress", "done"]}}}}}, "required": ["todos"]}},
+    {"name": "memory", "description": "Simpan/ubah/hapus ingatan jangka panjang tentang pengguna (fakta & preferensi yang dinyatakan pengguna).",
+     "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["save", "update", "delete"]},
+                                                      "text": {"type": "string"}, "id": {"type": "string"}}, "required": ["action"]}},
+    {"name": "canvas", "description": ("Tampilkan hasil panjang yang akan disimpan/diedit/dibagikan di layar Kanvas: dokumen (markdown), "
+                                       "halaman HTML satu file (html), atau kode (code+language). action=create/update(isi penuh)/edit(old_text→new_text)."),
+     "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["create", "update", "edit"]},
+                                                      "id": {"type": "string"}, "title": {"type": "string"},
+                                                      "type": {"type": "string", "enum": ["markdown", "html", "code"]},
+                                                      "language": {"type": "string"}, "content": {"type": "string"},
+                                                      "old_text": {"type": "string"}, "new_text": {"type": "string"}},
+                     "required": ["action"]}},
+    {"name": "load_skill", "description": "Muat instruksi lengkap sebuah skill.",
+     "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}},
+]
+ASK_DEF = {"name": "ask_user", "description": ("Tanyakan SATU hal penting ke pengguna dengan 2-4 pilihan (pengguna bisa mengetik sendiri). "
+                                               "Hanya untuk pekerjaan besar yang ambigu. Maks 2 kali per tugas."),
+           "inputSchema": {"type": "object", "properties": {"question": {"type": "string"},
+                                                            "options": {"type": "array", "items": {"type": "string"}},
+                                                            "multiple": {"type": "boolean"}}, "required": ["question", "options"]}}
+DELEGATE_DEF = {"name": "delegate_to_agent", "description": "Serahkan sub-tugas ke agent spesialis lain lalu terima hasilnya. Panggil beberapa sekaligus agar paralel.",
+                "inputSchema": {"type": "object", "properties": {"agent": {"type": "string"}, "task": {"type": "string"}},
+                                "required": ["agent", "task"]}}
+CORE_RUNNER = ["shell", "job_status", "write_files", "read_file", "list_files", "file_link", "build_android",
+               "publish_preview", "browse", "transcribe", "service", "database", "schedule"]
+
+VPS_CHAT_NOTE = """
+
+[Lingkungan: kamu berjalan di VPS milik pengguna (mode VPS 9droid)]
+- Pekerjaan tetap berjalan walau aplikasi ditutup; pengguna melihat progresmu saat membuka aplikasi.
+- Komputer: container Linux per workspace (/work permanen; lampiran pengguna di /uploads) dengan git, gh (GitHub CLI, sudah login lewat GH_TOKEN bila tersedia), Node 22, Python, JDK 17 + Android SDK, ffmpeg.
+- GitHub di mode ini lewat shell: `git clone https://github.com/OWNER/REPO`, edit dengan write_files, lalu `git add -A && git commit -m ... && git push`; repo baru: `gh repo create NAMA --public --clone`; status Actions: `gh run list -R OWNER/REPO`; GitHub Pages: `gh api -X POST repos/OWNER/REPO/pages -f source[branch]=main -f source[path]=/`. Tool github_* versi HP tidak ada di sini — pakai git/gh.
+- Aplikasi Android: android_scaffold → kode → build_android (APK ditandatangani kunci tetap) → kirim link APK.
+- Website: tulis file → publish_preview (atau GitHub Pages) → PERIKSA dengan browse (mobile & desktop) sebelum melapor."""
+
+
+def risk_of(name: str, args: dict) -> str:
+    """'none' | 'write' | 'destructive'."""
+    cmd = str(args.get("command") or "")
+    if name == "database" and args.get("action") == "delete":
+        return "destructive"
+    if name == "service" and args.get("action") in ("stop",):
+        return "destructive"
+    if name == "shell":
+        if re.search(r"rm\s+-[a-z]*r[a-z]*f?\s+(/|~|\*|\.\s|\.\.)|git\s+push\s+.*(--force|-f\b)|gh\s+repo\s+delete|drop\s+(database|table)|mkfs|dd\s+if=|truncate\s+table|:\(\)\s*\{",
+                     cmd, re.I):
+            return "destructive"
+        return "write"
+    if name in ("write_files", "build_android", "publish_preview", "service", "database", "schedule", "android_scaffold",
+                "generate_image", "http_request"):
+        if name == "http_request" and str(args.get("method") or "GET").upper() == "GET":
+            return "none"
+        if name in ("service", "database", "schedule") and args.get("action") in ("list", "logs", "url"):
+            return "none"
+        return "write"
+    return "none"
+
+
+def run_path(rid: str) -> Path:
+    return CHAT_DIR / f"{re.sub(r'[^a-z0-9]', '', rid)}.json"
+
+
+def persist_run(run: dict) -> None:
+    with _run_lock:
+        run["rev"] = run.get("rev", 0) + 1
+        run["updated"] = time.time()
+        data = {k: v for k, v in run.items() if not k.startswith("_")}
+        tmp = run_path(run["id"]).with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False))
+        tmp.replace(run_path(run["id"]))
+
+
+def load_run(rid: str):
+    with _run_lock:
+        if rid in RUNS:
+            return RUNS[rid]
+    try:
+        return json.loads(run_path(rid).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def new_step(run, type_, title, input_="", output="", status="DONE", iteration=1, parent=None):
+    st = {"id": secrets.token_hex(6), "type": type_, "title": title, "input": input_[:4000], "output": output[:4000],
+          "status": status, "durationMs": 0, "iteration": iteration, "children": []}
+    (parent["children"] if parent is not None else run["steps"]).append(st)
+    return st
+
+
+def wait_user(run, kind: str, payload: dict, timeout: int = 1800):
+    """Berhenti & tunggu jawaban pengguna (izin/pertanyaan). Mengembalikan jawaban atau None bila habis waktu."""
+    ev = threading.Event()
+    run["_wait"] = {"event": ev, "answer": None}
+    run["pending"] = {"kind": kind, **payload, "since": time.time()}
+    run["status"] = "waiting_approval" if kind == "approval" else "waiting_input"
+    persist_run(run)
+    deadline = time.time() + timeout
+    while not ev.is_set() and time.time() < deadline:
+        if run.get("_cancel"):
+            break
+        ev.wait(2)
+    ans = run["_wait"]["answer"]
+    run["pending"] = None
+    run["status"] = "running"
+    run.pop("_wait", None)
+    persist_run(run)
+    return ans
+
+
+def engine_call(run, messages, tools, temperature):
+    eps = run["endpoints"]
+    try:
+        data = call_llm(eps, messages, tools, temperature=temperature, deep=run.get("deep_think"), cancel=lambda: run.get("_cancel"))
+    except RuntimeError:
+        # Model tanpa dukungan gambar: buang screenshot lalu coba sekali lagi.
+        if not any(isinstance(m.get("content"), list) for m in messages):
+            raise
+        for m in messages:
+            if isinstance(m.get("content"), list):
+                m["content"] = "[Screenshot tidak bisa dikirim ke model ini (tidak mendukung gambar)]"
+        data = call_llm(eps, messages, tools, temperature=temperature, deep=run.get("deep_think"), cancel=lambda: run.get("_cancel"))
+    u = data.get("usage") or {}
+    run["usage"]["prompt"] += int(u.get("prompt_tokens") or 0)
+    run["usage"]["completion"] += int(u.get("completion_tokens") or 0)
+    run["model"] = data.get("model") or eps[0].get("model")
+    return data
+
+
+def summarize_middle(run, messages):
+    """Ringkas langkah lama bila konteks membengkak (seperti compaction)."""
+    if len(messages) < 8:
+        return
+    head, middle, tail = messages[:2], messages[2:-4], messages[-4:]
+    while tail and tail[0].get("role") == "tool":  # jangan memotong pasangan tool_call/tool
+        middle.append(tail.pop(0))
+    transcript = "\n".join(f"{m.get('role')}: {str(m.get('content') or '')[:1200]}"
+                           + (" " + json.dumps([c['function']['name'] for c in m.get('tool_calls', [])]) if m.get('tool_calls') else "")
+                           for m in middle)[:60000]
+    try:
+        data = engine_call(run, [{"role": "system", "content": "Ringkas progres kerja agent ini (maks 250 kata): tujuan, yang sudah dilakukan & hasil penting (file, commit, link), error yang dicoba, langkah berikutnya."},
+                                 {"role": "user", "content": transcript}], [], 0.2)
+        summary = data["choices"][0]["message"].get("content") or ""
+    except Exception:
+        return
+    todo = run.get("todos_text") or ""
+    messages[:] = head + [{"role": "assistant", "content": "[Ringkasan progres]\n" + summary + (f"\n\n[Daftar tugas]\n{todo}" if todo else "")},
+                          {"role": "user", "content": "[Sistem] Riwayat lama sudah diringkas. Lanjutkan dari langkah terakhir."}] + tail
+    new_step(run, "ROUTING", "Konteks diringkas", output="Langkah lama diringkas agar konteks tetap ringan.")
+
+
+def exec_tool(run, agent, name, args, depth, parent_step):
+    if name in HANDLERS and name in CORE_RUNNER:
+        if "workspace" not in args and name not in ("job_status", "database", "schedule"):
+            args["workspace"] = run["workspace"]
+        out = HANDLERS[name](args)
+        if isinstance(out, dict):
+            for im in out.get("images", [])[:2]:
+                run.setdefault("_vision", []).append(im)
+            out = out.get("text", "")
+        return out
+    simple = {"web_search": tool_web_search, "web_fetch": tool_web_fetch, "http_request": tool_http_request,
+              "calculator": tool_calculator, "android_scaffold": tool_android_scaffold}
+    if name in simple:
+        if name == "android_scaffold" and "workspace" not in args:
+            args["workspace"] = run["workspace"]
+        return simple[name](args)
+    if name == "run_javascript":
+        args.setdefault("workspace", run["workspace"])
+        return tool_run_javascript(args)
+    if name == "generate_image":
+        args.setdefault("workspace", run["workspace"])
+        return tool_generate_image(args, run)
+    if name == "update_todos":
+        todos = args.get("todos") or []
+        if isinstance(todos, str):
+            todos = json.loads(todos)
+        box = {"done": "[x]", "in_progress": "[~]"}
+        run["todos_text"] = "\n".join(f"{box.get(t.get('status'), '[ ]')} {t.get('text', '')}" for t in todos if isinstance(t, dict))
+        return "Daftar tugas:\n" + run["todos_text"]
+    if name == "memory":
+        op = {"action": args.get("action"), "text": args.get("text"), "id": args.get("id")}
+        run.setdefault("memory_ops", []).append(op)
+        return "Ingatan diperbarui." if op["action"] != "save" else f"Tersimpan di ingatan: {op['text']}"
+    if name == "canvas":
+        return canvas_op(run, args)
+    if name == "load_skill":
+        sk = next((s for s in run.get("skills", []) if s.get("name") == str(args.get("name", "")).strip("/")), None)
+        return f"Instruksi skill /{sk['name']}:\n{sk['instructions']}" if sk else "Skill tidak ditemukan."
+    if name == "ask_user":
+        opts = args.get("options") or []
+        if isinstance(opts, str):
+            opts = [o.strip() for o in re.split(r"[\n;|]", opts) if o.strip()]
+        ans = wait_user(run, "question", {"question": str(args.get("question") or ""), "options": opts[:6],
+                                          "multiple": bool(args.get("multiple"))})
+        return f"Jawaban pengguna: {ans}" if ans else "Pengguna tidak menjawab. Ambil asumsi paling wajar, sebutkan, lalu lanjutkan."
+    if name == "delegate_to_agent":
+        return delegate(run, agent, args, depth, parent_step)
+    return f"Tool '{name}' tidak tersedia di mode VPS."
+
+
+def canvas_op(run, a):
+    action = str(a.get("action") or "create")
+    canv = run.setdefault("canvases", {})
+    cid = str(a.get("id") or "")
+    if action == "create" or not cid:
+        cid = cid or secrets.token_hex(4)
+        canv[cid] = {"id": cid, "title": a.get("title") or "Kanvas", "type": a.get("type") or "markdown",
+                     "language": a.get("language") or "", "content": str(a.get("content") or "")}
+    else:
+        cur = canv.get(cid) or {"id": cid, "title": a.get("title") or "Kanvas", "type": a.get("type") or "markdown",
+                                "language": a.get("language") or "", "content": ""}
+        if action == "edit":
+            old, new = str(a.get("old_text") or ""), str(a.get("new_text") or "")
+            n = cur["content"].count(old) if old else 0
+            if n != 1:
+                return "old_text tidak ditemukan persis/unik di kanvas; kirim action=update dengan isi lengkap."
+            cur["content"] = cur["content"].replace(old, new)
+        else:
+            cur["content"] = str(a.get("content") or "")
+        if a.get("title"):
+            cur["title"] = a["title"]
+        canv[cid] = cur
+    run.setdefault("canvas_ops", [])
+    run["canvas_ops"] = [o for o in run["canvas_ops"] if o["id"] != cid] + [dict(canv[cid])]
+    return f"Kanvas \"{canv[cid]['title']}\" (id={cid}) tampil untuk pengguna. Di chat cukup ringkas isinya."
+
+
+def delegate(run, agent, a, depth, parent_step):
+    if depth >= 2:
+        return "Delegasi bertingkat tidak diizinkan. Kerjakan langsung."
+    target = str(a.get("agent") or "").strip().lower()
+    task = str(a.get("task") or "")
+    agents = run.get("agents") or []
+    sub = next((x for x in agents if x["name"].lower() == target), None) or next((x for x in agents if target in x["name"].lower()), None)
+    if not sub:
+        return "Agent tidak ditemukan. Pilihan: " + ", ".join(x["name"] for x in agents)
+    if sub["name"] == agent["name"]:
+        return "Tidak bisa mendelegasikan ke diri sendiri."
+    step = new_step(run, "TOOL_CALL", f"{sub.get('emoji', '')} {sub['name']}".strip(), input_=task, status="RUNNING", parent=parent_step)
+    sub_agent = dict(sub, system=sub["system"] + "\n\nKamu dipanggil agent lain sebagai sub-agent. Kerjakan tugasnya lalu laporkan hasil ringkas & konkret.")
+    text = agent_loop(run, sub_agent, [{"role": "user", "content": task}], depth + 1, step)
+    step["status"] = "DONE"
+    step["output"] = text[:4000]
+    return text
+
+
+def tools_for(agent, depth, run):
+    names = set(CORE_RUNNER) | {"web_search", "web_fetch", "http_request", "calculator", "run_javascript",
+                                 "android_scaffold", "update_todos", "canvas"}
+    if run.get("image_endpoints"):
+        names.add("generate_image")
+    if depth == 0:
+        names |= {"memory", "load_skill"} if run.get("memory_enabled", True) else {"load_skill"}
+    defs = [d for d in TOOLS if d["name"] in names] + [d for d in ENGINE_TOOL_DEFS if d["name"] in names]
+    if depth == 0:
+        defs.append(ASK_DEF)
+    if depth < 2 and len(run.get("agents") or []) > 1:
+        roster = "; ".join(f"{x['name']}: {x.get('role', '')[:90]}" for x in run["agents"] if x["name"] != agent["name"])
+        defs.append(dict(DELEGATE_DEF, description=DELEGATE_DEF["description"] + " Agent: " + roster))
+    return [{"type": "function", "function": {"name": d["name"], "description": d["description"], "parameters": d["inputSchema"]}}
+            for d in defs]
+
+
+def agent_loop(run, agent, messages_tail, depth, parent_step):
+    system = agent["system"] + VPS_CHAT_NOTE
+    messages = [{"role": "system", "content": system}] + messages_tail
+    tools = tools_for(agent, depth, run)
+    max_iter = int(agent.get("max_iterations") or 20) * (1 + int(run.get("auto_rounds") or 0))
+    final = ""
+    carry = ""
+    continuations = 0
+    for it in range(1, max_iter + 1):
+        if run.get("_cancel"):
+            raise RuntimeError("Dihentikan pengguna")
+        total = sum(len(str(m.get("content") or "")) for m in messages)
+        if total > 120_000:
+            for m in messages[1:-6]:
+                if m.get("role") == "tool" and len(m.get("content") or "") > 1500:
+                    m["content"] = m["content"][:1500] + "\n…[hasil lama dipangkas]"
+            if sum(len(str(m.get("content") or "")) for m in messages) > 240_000:
+                summarize_middle(run, messages)
+        if it == max_iter:
+            messages.append({"role": "user", "content": "[Sistem] Ini langkah terakhir. Berikan jawaban akhir sekarang tanpa memanggil tool."})
+        data = engine_call(run, messages, tools if it < max_iter else [], float(agent.get("temperature") or 0.5))
+        choice = data["choices"][0]
+        msg = choice.get("message") or {}
+        content = msg.get("content") or ""
+        if isinstance(content, list):
+            content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+        calls = msg.get("tool_calls") or []
+        reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
+        if reasoning and depth == 0:
+            new_step(run, "REASONING", f"Reasoning model (iterasi {it})", output=str(reasoning)[:4000], iteration=it, parent=parent_step)
+        if not calls:
+            if choice.get("finish_reason") == "length" and continuations < 3 and content:
+                continuations += 1
+                carry += content
+                messages.append({"role": "assistant", "content": content})
+                messages.append({"role": "user", "content": "[Sistem] Jawabanmu terpotong batas panjang. Lanjutkan PERSIS dari karakter terakhir tanpa mengulang."})
+                if depth == 0:
+                    run["text"] = carry
+                    persist_run(run)
+                continue
+            final = carry + content
+            break
+        if content.strip():
+            new_step(run, "REASONING", f"Pemikiran (iterasi {it})", output=content, iteration=it, parent=parent_step)
+        messages.append({"role": "assistant", "content": content, "tool_calls": calls})
+        # Delegasi paralel; tool lain berurutan.
+        results = {}
+        dels = [c for c in calls if c.get("function", {}).get("name") == "delegate_to_agent"]
+        if len(dels) > 1:
+            threads = []
+            for c in dels:
+                def work(c=c):
+                    try:
+                        results[c["id"]] = delegate(run, agent, json.loads(c["function"].get("arguments") or "{}"), depth, parent_step)
+                    except Exception as e:
+                        results[c["id"]] = f"Error: {e}"
+                th = threading.Thread(target=work, daemon=True)
+                th.start()
+                threads.append(th)
+            persist_run(run)
+            for th in threads:
+                th.join()
+        for c in calls:
+            fn = c.get("function", {})
+            name = fn.get("name", "")
+            if c.get("id") in results:
+                messages.append({"role": "tool", "tool_call_id": c.get("id", ""), "content": clip(str(results[c["id"]]), 12000)})
+                continue
+            try:
+                args = json.loads(fn.get("arguments") or "{}")
+            except ValueError:
+                args = {}
+                if choice.get("finish_reason") == "length":
+                    messages.append({"role": "tool", "tool_call_id": c.get("id", ""),
+                                     "content": "Argumen terpotong batas output — TIDAK dijalankan. Pecah jadi panggilan lebih kecil (satu file per panggilan)."})
+                    continue
+            step = new_step(run, "TOOL_CALL", name, input_=json.dumps(args, ensure_ascii=False, indent=1), status="RUNNING",
+                            iteration=it, parent=parent_step) if name != "delegate_to_agent" else None
+            if step is not None:
+                persist_run(run)
+            started = time.time()
+            out, is_err = "", False
+            level = risk_of(name, args)
+            mode = run.get("approval_mode", "auto")
+            allowed = run.setdefault("allowed_tools", [])
+            need = (level == "destructive" and mode != "full") or (level == "write" and mode == "ask" and name not in allowed)
+            if need:
+                summary = (args.get("command") or args.get("action") or "")[:300]
+                ans = wait_user(run, "approval", {"tool": name, "summary": f"{name}: {summary}".strip(": "),
+                                                  "detail": json.dumps(args, ensure_ascii=False, indent=1)[:3000],
+                                                  "destructive": level == "destructive"})
+                if ans == "allow_tool":
+                    allowed.append(name)
+                elif ans == "allow_all":
+                    run["approval_mode"] = "full"
+                elif ans != "allow":
+                    out, is_err = "Pengguna menolak tindakan ini. Jangan ulangi tanpa izin; cari alternatif.", True
+            if not is_err:
+                try:
+                    out = str(exec_tool(run, agent, name, args, depth, step))
+                except Exception as e:
+                    out, is_err = f"Error: {e}", True
+            out = clip(out, 12000)
+            if step is not None:
+                step.update(output=out[:4000], status="ERROR" if is_err else "DONE", durationMs=int((time.time() - started) * 1000))
+            messages.append({"role": "tool", "tool_call_id": c.get("id", ""), "content": out})
+            persist_run(run)
+        vision = run.pop("_vision", [])
+        if vision:
+            messages.append({"role": "user", "content": [{"type": "text", "text": "[Screenshot dari tool di atas — periksa tampilannya]"}] +
+                             [{"type": "image_url", "image_url": {"url": f"data:{im['mime']};base64,{im['data']}"}} for im in vision[:2]]})
+    else:
+        final = carry + "\n\n_Batas langkah tercapai._"
+    return final
+
+
+def chat_run_thread(run):
+    try:
+        msgs = list(run.pop("_history", []))
+        msgs.append({"role": "user", "content": run["input"]})
+        text = agent_loop(run, run["agent"], msgs, 0, None)
+        run["text"] = text or "(selesai tanpa teks)"
+        run["status"] = "done"
+    except Exception as e:
+        run["status"] = "cancelled" if run.get("_cancel") else "error"
+        run["error"] = str(e)
+    run["finished"] = time.time()
+    persist_run(run)
+    with _run_lock:
+        RUNS.pop(run["id"], None)
+
+
+def start_chat_run(data: dict) -> dict:
+    if not data.get("endpoints"):
+        raise ValueError("endpoints kosong")
+    agent = data.get("agent") or {}
+    if not agent.get("system"):
+        raise ValueError("agent.system kosong")
+    cfg = load_json(AGENT_CFG, {})
+    if data.get("github_token") and data["github_token"] != cfg.get("github_token"):
+        cfg["github_token"] = data["github_token"]
+        save_json(AGENT_CFG, cfg)
+    run = {
+        "id": secrets.token_hex(6), "session_id": str(data.get("session_id") or ""), "status": "running",
+        "created": time.time(), "finished": None, "agent": agent, "agents": data.get("agents") or [],
+        "input": str(data.get("input") or ""), "endpoints": data["endpoints"], "image_endpoints": data.get("image_endpoints") or [],
+        "workspace": ws_name(data.get("workspace") or "chat"), "approval_mode": data.get("approval_mode") or "auto",
+        "auto_rounds": int(data.get("auto_rounds") or 0), "deep_think": bool(data.get("deep_think")),
+        "skills": data.get("skills") or [], "memory_enabled": data.get("memory_enabled", True),
+        "steps": [], "text": "", "pending": None, "usage": {"prompt": 0, "completion": 0}, "model": "",
+        "images": [], "memory_ops": [], "canvas_ops": [], "canvases": {c["id"]: c for c in data.get("canvases") or [] if c.get("id")},
+        "_history": data.get("history") or [],
+    }
+    with _run_lock:
+        RUNS[run["id"]] = run
+    persist_run(run)
+    threading.Thread(target=chat_run_thread, args=(run,), daemon=True).start()
+    return run
+
+
+def public_run(run: dict) -> dict:
+    return {k: v for k, v in run.items() if not k.startswith("_") and k not in ("endpoints", "image_endpoints", "agents", "skills", "canvases")}
 
 
 HANDLERS = {
@@ -1433,7 +2030,7 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
         return 200, {"id": job.id, "running": job.running(), "exit_code": job.exit_code, "output": job.output()[-20000:]}
     if path == "/api/agent-config" and method == "POST":
         cfg = load_json(AGENT_CFG, {})
-        for k in ("endpoints", "system", "max_steps", "tz"):
+        for k in ("endpoints", "system", "max_steps", "tz", "android_template", "image_endpoints", "github_token"):
             if k in data:
                 cfg[k] = data[k]
         save_json(AGENT_CFG, cfg)
@@ -1456,6 +2053,39 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
             return 200, {"ok": True}
         t = load_task(m.group(1))
         return (200, t) if t else (404, {"error": "tugas tidak ada"})
+    if path == "/api/chat/run" and method == "POST":
+        run = start_chat_run(data)
+        return 200, {"id": run["id"], "status": run["status"]}
+    if path == "/api/chat/active" and method == "GET":
+        with _run_lock:
+            act = [{"id": r["id"], "session_id": r["session_id"], "status": r["status"]} for r in RUNS.values()]
+        return 200, {"runs": act}
+    m = re.match(r"^/api/chat/runs/([a-z0-9]+)(/respond|/cancel|/ack)?$", path)
+    if m:
+        rid, act = m.group(1), m.group(2)
+        run = load_run(rid)
+        if not run:
+            return 404, {"error": "run tidak ada"}
+        if act == "/respond" and method == "POST":
+            w = run.get("_wait")
+            if w:
+                w["answer"] = data.get("answer")
+                w["event"].set()
+            return 200, {"ok": bool(w)}
+        if act == "/cancel" and method == "POST":
+            run["_cancel"] = True
+            w = run.get("_wait")
+            if w:
+                w["event"].set()
+            return 200, {"ok": True}
+        if act == "/ack" and method == "POST":
+            if run.get("status") not in ("running", "waiting_approval", "waiting_input"):
+                run_path(rid).unlink(missing_ok=True)
+            return 200, {"ok": True}
+        rev = q("rev")
+        if rev and str(run.get("rev")) == rev:
+            return 200, {"rev": run.get("rev"), "unchanged": True}
+        return 200, public_run(run)
     if path == "/api/schedules" and method == "GET":
         return 200, {"schedules": [i | {"next_text": fmt_time(i["next"])} for i in load_json(SCHED_FILE, [])], "tz": tz_name()}
     if path == "/api/schedules" and method == "POST":
@@ -1668,6 +2298,13 @@ def main():
     if not NO_DOCKER:
         threading.Thread(target=idle_reaper, daemon=True).start()
     threading.Thread(target=scheduler_loop, daemon=True).start()
+    for f in CHAT_DIR.glob("*.json"):
+        r = load_run(f.stem)
+        if r and r.get("status") in ("running", "waiting_approval", "waiting_input"):
+            r.update(status="error", error="Runner restart saat chat berjalan. Kirim 'lanjutkan' untuk meneruskan.", finished=time.time(), pending=None)
+            persist_run(r)
+        elif r and time.time() - (r.get("updated") or 0) > 14 * 86400:
+            f.unlink(missing_ok=True)
     # Tugas yang terputus karena restart ditandai gagal agar tidak "berjalan" selamanya.
     for f in TASK_DIR.glob("*.json"):
         t = load_task(f.stem)

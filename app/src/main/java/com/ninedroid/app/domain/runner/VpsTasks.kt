@@ -39,8 +39,8 @@ class VpsTasks(
     fun hasPending(): Boolean = prefs.all.keys.any { it.startsWith("t_") }
 
     /** Endpoint model (format OpenAI-compatible) dari grup router agent, maks 3 untuk cadangan. */
-    suspend fun endpoints(groupId: String?): List<Map<String, Any?>> =
-        router.orderedCandidates(groupId).second.asSequence().mapNotNull { router.resolve(it) }.take(3).map { ep ->
+    suspend fun endpoints(groupId: String?, max: Int = 3, kind: ApiRouterEngine.Kind = ApiRouterEngine.Kind.CHAT): List<Map<String, Any?>> =
+        router.orderedCandidates(groupId, kind).second.asSequence().mapNotNull { router.resolve(it) }.take(max).map { ep ->
             val base = when (ep.providerType) {
                 ProviderType.GEMINI -> ep.baseUrl.trimEnd('/') + "/openai"
                 else -> ep.baseUrl
@@ -53,7 +53,14 @@ class VpsTasks(
         val agent = agents.getAll().firstOrNull { it.isDefault } ?: agents.getDefault() ?: return
         val eps = endpoints(agent.routerGroupId)
         if (eps.isEmpty()) return
-        api.pushAgentConfig(mapOf("endpoints" to eps, "system" to agent.systemPrompt, "tz" to TimeZone.getDefault().id))
+        val template = com.ninedroid.app.domain.agent.tools.AndroidScaffold.files("ZZAPPNAMEZZ", "zzpkg.zzapp.zzname", 26, "")
+        api.pushAgentConfig(
+            mapOf(
+                "endpoints" to eps, "system" to agent.systemPrompt, "tz" to TimeZone.getDefault().id,
+                "android_template" to template,
+                "image_endpoints" to runCatching { endpoints(null, 3, ApiRouterEngine.Kind.IMAGE) }.getOrDefault(emptyList())
+            )
+        )
     }
 
     suspend fun start(sessionId: String, agent: AgentProfileEntity, prompt: String): String {
@@ -157,6 +164,7 @@ class VpsTaskWorker(appContext: Context, params: WorkerParameters) : CoroutineWo
     override suspend fun doWork(): Result {
         val container = (applicationContext as NineDroidApplication).container
         runCatching { container.vpsTasks.sync() }
+        runCatching { container.remoteChat.syncPending() }
         return Result.success()
     }
 }

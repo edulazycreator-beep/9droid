@@ -27,6 +27,7 @@ import com.ninedroid.app.data.repository.BuiltinAgents
 import com.ninedroid.app.domain.runner.RunnerConnector
 import com.ninedroid.app.domain.runner.RunnerApi
 import com.ninedroid.app.domain.runner.VpsTasks
+import com.ninedroid.app.domain.runner.RemoteChat
 import com.ninedroid.app.domain.runner.bool
 import com.ninedroid.app.domain.runner.str
 import com.ninedroid.app.domain.agent.mcp.McpTool
@@ -167,6 +168,12 @@ class AppContainer(context: Context) {
     val builtinAgents: BuiltinAgents by lazy { BuiltinAgents(appContext, agentRepository) }
     val runnerApi: RunnerApi by lazy { RunnerApi(okHttpClient, toolsRepository) }
     val vpsTasks: VpsTasks by lazy { VpsTasks(appContext, runnerApi, routerEngine, chatRepository, agentRepository) }
+    val remoteChat: RemoteChat by lazy {
+        RemoteChat(
+            appContext, runnerApi, okHttpClient, chatRepository, agentRepository, settingsRepository, agentOrchestrator,
+            vpsTasks, skillStore, memoryStore, canvasStore, attachmentStore, gitHubApi
+        )
+    }
     val runnerConnector: RunnerConnector by lazy {
         RunnerConnector(toolsRepository, mcpClient, agentRepository, builtinAgents, settingsRepository)
     }

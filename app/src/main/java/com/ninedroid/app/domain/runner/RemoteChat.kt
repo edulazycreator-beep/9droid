@@ -1,0 +1,235 @@
+package com.ninedroid.app.domain.runner
+
+import android.content.Context
+import com.ninedroid.app.data.local.entity.AgentProfileEntity
+import com.ninedroid.app.data.local.entity.ChatSessionEntity
+import com.ninedroid.app.data.local.entity.MessageEntity
+import com.ninedroid.app.data.model.MessageRole
+import com.ninedroid.app.data.repository.AgentRepository
+import com.ninedroid.app.data.repository.CanvasStore
+import com.ninedroid.app.data.repository.ChatRepository
+import com.ninedroid.app.data.repository.MemoryStore
+import com.ninedroid.app.data.repository.SettingsRepository
+import com.ninedroid.app.data.repository.SkillStore
+import com.ninedroid.app.domain.agent.AgentOrchestrator
+import com.ninedroid.app.domain.agent.AgentStep
+import com.ninedroid.app.domain.agent.AgentSteps
+import com.ninedroid.app.domain.agent.tools.CanvasTool
+import com.ninedroid.app.domain.attachments.Attachment
+import com.ninedroid.app.domain.attachments.AttachmentJson
+import com.ninedroid.app.domain.attachments.AttachmentKind
+import com.ninedroid.app.domain.attachments.AttachmentStore
+import com.ninedroid.app.domain.github.GitHubApi
+import com.ninedroid.app.system.AgentRunService
+import com.ninedroid.app.system.AppVisibility
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+/**
+ * Mode VPS: seluruh pekerjaan chat dijalankan agent di VPS Runner.
+ * HP hanya mengirim pesan, menampilkan progres, menjawab izin/pertanyaan, lalu menyimpan hasil.
+ * Pekerjaan tetap berjalan walau aplikasi ditutup; hasilnya diambil saat aplikasi dibuka / oleh worker.
+ */
+class RemoteChat(
+    private val context: Context,
+    private val api: RunnerApi,
+    private val http: OkHttpClient,
+    private val chats: ChatRepository,
+    private val agents: AgentRepository,
+    private val settings: SettingsRepository,
+    private val orchestrator: AgentOrchestrator,
+    private val vps: VpsTasks,
+    private val skills: SkillStore,
+    private val memory: MemoryStore,
+    private val canvases: CanvasStore,
+    private val attachments: AttachmentStore,
+    private val github: GitHubApi
+) {
+    private val prefs = context.getSharedPreferences("ninedroid_remote_chat", Context.MODE_PRIVATE)
+    private val mutex = Mutex()
+
+    suspend fun enabled(): Boolean = settings.current.vpsMode && api.isConnected()
+
+    /** Run yang sedang berjalan untuk sesi ini (bila ada). */
+    fun pendingFor(sessionId: String): String? =
+        prefs.all.entries.firstOrNull { it.key.startsWith("r_") && it.value == sessionId }?.key?.removePrefix("r_")
+
+    fun hasPending(): Boolean = prefs.all.keys.any { it.startsWith("r_") }
+
+    suspend fun start(
+        session: ChatSessionEntity,
+        agent: AgentProfileEntity,
+        history: List<MessageEntity>,
+        input: String,
+        deepThink: Boolean
+    ): String {
+        val eps = vps.endpoints(agent.routerGroupId, max = 5)
+        require(eps.isNotEmpty()) { "Tidak ada API key aktif untuk agent ini" }
+        val visible = agents.getVisible()
+        val s = settings.current
+        val mode = if (session.id in s.autoApproveSessions) "full" else s.approvalMode
+        val body = mapOf(
+            "session_id" to session.id,
+            "input" to input,
+            "workspace" to "chat-" + session.id.take(8),
+            "agent" to mapOf(
+                "name" to agent.name, "emoji" to agent.emoji,
+                "system" to orchestrator.remoteSystemPrompt(agent, session.summary, session.id, deepThink),
+                "max_iterations" to agent.maxIterations.coerceIn(1, s.maxAgentIterations.coerceIn(1, 50)),
+                "temperature" to agent.temperature
+            ),
+            "agents" to visible.map {
+                mapOf(
+                    "name" to it.name, "emoji" to it.emoji, "system" to it.systemPrompt,
+                    "role" to it.systemPrompt.substringBefore('\n').take(140),
+                    "max_iterations" to it.maxIterations, "temperature" to it.temperature
+                )
+            },
+            "history" to history.filter { !it.isError && it.content.isNotBlank() && it.role != MessageRole.SYSTEM }
+                .takeLast(30)
+                .map { mapOf("role" to if (it.role == MessageRole.USER) "user" else "assistant", "content" to it.content.take(20_000)) },
+            "endpoints" to eps,
+            "image_endpoints" to runCatching { vps.endpoints(null, 3, com.ninedroid.app.domain.router.ApiRouterEngine.Kind.IMAGE) }.getOrDefault(emptyList()),
+            "github_token" to runCatching { github.requireToken() }.getOrNull(),
+            "approval_mode" to mode,
+            "auto_rounds" to s.autoContinueRounds,
+            "deep_think" to deepThink,
+            "memory_enabled" to s.memoryEnabled,
+            "skills" to skills.all().map { mapOf("name" to it.name, "instructions" to it.instructions) },
+            "canvases" to canvases.forSession(session.id).takeLast(6).map {
+                mapOf("id" to it.id, "title" to it.title, "type" to it.type, "language" to it.language,
+                    "content" to canvases.content(it.id).orEmpty().take(60_000))
+            }
+        )
+        val id = api.rpc("POST", "/api/chat/run", body).str("id") ?: error("Runner tidak mengembalikan id")
+        prefs.edit().putString("r_$id", session.id).apply()
+        VpsTasks.Scheduler.apply(context, true)
+        return id
+    }
+
+    /** null = tidak berubah sejak [rev]. */
+    suspend fun poll(runId: String, rev: Long?): JsonObject? {
+        val r = api.rpc("GET", "/api/chat/runs/$runId", query = rev?.let { mapOf("rev" to it.toString()) } ?: emptyMap())
+        return if (r.bool("unchanged")) null else r
+    }
+
+    suspend fun respond(runId: String, answer: String?) {
+        api.rpc("POST", "/api/chat/runs/$runId/respond", mapOf("answer" to answer))
+    }
+
+    suspend fun cancel(runId: String) {
+        runCatching { api.rpc("POST", "/api/chat/runs/$runId/cancel", emptyMap<String, Any?>()) }
+    }
+
+    fun steps(run: JsonObject): List<AgentStep> =
+        runCatching { AgentSteps.decode(run["steps"].toString()) }.getOrDefault(emptyList())
+
+    fun isFinished(run: JsonObject) = run.str("status") in setOf("done", "error", "cancelled")
+
+    /** Simpan hasil run ke chat (pesan, gambar, kanvas, ingatan). Aman dipanggil berkali-kali. */
+    suspend fun finalize(runId: String, run: JsonObject): Boolean = mutex.withLock {
+        val sessionId = prefs.getString("r_$runId", null) ?: return false
+        val status = run.str("status")
+        val atts = mutableListOf<Attachment>()
+        // Gambar hasil generate_image di VPS.
+        for (im in run.objs("images")) {
+            runCatching {
+                val url = api.rpc("GET", "/api/link", query = mapOf("ws" to im.str("ws").orEmpty(), "path" to im.str("path").orEmpty())).str("url")!!
+                val bytes = withContext(Dispatchers.IO) {
+                    http.newCall(Request.Builder().url(url).header("ngrok-skip-browser-warning", "1").build()).execute().use { it.body!!.bytes() }
+                }
+                atts += attachments.saveGenerated(bytes, "image/png", im.str("prompt") ?: "gambar")
+            }
+        }
+        // Kanvas.
+        for (c in run.objs("canvas_ops")) {
+            val meta = canvases.upsert(
+                c.str("id").orEmpty(), c.str("title").orEmpty(), c.str("type") ?: "markdown",
+                c.str("language").orEmpty(), c.str("content").orEmpty(), sessionId
+            )
+            atts += Attachment(
+                id = "canvas-${meta.id}", kind = AttachmentKind.TEXT, name = "${meta.title}${CanvasTool.SUFFIX}",
+                mime = "application/x-9droid-canvas", path = canvases.metaFile(meta.id).absolutePath, sizeBytes = 0
+            )
+        }
+        // Ingatan.
+        for (m in run.objs("memory_ops")) {
+            runCatching {
+                when (m.str("action")) {
+                    "save" -> memory.add(m.str("text").orEmpty())
+                    "update" -> memory.update(m.str("id").orEmpty(), m.str("text").orEmpty())
+                    "delete" -> memory.remove(m.str("id").orEmpty())
+                }
+            }
+        }
+        val usage = run.obj("usage")
+        val text = when (status) {
+            "done" -> run.str("text").orEmpty()
+            "cancelled" -> (run.str("text").orEmpty() + "\n\n_⏹ Dihentikan oleh pengguna._").trim()
+            else -> run.str("error") ?: "Gagal di VPS"
+        }
+        chats.saveMessage(
+            MessageEntity(
+                id = chats.newId(), sessionId = sessionId, role = MessageRole.ASSISTANT,
+                content = text.ifBlank { "_(Model tidak mengembalikan teks)_" },
+                stepsJson = run["steps"]?.toString() ?: "[]",
+                providerName = "VPS",
+                keyAlias = run.str("model"),
+                model = run.str("model"),
+                promptTokens = usage?.long("prompt")?.toInt() ?: 0,
+                completionTokens = usage?.long("completion")?.toInt() ?: 0,
+                attachmentsJson = AttachmentJson.encode(atts),
+                isError = status == "error"
+            )
+        )
+        prefs.edit().remove("r_$runId").remove("n_$runId").apply()
+        runCatching { api.rpc("POST", "/api/chat/runs/$runId/ack", emptyMap<String, Any?>()) }
+        if (!AppVisibility.foreground) {
+            AgentRunService.notifyDone(
+                context, if (status == "done") "🖥️ Agent selesai di VPS" else "🖥️ Pekerjaan VPS berhenti",
+                text.replace(Regex("[*_`#>]"), "").trim().take(180).ifBlank { "Selesai" }
+            )
+        }
+        true
+    }
+
+    /** Dipanggil worker / saat aplikasi dibuka: ambil hasil yang selesai & beri tahu bila butuh izin. */
+    suspend fun syncPending(skip: String? = null): Int {
+        if (!hasPending() || !api.isConnected()) return 0
+        var n = 0
+        for (key in prefs.all.keys.filter { it.startsWith("r_") }) {
+            val id = key.removePrefix("r_")
+            if (id == skip) continue
+            val run = try {
+                poll(id, null)
+            } catch (e: Exception) {
+                if (e.message?.contains("tidak ada") == true) prefs.edit().remove(key).apply()
+                continue
+            } ?: continue
+            if (isFinished(run)) {
+                if (finalize(id, run)) n++
+            } else if (run.str("status")?.startsWith("waiting") == true) {
+                val since = run.obj("pending")?.num("since")?.toLong() ?: 0
+                if (prefs.getLong("n_$id", 0) != since && !AppVisibility.foreground) {
+                    prefs.edit().putLong("n_$id", since).apply()
+                    val p = run.obj("pending")
+                    AgentRunService.notifyDone(
+                        context,
+                        if (p?.str("kind") == "approval") "🖥️ Agent VPS butuh izin" else "🖥️ Agent VPS bertanya",
+                        (p?.str("summary") ?: p?.str("question") ?: "Buka 9droid untuk menjawab").take(180)
+                    )
+                }
+            }
+        }
+        return n
+    }
+}
+
+/** Akses generik ke API runner untuk kelas di paket yang sama. */
+internal suspend fun RunnerApi.rpc(method: String, path: String, body: Map<String, Any?>? = null, query: Map<String, String> = emptyMap()): JsonObject =
+    rawCall(method, path, query, body)

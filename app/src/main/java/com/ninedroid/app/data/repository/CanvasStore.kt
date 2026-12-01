@@ -57,6 +57,17 @@ class CanvasStore(context: Context) {
         return next
     }
 
+    /** Buat dengan id tertentu (dari VPS) atau tambah versi bila sudah ada. */
+    @Synchronized
+    fun upsert(id: String, title: String, type: String, language: String, content: String, sessionId: String): Meta {
+        get(id)?.let { return addVersion(id, content, title)!! }
+        dir(id).mkdirs()
+        File(dir(id), "v1.txt").writeText(content)
+        val meta = Meta(id, title.trim().ifBlank { "Kanvas" }.take(80), normType(type), language, sessionId, 1)
+        metaFile(id).writeText(json.encodeToString(Meta.serializer(), meta))
+        return meta
+    }
+
     fun forSession(sessionId: String): List<Meta> =
         root.listFiles().orEmpty().mapNotNull { get(it.name) }.filter { it.sessionId == sessionId }.sortedBy { it.updatedAt }
 

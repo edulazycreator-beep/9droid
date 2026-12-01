@@ -75,6 +75,9 @@ class RunnerApi(baseClient: OkHttpClient, private val tools: ToolsRepository) {
 
     private fun json(o: Map<String, Any?>): RequestBody = toJson(o).toString().toRequestBody(JSON)
 
+    suspend fun rawCall(method: String, path: String, query: Map<String, String>, body: Map<String, Any?>?): JsonObject =
+        call(method, path, query, body?.let { json(it) })
+
     suspend fun info() = call("GET", "/api/info")
     suspend fun job(id: String, tail: Int = 8000) = call("GET", "/api/job", mapOf("id" to id, "tail" to tail.toString()))
     suspend fun live(ws: String) = call("GET", "/api/live", mapOf("ws" to ws))

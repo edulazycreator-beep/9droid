@@ -4,7 +4,7 @@ ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 TZ=Asia/Jakarta PIP_BREAK_SYSTEM
 RUN apt-get update && apt-get install -y --no-install-recommends \
       openjdk-17-jdk-headless git curl wget unzip zip xz-utils ca-certificates \
       python3 python3-pip python3-venv build-essential jq ripgrep procps less nano tzdata \
-      imagemagick ffmpeg sqlite3 openssh-client \
+      imagemagick ffmpeg sqlite3 openssh-client gh \
     && rm -rf /var/lib/apt/lists/*
 # Node.js 22 LTS (paket Ubuntu masih Node 18; banyak alat modern butuh ≥20).
 RUN curl -fsSL https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt -o /tmp/sums \

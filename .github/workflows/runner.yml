@@ -39,6 +39,20 @@ jobs:
           # Transkripsi (nada sinus 3 detik, model tiny)
           call shell '{"workspace":"api","command":"ffmpeg -loglevel error -f lavfi -i sine=frequency=440:duration=3 -y tone.wav && ls -la tone.wav"}'
           call transcribe '{"workspace":"api","path":"tone.wav","model":"tiny","language":"id"}'
+          # Mesin chat VPS (mode VPS) dengan LLM tiruan
+          (python3 runner/tests/mock_llm.py &) ; sleep 1
+          RID=$(curl -sf -X POST http://127.0.0.1:8787/api/chat/run -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+            -d '{"session_id":"s1","input":"tolong","approval_mode":"full","endpoints":[{"base_url":"http://127.0.0.1:8798/v1","api_key":"x","model":"m"}],"agent":{"name":"Asisten","system":"Kamu asisten.","max_iterations":10},"agents":[{"name":"Asisten","system":"x"},{"name":"Peneliti","system":"Kamu peneliti.","role":"riset"}]}' \
+            | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])")
+          for i in $(seq 1 30); do
+            ST=$(curl -sf http://127.0.0.1:8787/api/chat/runs/$RID -H "Authorization: Bearer $TOKEN" | python3 -c "import json,sys;print(json.load(sys.stdin)['status'])")
+            [ "$ST" = "waiting_input" ] && curl -sf -X POST http://127.0.0.1:8787/api/chat/runs/$RID/respond -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"answer":"Biru"}'
+            [ "$ST" = "done" ] && break
+            sleep 2
+          done
+          curl -sf http://127.0.0.1:8787/api/chat/runs/$RID -H "Authorization: Bearer $TOKEN" | python3 -c "
+          import json,sys;r=json.load(sys.stdin);print(r['status'],r['text']);assert r['status']=='done';
+          out=[s['output'] for s in r['steps'] if s['title']=='shell'][0];print(out);assert 'vps-ok' in out"
           # REST API panel
           curl -sf http://127.0.0.1:8787/api/info -H "Authorization: Bearer $TOKEN" | python3 -c "import json,sys;d=json.load(sys.stdin);print(d['version'],d['services'],d['databases'])"
           OUT=$(call build_android '{"workspace":"app","repo":"edulazycreator-beep/9droid","variant":"release"}' || true)

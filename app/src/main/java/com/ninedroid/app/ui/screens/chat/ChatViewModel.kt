@@ -26,6 +26,12 @@ import com.ninedroid.app.domain.attachments.Attachment
 import com.ninedroid.app.domain.attachments.AttachmentKind
 import com.ninedroid.app.domain.attachments.AttachmentJson
 import com.ninedroid.app.domain.router.RouteInfo
+import com.ninedroid.app.domain.runner.bool
+import com.ninedroid.app.domain.runner.arr
+import com.ninedroid.app.domain.runner.obj
+import com.ninedroid.app.domain.runner.str
+import com.ninedroid.app.domain.runner.num
+import com.ninedroid.app.domain.runner.long
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -199,6 +205,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                     error = null
                 )
             }
+            resumeRemote(session?.id)
         }
     }
 
@@ -315,6 +322,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private val approver = object : ToolApprover {
         override suspend fun approve(request: ApprovalRequest): Boolean {
             if (request.toolName in sessionAllowedTools) return true
+            val s = container.settingsRepository.current
+            if (local.value.sessionId?.let { it in s.autoApproveSessions } == true) return true
+            when (s.approvalMode) {
+                "full" -> return true
+                "auto" -> if (!isDestructive(request)) return true
+            }
             val scope = request.scope
             if (scope != null && scope in container.settingsRepository.current.allowedScopes) return true
             val deferred = CompletableDeferred<ApprovalChoice>()
@@ -351,6 +364,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun dismissError() = local.update { it.copy(error = null) }
 
     fun stop() {
+        userStopped = true
         approvalDeferred?.complete(ApprovalChoice.DENY)
         questionDeferred?.complete(null)
         job?.cancel()
@@ -406,6 +420,162 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     // -----------------------------------------------------------------
+    // Mode VPS: seluruh pekerjaan chat dikerjakan di VPS
+    // -----------------------------------------------------------------
+
+    @Volatile
+    private var userStopped = false
+
+    private fun isDestructive(r: ApprovalRequest): Boolean =
+        Regex("(?i)hapus|delete|remove|drop |destroy|force|rm -rf|truncate").containsMatchIn(r.toolName + " " + r.summary + " " + r.detail.take(2000))
+
+    private suspend fun runRemote(
+        session: ChatSessionEntity,
+        agent: AgentProfileEntity,
+        history: List<MessageEntity>,
+        input: String,
+        attachments: List<Attachment>
+    ) {
+        local.update { it.copy(streaming = StreamingState(active = true, status = "Mengirim ke VPS…"), error = null) }
+        val usable = history.filter { !it.isError }
+        val recent = usable.drop(session.summarizedCount.coerceAtMost(usable.size))
+        val runId = try {
+            val expanded = (container.skillStore.expand(input) ?: input) + uploadNote(attachments)
+            container.remoteChat.start(session, agent, recent, expanded, local.value.deepThink)
+        } catch (e: CancellationException) {
+            local.update { it.copy(streaming = StreamingState()) }
+            throw e
+        } catch (e: Exception) {
+            chatRepo.saveMessage(
+                MessageEntity(
+                    id = chatRepo.newId(), sessionId = session.id, role = MessageRole.ASSISTANT, isError = true,
+                    content = "Gagal mengirim ke VPS: ${e.message}. Cek koneksi VPS Runner, atau matikan Mode VPS di Pengaturan agar dikerjakan di HP."
+                )
+            )
+            local.update { it.copy(streaming = StreamingState()) }
+            return
+        }
+        followRemote(runId)
+    }
+
+    /** Ikuti progres run di VPS (juga dipakai saat membuka ulang aplikasi). */
+    private suspend fun followRemote(runId: String) {
+        val remote = container.remoteChat
+        local.update { it.copy(streaming = StreamingState(active = true, status = "Dikerjakan di VPS…"), error = null) }
+        var rev: Long? = null
+        var failures = 0
+        var answered = -1L
+        try {
+            while (true) {
+                val run = try {
+                    remote.poll(runId, rev).also { failures = 0 }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failures++
+                    if (e.message?.contains("tidak ada") == true || failures > 30) {
+                        local.update {
+                            it.copy(error = "VPS tidak bisa dihubungi. Pekerjaan tetap berjalan di VPS; hasilnya muncul otomatis saat tersambung lagi.")
+                        }
+                        return
+                    }
+                    local.update { it.copy(streaming = it.streaming.copy(status = "Menyambung ulang ke VPS…")) }
+                    delay(3_000)
+                    continue
+                }
+                if (run != null) {
+                    rev = run.long("rev")
+                    val pending = run.obj("pending")
+                    local.update {
+                        it.copy(
+                            streaming = it.streaming.copy(
+                                active = true,
+                                text = run.str("text").orEmpty(),
+                                steps = remote.steps(run),
+                                route = RouteInfo("", "VPS", "VPS Runner", run.str("model").orEmpty(), 1),
+                                status = when {
+                                    pending?.str("kind") == "approval" -> "Menunggu izinmu…"
+                                    pending != null -> "Menunggu jawabanmu…"
+                                    else -> "Dikerjakan di VPS · aman ditutup"
+                                }
+                            )
+                        )
+                    }
+                    if (remote.isFinished(run)) {
+                        remote.finalize(runId, run)
+                        return
+                    }
+                    val since = pending?.num("since")?.toLong() ?: -1L
+                    if (pending != null && since != answered) {
+                        answered = since
+                        val answer = if (pending.str("kind") == "approval") askRemoteApproval(pending) else
+                            asker.ask(
+                                UserQuestion(
+                                    pending.str("question").orEmpty(),
+                                    pending.arr("options").mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content },
+                                    pending.bool("multiple")
+                                )
+                            )
+                        runCatching { remote.respond(runId, answer) }
+                        rev = null
+                    }
+                }
+                delay(1_200)
+            }
+        } catch (e: CancellationException) {
+            if (userStopped) {
+                withContext(NonCancellable) {
+                    remote.cancel(runId)
+                    delay(1_500)
+                    runCatching { remote.poll(runId, null) }.getOrNull()?.let { if (remote.isFinished(it)) remote.finalize(runId, it) }
+                }
+            }
+            throw e
+        } finally {
+            local.update { it.copy(streaming = StreamingState(), approval = null, question = null) }
+        }
+    }
+
+    private suspend fun askRemoteApproval(p: kotlinx.serialization.json.JsonObject): String {
+        val destructive = p.bool("destructive")
+        val request = ApprovalRequest(
+            toolName = p.str("tool").orEmpty(),
+            summary = (if (destructive) "⚠️ Tindakan berisiko · " else "") + p.str("summary").orEmpty(),
+            detail = p.str("detail").orEmpty(),
+            scope = if (destructive) null else "vps:chat ini"
+        )
+        val deferred = CompletableDeferred<ApprovalChoice>()
+        approvalDeferred = deferred
+        local.update { it.copy(approval = PendingApproval(request)) }
+        val choice = try {
+            deferred.await()
+        } finally {
+            local.update { it.copy(approval = null) }
+            approvalDeferred = null
+        }
+        return when (choice) {
+            ApprovalChoice.ALLOW_ONCE -> "allow"
+            ApprovalChoice.ALLOW_SESSION -> "allow_tool"
+            ApprovalChoice.ALLOW_SCOPE -> {
+                local.value.sessionId?.let { sid ->
+                    container.settingsRepository.update { it.copy(autoApproveSessions = it.autoApproveSessions + sid) }
+                }
+                "allow_all"
+            }
+            ApprovalChoice.DENY -> "deny"
+        }
+    }
+
+    /** Lanjutkan menampilkan run VPS yang masih berjalan untuk sesi ini. */
+    private fun resumeRemote(sessionId: String?) {
+        val sid = sessionId ?: return
+        val runId = container.remoteChat.pendingFor(sid) ?: return
+        if (job?.isActive == true) return
+        userStopped = false
+        job = viewModelScope.launch { followRemote(runId) }
+    }
+
+    // -----------------------------------------------------------------
     // Tugas latar di VPS ("/vps tugas")
     // -----------------------------------------------------------------
 
@@ -456,6 +626,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val input = text.trim()
         val atts = local.value.attachments
         if ((input.isEmpty() && atts.isEmpty()) || local.value.streaming.active) return
+        userStopped = false
         if (input == "/vps" || input.startsWith("/vps ")) {
             startVpsTask(input)
             return
@@ -638,6 +809,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         attachments: List<Attachment>
     ) {
         val sessionId = initialSession.id
+        if (runCatching { container.remoteChat.enabled() }.getOrDefault(false)) {
+            runRemote(initialSession, agent, history, input, attachments)
+            return
+        }
         local.update { it.copy(streaming = StreamingState(active = true), error = null) }
         val ctx = container.appContext
         val runTitle = "${agent.emoji} ${agent.name} bekerja"
@@ -744,10 +919,12 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     init {
-        // Ambil hasil tugas VPS / jadwal yang selesai saat aplikasi ditutup.
+        // Ambil hasil tugas VPS / jadwal / chat VPS yang selesai saat aplikasi ditutup.
         viewModelScope.launch {
             runCatching { container.vpsTasks.sync() }
+            runCatching { container.remoteChat.syncPending(skip = local.value.sessionId?.let { container.remoteChat.pendingFor(it) }) }
             watchVpsTasks()
+            resumeRemote(local.value.sessionId)
         }
     }
 

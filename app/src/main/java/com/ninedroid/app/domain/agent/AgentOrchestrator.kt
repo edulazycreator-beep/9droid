@@ -623,6 +623,13 @@ class AgentOrchestrator(
         }
     }
 
+    /** System prompt lengkap untuk agent yang dijalankan di VPS (mode VPS). */
+    fun remoteSystemPrompt(profile: AgentProfileEntity, summary: String?, sessionId: String?, deepThink: Boolean): String {
+        val names = setOf(WebSearchTool.NAME, AskUserTool.NAME, CanvasTool.NAME, LoadSkillTool.NAME)
+        val useMemory = memory != null && settings.current.memoryEnabled
+        return buildSystemPrompt(profile, names.toList(), summary) + claudeLikeNotes(names, useMemory, sessionId, deepThink)
+    }
+
     /** Gaya jawaban, mode berpikir, ingatan, skill, dan kanvas di chat ini. */
     private fun claudeLikeNotes(enabled: Set<String>, useMemory: Boolean, sessionId: String?, deepThink: Boolean): String = buildString {
         when (settings.current.responseStyle) {

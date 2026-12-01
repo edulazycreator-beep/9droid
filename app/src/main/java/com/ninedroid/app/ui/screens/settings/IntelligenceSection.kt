@@ -41,6 +41,12 @@ import com.ninedroid.app.ui.theme.NineColors
 import com.ninedroid.app.ui.theme.NineIcons
 import com.ninedroid.app.ui.theme.Radius
 
+private val APPROVALS = listOf(
+    "ask" to ("Tanya dulu" to "Minta izin untuk setiap tindakan yang mengubah sesuatu"),
+    "auto" to ("Otomatis dengan pengaman" to "Langsung jalan, kecuali tindakan merusak/tak bisa dibatalkan (hapus repo/database/file massal, force push)"),
+    "full" to ("Otomatis penuh" to "Tidak pernah bertanya. Paling cepat, paling berisiko")
+)
+
 private val STYLES = listOf(
     "default" to ("Standar" to "Seimbang, mengikuti instruksi agent"),
     "ringkas" to ("Ringkas" to "Langsung ke inti, tanpa basa-basi"),
@@ -57,7 +63,28 @@ fun IntelligenceRows() {
     val memories by container.memoryStore.items.collectAsState()
     val skills by container.skillStore.skills.collectAsState()
     var sheet by remember { mutableStateOf<String?>(null) }
+    var runnerOk by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { runnerOk = runCatching { container.runnerApi.isConnected() }.getOrDefault(false) }
 
+    SwitchRow(
+        title = "Mode VPS",
+        subtitle = if (runnerOk) "Semua chat dikerjakan agent di VPS — tetap jalan walau aplikasi ditutup atau HP mati"
+        else "Hubungkan VPS Runner dulu (Pengaturan → Integrasi) untuk menjalankan semua chat di VPS",
+        checked = settings.vpsMode && runnerOk,
+        onCheckedChange = { v -> if (runnerOk || !v) container.settingsRepository.update { it.copy(vpsMode = v) } },
+        horizontalPadding = 18.dp
+    )
+    Divider(inset = 18.dp)
+    ListRow(
+        title = "Izin tindakan",
+        subtitle = APPROVALS.firstOrNull { it.first == settings.approvalMode }?.second?.let { "${it.first} · ${it.second}" } ?: "",
+        subtitleMaxLines = 2,
+        leading = { IconBadge(NineIcons.Shield) },
+        trailing = { Chevron() },
+        horizontalPadding = 18.dp,
+        onClick = { sheet = "approval" }
+    )
+    Divider(inset = 68.dp)
     ListRow(
         title = "Gaya jawaban",
         subtitle = STYLES.firstOrNull { it.first == settings.responseStyle }?.second?.first ?: "Standar",
@@ -107,6 +134,23 @@ fun IntelligenceRows() {
                 ChoiceRow(title = label.first, subtitle = label.second, selected = settings.responseStyle == key, onClick = {
                     container.settingsRepository.update { it.copy(responseStyle = key) }
                     sheet = null
+                })
+            }
+        }
+        "approval" -> Sheet(
+            title = "Izin tindakan",
+            subtitle = "Kapan agent perlu minta izin sebelum mengubah sesuatu (menulis file, commit, build, perintah shell, dll.). Berlaku di HP & VPS.",
+            onDismiss = { sheet = null }
+        ) {
+            APPROVALS.forEach { (key, label) ->
+                ChoiceRow(title = label.first, subtitle = label.second, selected = settings.approvalMode == key, onClick = {
+                    container.settingsRepository.update { it.copy(approvalMode = key) }
+                    sheet = null
+                })
+            }
+            if (settings.autoApproveSessions.isNotEmpty()) {
+                GhostButton("Cabut izin otomatis di ${settings.autoApproveSessions.size} chat", icon = NineIcons.Trash, color = NineColors.TertiaryText, onClick = {
+                    container.settingsRepository.update { it.copy(autoApproveSessions = emptySet()) }
                 })
             }
         }

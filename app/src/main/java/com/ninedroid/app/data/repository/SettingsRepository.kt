@@ -45,7 +45,13 @@ data class AppSettings(
     /** Agent boleh mengingat fakta penting lintas chat. */
     val memoryEnabled: Boolean = true,
     /** Gaya jawaban global: default, ringkas, penjelasan, formal, santai. */
-    val responseStyle: String = "default"
+    val responseStyle: String = "default",
+    /** Semua chat dikerjakan agent di VPS Runner (tetap jalan walau aplikasi ditutup). */
+    val vpsMode: Boolean = false,
+    /** Izin tindakan: ask (tanya dulu), auto (otomatis kecuali yang merusak), full (selalu otomatis). */
+    val approvalMode: String = "ask",
+    /** Chat yang diberi izin otomatis penuh lewat dialog izin. */
+    val autoApproveSessions: Set<String> = emptySet()
 )
 
 class SettingsRepository(context: Context) {
@@ -85,7 +91,10 @@ class SettingsRepository(context: Context) {
         utilityGroupId = prefs.getString(K_UTILITY, null),
         searchProvider = prefs.getString(K_SEARCH, "auto") ?: "auto",
         memoryEnabled = prefs.getBoolean(K_MEMORY, true),
-        responseStyle = prefs.getString(K_STYLE, "default") ?: "default"
+        responseStyle = prefs.getString(K_STYLE, "default") ?: "default",
+        vpsMode = prefs.getBoolean(K_VPS_MODE, false),
+        approvalMode = prefs.getString(K_APPROVAL, "ask") ?: "ask",
+        autoApproveSessions = prefs.getStringSet(K_AUTO_SESS, emptySet())?.toSet() ?: emptySet()
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -119,6 +128,9 @@ class SettingsRepository(context: Context) {
             .putString(K_SEARCH, next.searchProvider)
             .putBoolean(K_MEMORY, next.memoryEnabled)
             .putString(K_STYLE, next.responseStyle)
+            .putBoolean(K_VPS_MODE, next.vpsMode)
+            .putString(K_APPROVAL, next.approvalMode)
+            .putStringSet(K_AUTO_SESS, next.autoApproveSessions)
             .apply()
         _settings.value = next
     }
@@ -152,5 +164,8 @@ class SettingsRepository(context: Context) {
         private const val K_SEARCH = "search_provider"
         private const val K_MEMORY = "memory_enabled"
         private const val K_STYLE = "response_style"
+        private const val K_VPS_MODE = "vps_mode"
+        private const val K_APPROVAL = "approval_mode"
+        private const val K_AUTO_SESS = "auto_approve_sessions"
     }
 }
