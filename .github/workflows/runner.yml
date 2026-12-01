@@ -36,4 +36,3 @@ jobs:
           LINK=$(echo "$OUT" | grep -o 'http[^ ]*\.apk' | head -1 | sed 's#https://[^/]*#http://127.0.0.1:8787#')
           curl -sf -o app.apk "$LINK" && ls -la app.apk
           docker run --rm -v "$PWD:/x" 9runner-ws apksigner verify --print-certs /x/app.apk | head -3
-          sudo 9runner
