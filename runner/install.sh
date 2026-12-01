@@ -17,6 +17,17 @@ NGROK_AUTHTOKEN="${NGROK_AUTHTOKEN:-}"
 if [ -z "$DOMAIN" ] && [ -f "$ETC/env" ]; then DOMAIN="$(sed -n 's/^RUNNER_DOMAIN=//p' "$ETC/env")"; fi
 if [ -z "$NGROK_DOMAIN" ] && [ -f "$ETC/env" ]; then NGROK_DOMAIN="$(sed -n 's/^RUNNER_NGROK_DOMAIN=//p' "$ETC/env")"; fi
 NGROK_DOMAIN="${NGROK_DOMAIN#https://}"; NGROK_DOMAIN="${NGROK_DOMAIN%/}"
+# Cloudflare Tunnel bernama (domain sendiri, tanpa buka port — cocok untuk VPS di balik NAT):
+#   curl -fsSL .../install.sh | sudo CF_TOKEN=eyJ... CF_HOST=runner.domainmu.com bash
+CF_TOKEN="${CF_TOKEN:-}"
+CF_HOST="${CF_HOST:-}"
+if [ -z "$CF_TOKEN" ] && [ -f "$ETC/env" ]; then CF_TOKEN="$(sed -n 's/^RUNNER_CF_TOKEN=//p' "$ETC/env")"; fi
+if [ -z "$CF_HOST" ] && [ -f "$ETC/env" ]; then CF_HOST="$(sed -n 's/^RUNNER_CF_HOST=//p' "$ETC/env")"; fi
+CF_HOST="${CF_HOST#https://}"; CF_HOST="${CF_HOST%/}"
+# Token cloudflared kadang tersalin bersama perintahnya — ambil bagian token saja.
+CF_TOKEN="$(printf '%s' "$CF_TOKEN" | grep -oE 'eyJ[A-Za-z0-9_=-]+' | tail -1 || true)"
+if [ -n "$CF_TOKEN" ] && [ -z "$CF_HOST" ]; then echo "CF_HOST wajib diisi (mis. runner.domainmu.com)"; exit 1; fi
+if [ -n "$CF_TOKEN" ]; then DOMAIN=""; NGROK_DOMAIN=""; fi
 
 # Jangan biarkan apt/needrestart menampilkan dialog tersembunyi yang menunggu input.
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1
@@ -66,6 +77,9 @@ grep -q '^RUNNER_DOMAIN=' "$ETC/env" || echo 'RUNNER_DOMAIN=' >> "$ETC/env"
 sed -i "s|^RUNNER_DOMAIN=.*|RUNNER_DOMAIN=$DOMAIN|" "$ETC/env"
 grep -q '^RUNNER_NGROK_DOMAIN=' "$ETC/env" || echo 'RUNNER_NGROK_DOMAIN=' >> "$ETC/env"
 sed -i "s|^RUNNER_NGROK_DOMAIN=.*|RUNNER_NGROK_DOMAIN=$NGROK_DOMAIN|" "$ETC/env"
+for k in CF_TOKEN CF_HOST; do grep -q "^RUNNER_$k=" "$ETC/env" || echo "RUNNER_$k=" >> "$ETC/env"; done
+sed -i "s|^RUNNER_CF_TOKEN=.*|RUNNER_CF_TOKEN=$CF_TOKEN|" "$ETC/env"
+sed -i "s|^RUNNER_CF_HOST=.*|RUNNER_CF_HOST=$CF_HOST|" "$ETC/env"
 set -a; . "$ETC/env"; set +a
 
 if [ ! -f "$DATA/cache/gradle/gradle.properties" ]; then
@@ -106,7 +120,36 @@ RestartSec=3
 WantedBy=multi-user.target
 UNIT
 
-if [ -n "$DOMAIN" ]; then
+install_cloudflared() {
+  if ! command -v cloudflared >/dev/null; then
+    curl -fsSL -o /tmp/cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+    dpkg -i /tmp/cloudflared.deb >/dev/null && rm /tmp/cloudflared.deb
+  fi
+}
+
+if [ -n "$CF_TOKEN" ]; then
+  say "Memasang Cloudflare Tunnel dengan domain tetap $CF_HOST…"
+  install_cloudflared
+  sed -i "s|^RUNNER_PUBLIC_URL=.*|RUNNER_PUBLIC_URL=https://$CF_HOST|" "$ETC/env"
+  systemctl disable --now 9runner-tunnel 9runner-ngrok caddy >/dev/null 2>&1 || true
+  cat > /etc/systemd/system/9runner-cf.service <<UNIT
+[Unit]
+Description=9droid Runner tunnel (Cloudflare, domain tetap)
+After=network-online.target 9runner.service
+
+[Service]
+EnvironmentFile=$ETC/env
+ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --protocol http2 run --token \${RUNNER_CF_TOKEN}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable 9runner-cf >/dev/null && systemctl restart 9runner-cf
+elif [ -n "$DOMAIN" ]; then
+  systemctl disable --now 9runner-cf >/dev/null 2>&1 || true
   say "Memasang HTTPS untuk $DOMAIN (Caddy)…"
   apt-get install -y -qq caddy </dev/null >/dev/null
   cat > /etc/caddy/Caddyfile <<CADDY
@@ -141,7 +184,7 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 UNIT
-  systemctl disable --now 9runner-tunnel >/dev/null 2>&1 || true
+  systemctl disable --now 9runner-tunnel 9runner-cf >/dev/null 2>&1 || true
   systemctl daemon-reload
   systemctl enable 9runner-ngrok >/dev/null && systemctl restart 9runner-ngrok
 else
@@ -151,7 +194,7 @@ else
     dpkg -i /tmp/cloudflared.deb >/dev/null && rm /tmp/cloudflared.deb
   fi
   sed -i "s|^RUNNER_PUBLIC_URL=https://.*|RUNNER_PUBLIC_URL=|" "$ETC/env"
-  systemctl disable --now 9runner-ngrok >/dev/null 2>&1 || true
+  systemctl disable --now 9runner-ngrok 9runner-cf >/dev/null 2>&1 || true
   cat > /etc/systemd/system/9runner-tunnel.service <<UNIT
 [Unit]
 Description=9droid Runner tunnel (trycloudflare)
@@ -187,9 +230,9 @@ case "${1:-info}" in
     echo "  $U/mcp#$RUNNER_TOKEN"
     echo
     ;;
-  status) systemctl --no-pager status 9runner 9runner-tunnel 9runner-ngrok caddy 2>/dev/null | grep -E "●|Active" ;;
-  logs) journalctl -u 9runner -u 9runner-tunnel -u 9runner-ngrok -n 80 --no-pager; tail -n 15 /var/log/9runner-tunnel.log 2>/dev/null ;;
-  restart) systemctl restart 9runner; for u in 9runner-tunnel 9runner-ngrok caddy; do systemctl try-restart "$u" 2>/dev/null; done; sleep 6; exec "$0" info ;;
+  status) systemctl --no-pager status 9runner 9runner-tunnel 9runner-ngrok 9runner-cf caddy 2>/dev/null | grep -E "●|Active" ;;
+  logs) journalctl -u 9runner -u 9runner-tunnel -u 9runner-ngrok -u 9runner-cf -n 80 --no-pager; tail -n 15 /var/log/9runner-tunnel.log 2>/dev/null ;;
+  restart) systemctl restart 9runner; for u in 9runner-tunnel 9runner-ngrok 9runner-cf caddy; do systemctl try-restart "$u" 2>/dev/null; done; sleep 6; exec "$0" info ;;
   update) curl -fsSL https://raw.githubusercontent.com/edulazycreator-beep/9droid/main/runner/install.sh | bash ;;
   token-baru)
     sed -i "s|^RUNNER_TOKEN=.*|RUNNER_TOKEN=$(openssl rand -hex 24)|" /etc/9runner/env
@@ -213,7 +256,7 @@ fi
 
 systemctl daemon-reload
 systemctl enable 9runner >/dev/null && systemctl restart 9runner
-if [ -z "$DOMAIN" ] && [ -z "$NGROK_DOMAIN" ]; then systemctl enable 9runner-tunnel >/dev/null && systemctl restart 9runner-tunnel; fi
+if [ -z "$DOMAIN" ] && [ -z "$NGROK_DOMAIN" ] && [ -z "$CF_TOKEN" ]; then systemctl enable 9runner-tunnel >/dev/null && systemctl restart 9runner-tunnel; fi
 
 say "Menunggu alamat publik…"
 for _ in $(seq 1 30); do

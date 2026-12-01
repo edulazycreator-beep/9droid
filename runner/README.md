@@ -71,3 +71,13 @@ Isi `RUNNER_GITHUB_TOKEN=` di `/etc/9runner/env` dengan token GitHub (fine-grain
 /srv/9runner/keys    kunci tanda tangan APK
 /srv/9runner/cache   cache Gradle/npm/pip (build berikutnya lebih cepat)
 ```
+
+
+## Domain sendiri lewat Cloudflare Tunnel (disarankan untuk VPS di balik NAT)
+
+Tidak perlu membuka port 80/443. Di Cloudflare Zero Trust → Networks → Tunnels, buat tunnel (Cloudflared),
+salin tokennya, lalu tambahkan Public Hostname `runner.domainmu.com` → `HTTP` → `localhost:8787`. Setelah itu:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/edulazycreator-beep/9droid/main/runner/install.sh | sudo CF_TOKEN=eyJ... CF_HOST=runner.domainmu.com bash
+```
