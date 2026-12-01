@@ -33,6 +33,9 @@ for f in server.py Dockerfile; do
   if [ -f "$SRC_DIR/install.sh" ] && [ -f "$SRC_DIR/$f" ]; then cp "$SRC_DIR/$f" "$APP/$f"; else curl -fsSL "$RAW/$f" -o "$APP/$f"; fi
 done
 
+NPROC="$(nproc)"; CPUS=$(( NPROC > 8 ? 8 : NPROC ))
+MEM_GB=$(( $(awk '/MemTotal/{print $2}' /proc/meminfo) / 1048576 ))
+MEM=$(( MEM_GB / 2 )); [ "$MEM" -gt 12 ] && MEM=12; [ "$MEM" -lt 2 ] && MEM=2
 if [ ! -f "$ETC/env" ]; then
   cat > "$ETC/env" <<ENV
 RUNNER_TOKEN=$(openssl rand -hex 24)
@@ -40,8 +43,8 @@ RUNNER_KEY_PASS=$(openssl rand -hex 16)
 RUNNER_DATA=$DATA
 RUNNER_HOST=127.0.0.1
 RUNNER_PORT=8787
-RUNNER_CPUS=8
-RUNNER_MEMORY=12g
+RUNNER_CPUS=$CPUS
+RUNNER_MEMORY=${MEM}g
 RUNNER_IDLE_STOP_MIN=120
 # Isi bila repo GitHub kamu private (token fine-grained, izin Contents: Read):
 RUNNER_GITHUB_TOKEN=
