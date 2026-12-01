@@ -268,7 +268,7 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
             onSearch = viewModel::search,
             onSelectAgent = viewModel::selectAgent,
             onOpenKeys = onOpenKeys,
-            onAttach = { pickFiles.launch(arrayOf("image/*", "application/pdf", "text/*", "application/json")) },
+            onAttach = { pickFiles.launch(arrayOf("*/*")) },
             onRemoveAttachment = viewModel::removeAttachment,
             onVoice = startVoice,
             onSpeak = viewModel::toggleSpeak,
@@ -873,6 +873,7 @@ private fun AttachmentThumb(a: Attachment, size: Dp, onClick: (() -> Unit)? = nu
                         when (a.kind) {
                             AttachmentKind.PDF -> "PDF · ${a.pageCount} hlm"
                             AttachmentKind.TEXT -> "Teks · ${(a.sizeBytes / 1024).coerceAtLeast(1)} KB"
+                            AttachmentKind.FILE -> "File · " + if (a.sizeBytes >= 1_048_576) "${a.sizeBytes / 1_048_576} MB" else "${(a.sizeBytes / 1024).coerceAtLeast(1)} KB"
                             AttachmentKind.IMAGE -> "Gambar"
                         },
                         style = MaterialTheme.typography.labelSmall,

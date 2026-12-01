@@ -2,7 +2,10 @@
 """Transkripsi audio/video dengan faster-whisper (CPU). Argumen: satu JSON."""
 import json
 import os
+import subprocess
 import sys
+
+import numpy as np
 
 from faster_whisper import WhisperModel
 
@@ -10,8 +13,12 @@ a = json.loads(sys.argv[1])
 path = a["path"]
 size = a.get("model") or "small"
 lang = a.get("language") or None
+# Dekode lewat ffmpeg (lebih andal daripada PyAV bawaan faster-whisper): mono 16 kHz float32.
+raw = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-i", path, "-f", "s16le", "-ac", "1", "-ar", "16000", "-"],
+                     capture_output=True, check=True).stdout
+audio = np.frombuffer(raw, np.int16).astype(np.float32) / 32768.0
 model = WhisperModel(size, device="cpu", compute_type="int8", cpu_threads=os.cpu_count() or 4)
-segments, info = model.transcribe(path, language=lang, vad_filter=True, beam_size=5)
+segments, info = model.transcribe(audio, language=lang, vad_filter=True, beam_size=5)
 
 
 def ts(t):

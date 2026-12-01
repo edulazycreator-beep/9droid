@@ -31,6 +31,11 @@ class RunArtifacts(val groupId: String?) : AbstractCoroutineContextElement(RunAr
     /** true hanya pada kunjungan pertama ke [key] dalam run ini. */
     fun firstVisit(key: String): Boolean = synchronized(seen) { seen.add(key) }
     fun add(a: Attachment) = synchronized(items) { items += a }
+
+    /** Gambar dari tool (mis. screenshot browser) yang perlu DILIHAT model: (mime, base64). */
+    private val vision = mutableListOf<Pair<String, String>>()
+    fun addVision(images: List<Pair<String, String>>) = synchronized(vision) { vision += images }
+    fun drainVision(): List<Pair<String, String>> = synchronized(vision) { vision.toList().also { vision.clear() } }
     fun all(): List<Attachment> = synchronized(items) { items.toList() }
 }
 

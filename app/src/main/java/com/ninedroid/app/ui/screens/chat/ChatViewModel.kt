@@ -23,10 +23,12 @@ import com.ninedroid.app.domain.agent.TokenEstimator
 import com.ninedroid.app.domain.agent.tools.ApprovalRequest
 import com.ninedroid.app.domain.agent.tools.ToolApprover
 import com.ninedroid.app.domain.attachments.Attachment
+import com.ninedroid.app.domain.attachments.AttachmentKind
 import com.ninedroid.app.domain.attachments.AttachmentJson
 import com.ninedroid.app.domain.router.RouteInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -177,7 +179,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             notice = st.notice,
             question = st.question,
             deepThink = st.deepThink,
-            skills = extra.skills
+            skills = listOf(SkillStore.Skill("vps", "Kerjakan di VPS — tetap jalan walau HP mati", "")) + extra.skills
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatUiState())
 
@@ -377,6 +379,75 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /**
+     * Lampiran dikirim juga ke VPS Runner (folder /uploads) agar agent bisa mengolahnya
+     * (video, zip, Excel, audio…). Mengembalikan catatan untuk pesan ke agent.
+     */
+    private suspend fun uploadNote(attachments: List<Attachment>): String {
+        if (attachments.isEmpty()) return ""
+        val api = container.runnerApi
+        val connected = runCatching { api.isConnected() }.getOrDefault(false)
+        if (!connected) {
+            val unreadable = attachments.filter { it.kind == AttachmentKind.FILE }
+            return if (unreadable.isEmpty()) "" else
+                "\n\n[Lampiran ${unreadable.joinToString { it.name }} tidak bisa dibaca langsung. Untuk mengolahnya, hubungkan VPS Runner di Pengaturan.]"
+        }
+        local.update { it.copy(streaming = it.streaming.copy(status = "Mengunggah lampiran ke VPS…")) }
+        val folder = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+        val lines = attachments.mapNotNull { a ->
+            val f = java.io.File(a.path)
+            if (!f.exists()) return@mapNotNull null
+            val safe = a.name.replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { f.name }
+            runCatching { container.runnerApi.upload(f, "_uploads", "$folder/$safe") }.getOrNull()?.let { "- $it" }
+        }
+        local.update { it.copy(streaming = it.streaming.copy(status = null)) }
+        return if (lines.isEmpty()) "" else
+            "\n\n[Lampiran juga tersedia di VPS Runner (bisa diolah dengan runner__shell, runner__transcribe, dll.):\n${lines.joinToString("\n")}]"
+    }
+
+    // -----------------------------------------------------------------
+    // Tugas latar di VPS ("/vps tugas")
+    // -----------------------------------------------------------------
+
+    private fun startVpsTask(input: String) {
+        val prompt = input.removePrefix("/vps").trim()
+        if (prompt.isEmpty()) {
+            local.update { it.copy(error = "Tulis tugasnya setelah /vps, mis. /vps riset harga laptop lalu buat Excel") }
+            return
+        }
+        viewModelScope.launch {
+            val agent = state.value.selectedAgent ?: agentRepo.getDefault() ?: return@launch
+            val session = local.value.sessionId?.let { chatRepo.getSession(it) }
+                ?: chatRepo.createSession("🖥️ " + prompt.take(44), agent.id).also { s -> local.update { it.copy(sessionId = s.id) } }
+            chatRepo.saveMessage(MessageEntity(id = chatRepo.newId(), sessionId = session.id, role = MessageRole.USER, content = input))
+            val note = try {
+                val id = container.vpsTasks.start(session.id, agent, prompt + uploadNote(local.value.attachments))
+                "🖥️ Tugas dikirim ke VPS (id `$id`). Agent bekerja di VPS — tetap jalan walau aplikasi ditutup atau HP mati. " +
+                    "Hasilnya akan muncul di chat ini dan sebagai notifikasi. Pantau di Pengaturan → VPS Runner → Tugas."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "Gagal mengirim tugas ke VPS: ${e.message}"
+            }
+            local.update { it.copy(attachments = emptyList()) }
+            chatRepo.saveMessage(MessageEntity(id = chatRepo.newId(), sessionId = session.id, role = MessageRole.ASSISTANT, content = note, providerName = "VPS Runner"))
+            watchVpsTasks()
+        }
+    }
+
+    private var vpsWatch: Job? = null
+
+    /** Selama layar chat hidup, cek hasil tugas VPS tiap 10 detik. */
+    private fun watchVpsTasks() {
+        if (vpsWatch?.isActive == true) return
+        vpsWatch = viewModelScope.launch {
+            while (container.vpsTasks.hasPending()) {
+                delay(10_000)
+                runCatching { container.vpsTasks.sync() }
+            }
+        }
+    }
+
     fun answerQuestion(answer: String?) {
         questionDeferred?.complete(answer?.trim()?.takeIf { it.isNotEmpty() })
     }
@@ -385,6 +456,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val input = text.trim()
         val atts = local.value.attachments
         if ((input.isEmpty() && atts.isEmpty()) || local.value.streaming.active) return
+        if (input == "/vps" || input.startsWith("/vps ")) {
+            startVpsTask(input)
+            return
+        }
         container.tts.stop()
         job = viewModelScope.launch {
             val agent = state.value.selectedAgent ?: agentRepo.getDefault()
@@ -594,7 +669,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             val usable = history.filter { !it.isError }
             val recent = usable.drop(session.summarizedCount.coerceAtMost(usable.size))
             // "/skill teks" → instruksi skill + permintaan (yang tersimpan di chat tetap teks asli).
-            val expanded = container.skillStore.expand(input) ?: input
+            val expanded = (container.skillStore.expand(input) ?: input) + uploadNote(attachments)
             val result = withContext(ChatSessionScope(session.id) + UserAskScope(asker)) {
                 container.agentOrchestrator.run(
                     profile = agent,
@@ -665,6 +740,14 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         } finally {
             AgentRunService.stop(ctx)
             local.update { it.copy(streaming = StreamingState(), approval = null, question = null) }
+        }
+    }
+
+    init {
+        // Ambil hasil tugas VPS / jadwal yang selesai saat aplikasi ditutup.
+        viewModelScope.launch {
+            runCatching { container.vpsTasks.sync() }
+            watchVpsTasks()
         }
     }
 

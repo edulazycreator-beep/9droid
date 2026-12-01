@@ -23,7 +23,8 @@ import java.util.UUID
 import kotlin.math.max
 
 @Serializable
-enum class AttachmentKind { IMAGE, PDF, TEXT }
+/** FILE = file lain (video, audio, zip, Excel, …) yang diolah di VPS Runner. */
+enum class AttachmentKind { IMAGE, PDF, TEXT, FILE }
 
 @Serializable
 data class Attachment(
@@ -70,14 +71,16 @@ class AttachmentStore(context: Context) {
                 if (si >= 0 && !c.isNull(si)) size = c.getLong(si)
             }
         }
-        if (size > MAX_BYTES) throw IOException("File terlalu besar (maks 20 MB)")
         val id = UUID.randomUUID().toString()
         val lower = name.lowercase()
+        val readable = mime.startsWith("image/") || mime == "application/pdf" || lower.endsWith(".pdf") || isTextLike(mime, lower)
+        if (readable && size > MAX_BYTES) throw IOException("File terlalu besar (maks 20 MB)")
+        if (size > MAX_FILE_BYTES) throw IOException("File terlalu besar (maks 300 MB)")
         when {
             mime.startsWith("image/") -> importImage(uri, id, name)
             mime == "application/pdf" || lower.endsWith(".pdf") -> importPdf(uri, id, name)
             isTextLike(mime, lower) -> importText(uri, id, name, mime)
-            else -> throw IOException("Tipe file belum didukung: $mime")
+            else -> importFile(uri, id, name, mime)
         }
     }
 
@@ -93,6 +96,15 @@ class AttachmentStore(context: Context) {
         file.writeBytes(bytes)
         val name = prompt.take(40).replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifBlank { "gambar" } + ".$ext"
         Attachment(id, AttachmentKind.IMAGE, name, mime, file.absolutePath, file.length())
+    }
+
+    /** File biner apa adanya (diolah agent di VPS Runner). */
+    private fun importFile(uri: Uri, id: String, name: String, mime: String): Attachment {
+        val ext = name.substringAfterLast('.', "bin").take(8)
+        val file = File(dir, "$id.$ext")
+        appContext.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } }
+            ?: throw IOException("File tidak bisa dibaca")
+        return Attachment(id, AttachmentKind.FILE, name, mime, file.absolutePath, file.length())
     }
 
     private fun isTextLike(mime: String, name: String): Boolean =
@@ -179,7 +191,7 @@ class AttachmentStore(context: Context) {
                 LlmAttachmentKind.PDF, a.mime, a.name, b64(file),
                 pageImages = a.pageImagePaths.map { File(it) }.filter { it.exists() }.map { b64(it) }
             )
-            AttachmentKind.TEXT -> null
+            AttachmentKind.TEXT, AttachmentKind.FILE -> null
         }
     }
 
@@ -201,6 +213,7 @@ class AttachmentStore(context: Context) {
 
     companion object {
         private const val MAX_BYTES = 20L * 1024 * 1024
+        private const val MAX_FILE_BYTES = 300L * 1024 * 1024
         private const val MAX_IMAGE_SIDE = 1568
         private const val MAX_PDF_PAGES = 6
         private const val PDF_RENDER_WIDTH = 1240

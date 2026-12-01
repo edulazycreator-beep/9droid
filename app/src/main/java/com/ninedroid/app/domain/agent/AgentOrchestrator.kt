@@ -42,6 +42,8 @@ import com.ninedroid.app.domain.attachments.AttachmentJson
 import com.ninedroid.app.domain.attachments.AttachmentKind
 import com.ninedroid.app.domain.attachments.AttachmentStore
 import com.ninedroid.app.domain.llm.LlmMessage
+import com.ninedroid.app.domain.llm.LlmAttachment
+import com.ninedroid.app.domain.llm.LlmAttachmentKind
 import com.ninedroid.app.domain.llm.LlmRequest
 import com.ninedroid.app.domain.llm.StreamEvent
 import com.ninedroid.app.domain.llm.ToolCall
@@ -483,6 +485,12 @@ class AgentOrchestrator(
             }
             calls.forEachIndexed { i, call ->
                 messages += LlmMessage.ToolResult(call.id, call.name, results[i].output)
+            }
+            artifacts.drainVision().takeIf { it.isNotEmpty() }?.let { imgs ->
+                messages += LlmMessage.User(
+                    "[Gambar dari tool di atas (mis. screenshot halaman) — periksa tampilannya secara teliti]",
+                    imgs.take(3).mapIndexed { n, (mime, b64) -> LlmAttachment(LlmAttachmentKind.IMAGE, mime, "screenshot-${n + 1}", b64) }
+                )
             }
 
             if (iteration == maxIter - 1 && autoRoundsUsed >= autoRounds) {

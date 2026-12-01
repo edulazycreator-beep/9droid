@@ -45,6 +45,7 @@ fun RunnerRow() {
     var version by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf<RunnerConnector.Status?>(null) }
     var open by remember { mutableStateOf(false) }
+    var panel by remember { mutableStateOf(false) }
     LaunchedEffect(version) { status = runCatching { connector.status() }.getOrNull() }
 
     val st = status
@@ -54,14 +55,17 @@ fun RunnerRow() {
             st == null -> "Memuat…"
             !st.connected -> "Komputer Linux pribadi untuk agent: jalankan kode, build APK cepat, preview website"
             st.error != null -> "Terhubung, tapi error: ${st.error}"
-            else -> "Terhubung · ${st.toolCount} tool · ${st.url.removePrefix("https://").substringBefore('/')}"
+            else -> "Terhubung · ${st.toolCount} tool · ketuk untuk panel (status, file, terminal, jadwal, tugas)"
         },
         subtitleMaxLines = 3,
         leading = { IconBadge(NineIcons.Server) },
         trailing = { Icon(NineIcons.ChevronRight, null, tint = NineColors.FaintText, modifier = Modifier.size(16.dp)) },
         horizontalPadding = 18.dp,
-        onClick = { open = true }
+        onClick = { if (st?.connected == true && st.error == null) panel = true else open = true }
     )
+    if (panel) {
+        VpsPanel(onDismiss = { panel = false }, onSettings = { panel = false; open = true })
+    }
     if (open) {
         RunnerSheet(
             connector = connector,
@@ -81,6 +85,7 @@ private fun RunnerSheet(
 ) {
     val scope = rememberCoroutineScope()
     val uri = LocalUriHandler.current
+    val context = LocalContext.current
     var code by remember { mutableStateOf("") }
     var autoAllow by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
@@ -104,6 +109,9 @@ private fun RunnerSheet(
                     scope.launch {
                         try {
                             val n = connector.connect(code, autoAllow)
+                            val container = (context.applicationContext as NineDroidApplication).container
+                            runCatching { container.vpsTasks.pushDefaultConfig() }
+                            com.ninedroid.app.domain.runner.VpsTasks.Scheduler.apply(context, true)
                             isError = false
                             message = "Terhubung · $n tool siap. Asisten, Android Builder, Web Builder & Asisten Kode sudah bisa memakainya."
                             code = ""
@@ -165,6 +173,7 @@ private fun RunnerSheet(
                 GhostButton("Putuskan runner", icon = NineIcons.Trash, color = NineColors.TertiaryText, onClick = {
                     scope.launch {
                         connector.disconnect()
+                        com.ninedroid.app.domain.runner.VpsTasks.Scheduler.apply(context, false)
                         onChanged()
                         onDismiss()
                     }

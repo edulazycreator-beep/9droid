@@ -1,0 +1,678 @@
+package com.ninedroid.app.ui.screens.settings
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.ninedroid.app.NineDroidApplication
+import com.ninedroid.app.domain.runner.long
+import com.ninedroid.app.domain.runner.num
+import com.ninedroid.app.domain.runner.obj
+import com.ninedroid.app.domain.runner.objs
+import com.ninedroid.app.domain.runner.bool
+import com.ninedroid.app.domain.runner.str
+import com.ninedroid.app.domain.runner.arr
+import com.ninedroid.app.ui.components.CodeBlock
+import com.ninedroid.app.ui.components.GhostButton
+import com.ninedroid.app.ui.components.IconCircleButton
+import com.ninedroid.app.ui.components.MarkdownText
+import com.ninedroid.app.ui.components.PillSegmented
+import com.ninedroid.app.ui.components.PrimaryButton
+import com.ninedroid.app.ui.components.SecondaryButton
+import com.ninedroid.app.ui.components.Sheet
+import com.ninedroid.app.ui.components.SoftTextField
+import com.ninedroid.app.ui.components.pressable
+import com.ninedroid.app.ui.theme.CodeStyle
+import com.ninedroid.app.ui.theme.NineColors
+import com.ninedroid.app.ui.theme.NineIcons
+import com.ninedroid.app.ui.theme.Radius
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private enum class VpsTab(val label: String) { STATUS("Status"), FILES("File"), TERMINAL("Terminal"), SCHEDULE("Jadwal"), TASKS("Tugas") }
+
+/** Panel VPS: status, file, terminal, jadwal, dan tugas latar di VPS Runner. */
+@Composable
+fun VpsPanel(onDismiss: () -> Unit, onSettings: () -> Unit = {}) {
+    val container = (LocalContext.current.applicationContext as NineDroidApplication).container
+    var tab by remember { mutableStateOf(VpsTab.STATUS) }
+    LaunchedEffect(Unit) {
+        // Kirim model agent default ke VPS (untuk jadwal agent & tugas latar).
+        runCatching { container.vpsTasks.pushDefaultConfig() }
+    }
+    Sheet(title = "Panel VPS", subtitle = "Komputer Linux pribadi agent di VPS-mu", onDismiss = onDismiss) {
+        PillSegmented(VpsTab.entries, tab, { tab = it }, { it.label })
+        if (tab == VpsTab.STATUS) {
+            GhostButton("Koneksi & kode sambung", onClick = onSettings, icon = NineIcons.Key, color = NineColors.TertiaryText)
+        }
+        when (tab) {
+            VpsTab.STATUS -> StatusTab()
+            VpsTab.FILES -> FilesTab()
+            VpsTab.TERMINAL -> TerminalTab()
+            VpsTab.SCHEDULE -> ScheduleTab()
+            VpsTab.TASKS -> TasksTab()
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun ErrorText(msg: String?) {
+    if (msg != null) Text(msg, style = MaterialTheme.typography.bodySmall, color = NineColors.StatusError)
+}
+
+@Composable
+private fun Card(content: @Composable () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(NineColors.Surface, Radius.Panel)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) { content() }
+}
+
+@Composable
+private fun Label(text: String) = Text(text, style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText)
+
+@Composable
+private fun Body(text: String, color: Color = NineColors.PrimaryText, maxLines: Int = Int.MAX_VALUE) =
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+
+private fun bytes(n: Long): String = when {
+    n >= 1L shl 30 -> "%.1f GB".format(n / (1L shl 30).toDouble())
+    n >= 1L shl 20 -> "%.1f MB".format(n / (1L shl 20).toDouble())
+    n >= 1024 -> "${n / 1024} KB"
+    else -> "$n B"
+}
+
+private fun ago(sec: Double): String {
+    if (sec <= 0) return ""
+    return SimpleDateFormat("dd MMM HH:mm", Locale("id", "ID")).format(Date((sec * 1000).toLong()))
+}
+
+@Composable
+private fun Bar(fraction: Float) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .background(NineColors.Elevated, Radius.Pill)
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(fraction.coerceIn(0.02f, 1f))
+                .height(6.dp)
+                .background(if (fraction > 0.85f) NineColors.StatusError else NineColors.SecondaryText, Radius.Pill)
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Status
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun StatusTab() {
+    val container = (LocalContext.current.applicationContext as NineDroidApplication).container
+    val api = container.runnerApi
+    val uri = LocalUriHandler.current
+    val scope = rememberCoroutineScope()
+    var info by remember { mutableStateOf<JsonObject?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var confirm by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(refresh) {
+        while (true) {
+            try {
+                info = api.info()
+                error = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message
+            }
+            delay(5_000)
+        }
+    }
+    ErrorText(error)
+    val i = info
+    if (i == null) {
+        if (error == null) CircularProgressIndicator(Modifier.size(20.dp), color = NineColors.SecondaryText, strokeWidth = 2.dp)
+        return
+    }
+    Card {
+        Label("Runner v${i.str("version")} · ${i.str("tz")}")
+        Body(i.str("public_url").orEmpty(), NineColors.SecondaryText, 1)
+        val cpu = i.obj("cpu")
+        val load = cpu?.arr("load")?.firstOrNull()?.let { (it as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() } ?: 0.0
+        val cores = cpu?.num("cores")?.toInt() ?: 1
+        Label("CPU · $cores core · beban ${"%.2f".format(load)}")
+        Bar((load / cores).toFloat())
+        val mem = i.obj("mem")
+        val total = mem?.long("total") ?: 0
+        val avail = mem?.long("available") ?: 0
+        Label("RAM · terpakai ${bytes(total - avail)} dari ${bytes(total)}")
+        Bar(if (total > 0) (total - avail).toFloat() / total else 0f)
+        val disk = i.obj("disk")
+        val dt = disk?.long("total") ?: 0
+        val df = disk?.long("free") ?: 0
+        Label("Disk · kosong ${bytes(df)} dari ${bytes(dt)}")
+        Bar(if (dt > 0) (dt - df).toFloat() / dt else 0f)
+        Label("${i.num("containers_running").toInt()} container berjalan · model agent VPS ${if (i.bool("agent_ready")) "siap" else "belum dikirim"}")
+    }
+    val jobs = i.objs("jobs")
+    if (jobs.isNotEmpty()) {
+        Card {
+            Label("Job")
+            jobs.take(10).forEach { j ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Body(j.str("label").orEmpty(), maxLines = 1)
+                        Text(
+                            "${j.str("workspace")} · ${if (j.bool("running")) "berjalan ${j.num("elapsed").toInt()} dtk" else "selesai (exit ${j.str("exit_code")})"}",
+                            style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
+                        )
+                    }
+                    if (j.bool("running")) {
+                        IconCircleButton(NineIcons.Stop, "Hentikan", {
+                            scope.launch { runCatching { api.stopJob(j.str("id").orEmpty()) } }
+                        }, size = 34.dp, iconSize = 14.dp, tint = NineColors.StatusError)
+                    }
+                }
+            }
+        }
+    }
+    val services = i.objs("services")
+    val dbs = i.objs("databases")
+    val previews = i.objs("previews")
+    if (services.isNotEmpty() || dbs.isNotEmpty() || previews.isNotEmpty()) {
+        Card {
+            if (services.isNotEmpty()) Label("Layanan (backend)")
+            services.forEach { s ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Body(s.str("name").orEmpty())
+                        Text("${s.str("status")} · ${s.str("command")}", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    GhostButton("Buka", onClick = { runCatching { uri.openUri(s.str("url").orEmpty()) } }, icon = NineIcons.Share)
+                }
+            }
+            if (dbs.isNotEmpty()) Label("Database: " + dbs.joinToString { "${it.str("name")} (${it.str("status")})" })
+            if (previews.isNotEmpty()) {
+                Label("Preview website")
+                previews.forEach { p ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Body(p.str("name").orEmpty(), maxLines = 1)
+                        Spacer(Modifier.weight(1f))
+                        GhostButton("Buka", onClick = { runCatching { uri.openUri(p.str("url").orEmpty()) } }, icon = NineIcons.Share)
+                    }
+                }
+            }
+        }
+    }
+    Card {
+        Label("Perawatan")
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SecondaryButton("Restart runner", icon = NineIcons.Refresh, onClick = { confirm = "restart" })
+            SecondaryButton("Bersihkan container", icon = NineIcons.Trash, onClick = { confirm = "cleanup" })
+            SecondaryButton("Update runner", icon = NineIcons.Download, onClick = { confirm = "update" })
+        }
+        confirm?.let { act ->
+            Body(
+                when (act) {
+                    "restart" -> "Restart server runner? Job yang sedang berjalan bisa terputus."
+                    "cleanup" -> "Hapus semua container workspace? File di /work tetap aman; layanan & database tidak disentuh."
+                    else -> "Update runner (image & server) di latar? Butuh ±1–10 menit, runner restart sendiri. Bila memakai trycloudflare, alamat bisa berubah."
+                }, NineColors.SecondaryText
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PrimaryButton("Ya, lanjutkan", onClick = {
+                    confirm = null
+                    scope.launch {
+                        message = runCatching { api.action(act).str("message") }.getOrElse { it.message }
+                    }
+                })
+                GhostButton("Batal", onClick = { confirm = null }, color = NineColors.TertiaryText)
+            }
+        }
+        message?.let { Body(it, NineColors.SecondaryText) }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// File
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun WorkspaceChips(selected: String, onSelect: (String) -> Unit, includeUploads: Boolean = true) {
+    val api = (LocalContext.current.applicationContext as NineDroidApplication).container.runnerApi
+    var list by remember { mutableStateOf(listOf<String>()) }
+    LaunchedEffect(Unit) {
+        list = runCatching { api.workspaces().arr("workspaces").mapNotNull { (it as? JsonPrimitive)?.contentOrNull } }.getOrDefault(emptyList())
+            .filter { includeUploads || it != "_uploads" }
+    }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        (if (selected in list) list else listOf(selected) + list).forEach { w ->
+            val sel = w == selected
+            Box(
+                Modifier
+                    .background(if (sel) NineColors.InverseGround else NineColors.Surface, Radius.Pill)
+                    .pressable { onSelect(w) }
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    if (w == "_uploads") "📎 Unggahan" else w,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (sel) NineColors.InverseText else NineColors.SecondaryText
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilesTab() {
+    val context = LocalContext.current
+    val api = (context.applicationContext as NineDroidApplication).container.runnerApi
+    val uri = LocalUriHandler.current
+    val scope = rememberCoroutineScope()
+    var ws by remember { mutableStateOf("_uploads") }
+    var path by remember { mutableStateOf("") }
+    var entries by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
+    var selected by remember { mutableStateOf<JsonObject?>(null) }
+    LaunchedEffect(ws, path, reload) {
+        busy = true
+        try {
+            entries = api.files(ws, path.ifBlank { "." }).objs("entries")
+            error = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message
+            entries = emptyList()
+        } finally {
+            busy = false
+        }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked: Uri? ->
+        if (picked == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            busy = true
+            try {
+                val name = context.contentResolver.query(picked, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "file"
+                val tmp = File(context.cacheDir, "upload-$name")
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    context.contentResolver.openInputStream(picked)?.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                }
+                api.upload(tmp, ws, listOf(path, name).filter { it.isNotBlank() }.joinToString("/"))
+                tmp.delete()
+                reload++
+            } catch (e: Exception) {
+                error = e.message
+            } finally {
+                busy = false
+            }
+        }
+    }
+    WorkspaceChips(ws, { ws = it; path = "" })
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (path.isNotBlank()) {
+            IconCircleButton(NineIcons.Back, "Naik", { path = path.substringBeforeLast('/', "") }, size = 34.dp, iconSize = 15.dp)
+        }
+        Text(
+            "/" + (if (ws == "_uploads") "uploads" else "work") + (if (path.isBlank()) "" else "/$path"),
+            style = CodeStyle, color = NineColors.SecondaryText, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+        if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = NineColors.SecondaryText, strokeWidth = 1.6.dp)
+        IconCircleButton(NineIcons.Upload, "Unggah", { picker.launch(arrayOf("*/*")) }, size = 36.dp, iconSize = 16.dp)
+    }
+    ErrorText(error)
+    Card {
+        if (entries.isEmpty() && !busy) Body("Folder kosong", NineColors.TertiaryText)
+        entries.forEach { e ->
+            val isDir = e.bool("dir")
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .pressable {
+                        if (isDir) path = listOf(path, e.str("name").orEmpty()).filter { it.isNotBlank() }.joinToString("/")
+                        else selected = e
+                    }
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(if (isDir) NineIcons.Folder else NineIcons.File, null, tint = NineColors.TertiaryText, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(10.dp))
+                Body(e.str("name").orEmpty(), maxLines = 1)
+                Spacer(Modifier.weight(1f))
+                if (!isDir) Text(bytes(e.long("size")), style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText)
+            }
+        }
+    }
+    selected?.let { e ->
+        val full = listOf(path, e.str("name").orEmpty()).filter { it.isNotBlank() }.joinToString("/")
+        Card {
+            Body(e.str("name").orEmpty())
+            Label("${bytes(e.long("size"))} · ${ago(e.num("mtime"))}")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton("Unduh / buka", icon = NineIcons.Download, onClick = {
+                    scope.launch {
+                        runCatching { api.link(ws, full).str("url") }.onSuccess { u -> u?.let { runCatching { uri.openUri(it) } } }
+                            .onFailure { error = it.message }
+                    }
+                })
+                GhostButton("Hapus", icon = NineIcons.Trash, color = NineColors.StatusError, onClick = {
+                    scope.launch {
+                        runCatching { api.delete(ws, full) }.onFailure { error = it.message }
+                        selected = null
+                        reload++
+                    }
+                })
+                GhostButton("Tutup", onClick = { selected = null }, color = NineColors.TertiaryText)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Terminal
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun TerminalTab() {
+    val api = (LocalContext.current.applicationContext as NineDroidApplication).container.runnerApi
+    val scope = rememberCoroutineScope()
+    var ws by remember { mutableStateOf("default") }
+    var command by remember { mutableStateOf("") }
+    var output by remember { mutableStateOf("") }
+    var jobId by remember { mutableStateOf<String?>(null) }
+    var running by remember { mutableStateOf(false) }
+    val history = remember { mutableListOf<String>() }
+    LaunchedEffect(jobId, running) {
+        val id = jobId ?: return@LaunchedEffect
+        while (running) {
+            delay(2_000)
+            runCatching { api.job(id, 20_000) }.onSuccess { j ->
+                output = j.str("output").orEmpty()
+                running = j.bool("running")
+                if (!running) output += "\n[exit ${j.str("exit_code")}]"
+            }
+        }
+    }
+    WorkspaceChips(ws, { ws = it }, includeUploads = false)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 160.dp, max = 380.dp)
+            .background(NineColors.CodeGround, Radius.Field)
+            .padding(12.dp)
+    ) {
+        SelectionContainer {
+            Text(
+                output.ifBlank { "Jalankan perintah di container workspace \"$ws\" (folder /work)." },
+                style = CodeStyle, color = if (output.isBlank()) NineColors.FaintText else NineColors.SecondaryText,
+                modifier = Modifier.verticalScroll(rememberScrollState(Int.MAX_VALUE))
+            )
+        }
+    }
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SoftTextField(value = command, onValueChange = { command = it }, label = "Perintah", placeholder = "ls -la", monospace = true, modifier = Modifier.weight(1f))
+        if (running) {
+            IconCircleButton(NineIcons.Stop, "Hentikan", { scope.launch { jobId?.let { runCatching { api.stopJob(it) } } } }, tonal = true, tint = NineColors.StatusError)
+        } else {
+            IconCircleButton(NineIcons.Send, "Jalankan", {
+                val cmd = command.trim()
+                if (cmd.isEmpty()) return@IconCircleButton
+                history.add(0, cmd)
+                command = ""
+                output = "$ $cmd\n"
+                scope.launch {
+                    runCatching { api.exec(ws, cmd) }.onSuccess { j ->
+                        output = "$ $cmd\n" + j.str("output").orEmpty()
+                        jobId = j.str("id")
+                        running = j.bool("running")
+                        if (!running) output += "\n[exit ${j.str("exit_code")}]"
+                    }.onFailure { output += "Error: ${it.message}" }
+                }
+            }, filled = true)
+        }
+    }
+    if (history.isNotEmpty()) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            history.distinct().take(8).forEach { h ->
+                Box(
+                    Modifier
+                        .background(NineColors.Surface, Radius.Pill)
+                        .pressable { command = h }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) { Text(h.take(30), style = CodeStyle, color = NineColors.TertiaryText) }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Jadwal
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun ScheduleTab() {
+    val container = (LocalContext.current.applicationContext as NineDroidApplication).container
+    val api = container.runnerApi
+    val scope = rememberCoroutineScope()
+    var items by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var tz by remember { mutableStateOf("") }
+    var reload by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var name by remember { mutableStateOf("") }
+    var whenText by remember { mutableStateOf("daily 07:00") }
+    var agentKind by remember { mutableStateOf(true) }
+    var text by remember { mutableStateOf("") }
+    LaunchedEffect(reload) {
+        runCatching { api.schedules() }.onSuccess { items = it.objs("schedules"); tz = it.str("tz").orEmpty(); error = null }
+            .onFailure { error = it.message }
+    }
+    ErrorText(error)
+    Card {
+        if (items.isEmpty()) Body("Belum ada jadwal. Kamu juga bisa minta agent: \"ingatkan tiap pagi cek build semua proyek\".", NineColors.TertiaryText)
+        items.forEach { s ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Body(s.str("name").orEmpty(), maxLines = 1)
+                    Text(
+                        "${s.str("when")} · ${if (s.str("kind") == "agent") "agent AI" else "perintah"} · berikutnya ${s.str("next_text")}",
+                        style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
+                    )
+                }
+                IconCircleButton(NineIcons.Trash, "Hapus", {
+                    scope.launch { runCatching { api.deleteSchedule(s.str("id").orEmpty()) }; reload++ }
+                }, size = 34.dp, iconSize = 14.dp, tint = NineColors.TertiaryText)
+            }
+        }
+    }
+    Card {
+        Label("Jadwal baru · zona waktu $tz")
+        PillSegmented(listOf(true, false), agentKind, { agentKind = it }, { if (it) "Agent AI" else "Perintah shell" })
+        SoftTextField(value = name, onValueChange = { name = it }, label = "Nama", placeholder = "mis. Rangkuman berita AI")
+        SoftTextField(
+            value = whenText, onValueChange = { whenText = it }, label = "Kapan",
+            supportingText = "daily 07:00 · weekly senin 08:00 · hourly · every 30m"
+        )
+        SoftTextField(
+            value = text, onValueChange = { text = it },
+            label = if (agentKind) "Tugas untuk agent" else "Perintah",
+            placeholder = if (agentKind) "Cari 5 berita AI terpenting hari ini dan rangkum" else "cd /work && ./backup.sh",
+            singleLine = false, maxLines = 6, monospace = !agentKind
+        )
+        PrimaryButton("Tambah jadwal", enabled = text.isNotBlank() && whenText.isNotBlank(), onClick = {
+            scope.launch {
+                try {
+                    if (agentKind) container.vpsTasks.pushDefaultConfig()
+                    api.addSchedule(
+                        mapOf(
+                            "name" to name.ifBlank { text.take(40) }, "when" to whenText, "kind" to if (agentKind) "agent" else "shell",
+                            if (agentKind) "prompt" to text else "command" to text
+                        )
+                    )
+                    text = ""
+                    name = ""
+                    error = null
+                    com.ninedroid.app.domain.runner.VpsTasks.Scheduler.apply(container.appContext, true)
+                    reload++
+                } catch (e: Exception) {
+                    error = e.message
+                }
+            }
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tugas latar
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun TasksTab() {
+    val container = (LocalContext.current.applicationContext as NineDroidApplication).container
+    val api = container.runnerApi
+    val scope = rememberCoroutineScope()
+    var tasks by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var open by remember { mutableStateOf<JsonObject?>(null) }
+    var prompt by remember { mutableStateOf("") }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(reload) {
+        while (true) {
+            runCatching { api.tasks().objs("tasks") }.onSuccess { tasks = it; error = null }.onFailure { error = it.message }
+            delay(6_000)
+        }
+    }
+    Card {
+        Label("Tugas baru di VPS")
+        Body("Dikerjakan agent di VPS: tetap jalan walau HP mati. Hasilnya masuk ke chat & notifikasi. Di chat, bisa juga ketik /vps <tugas>.", NineColors.TertiaryText)
+        SoftTextField(value = prompt, onValueChange = { prompt = it }, label = "Tugas", placeholder = "Riset 10 kompetitor aplikasi kasir lalu buat laporan Excel", singleLine = false, maxLines = 6)
+        PrimaryButton("Kirim ke VPS", enabled = prompt.isNotBlank(), onClick = {
+            scope.launch {
+                try {
+                    val agent = container.agentRepository.getAll().firstOrNull { it.isDefault } ?: container.agentRepository.getDefault()
+                        ?: throw IllegalStateException("Belum ada agent")
+                    val session = container.chatRepository.createSession("🖥️ " + prompt.take(40), agent.id)
+                    container.chatRepository.saveMessage(
+                        com.ninedroid.app.data.local.entity.MessageEntity(
+                            id = container.chatRepository.newId(), sessionId = session.id,
+                            role = com.ninedroid.app.data.model.MessageRole.USER, content = "/vps $prompt"
+                        )
+                    )
+                    container.vpsTasks.start(session.id, agent, prompt)
+                    notice = "Terkirim. Hasilnya akan muncul di chat \"🖥️ ${prompt.take(30)}\"."
+                    prompt = ""
+                    reload++
+                } catch (e: Exception) {
+                    notice = "Gagal: ${e.message}"
+                }
+            }
+        })
+        notice?.let { Body(it, NineColors.SecondaryText) }
+    }
+    ErrorText(error)
+    Card {
+        if (tasks.isEmpty()) Body("Belum ada tugas.", NineColors.TertiaryText)
+        tasks.forEach { t ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .pressable {
+                        scope.launch { open = runCatching { api.task(t.str("id").orEmpty()) }.getOrNull() }
+                    }
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    when (t.str("status")) { "running" -> "⏳"; "done" -> "✅"; else -> "❌" },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Body(t.str("title").orEmpty(), maxLines = 1)
+                    Text(
+                        "${ago(t.num("created"))} · ${t.num("steps").toInt()} langkah" + if (t.str("source") == "schedule") " · jadwal" else "",
+                        style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
+                    )
+                }
+                if (t.str("status") == "running") {
+                    IconCircleButton(NineIcons.Stop, "Batalkan", {
+                        scope.launch { runCatching { api.cancelTask(t.str("id").orEmpty()) } }
+                    }, size = 34.dp, iconSize = 14.dp, tint = NineColors.StatusError)
+                }
+            }
+        }
+    }
+    open?.let { t ->
+        Sheet(title = t.str("title").orEmpty(), subtitle = "Status: ${t.str("status")}", onDismiss = { open = null }) {
+            val result = t.str("result").orEmpty().ifBlank { t.str("error").orEmpty() }
+            if (result.isNotBlank()) SelectionContainer { MarkdownText(result) }
+            val steps = t.objs("steps")
+            if (steps.isNotEmpty()) {
+                Label("Langkah (${steps.size})")
+                steps.takeLast(30).forEach { s ->
+                    if (s.str("type") == "tool") {
+                        Body("🔧 ${s.str("name")}", NineColors.SecondaryText)
+                        CodeBlock("text", s.str("output").orEmpty().takeLast(800))
+                    } else {
+                        Body("💭 ${s.str("text").orEmpty().take(400)}", NineColors.TertiaryText)
+                    }
+                }
+            }
+        }
+    }
+}

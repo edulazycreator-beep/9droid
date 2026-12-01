@@ -25,6 +25,11 @@ import com.ninedroid.app.system.ApkInstaller
 import com.ninedroid.app.data.repository.ProjectsRepository
 import com.ninedroid.app.data.repository.BuiltinAgents
 import com.ninedroid.app.domain.runner.RunnerConnector
+import com.ninedroid.app.domain.runner.RunnerApi
+import com.ninedroid.app.domain.runner.VpsTasks
+import com.ninedroid.app.domain.runner.bool
+import com.ninedroid.app.domain.runner.str
+import com.ninedroid.app.domain.agent.mcp.McpTool
 import com.ninedroid.app.domain.github.GitHubApi
 import com.ninedroid.app.system.KeyNotifier
 import com.ninedroid.app.system.SharedInbox
@@ -160,6 +165,8 @@ class AppContainer(context: Context) {
     val skillStore: SkillStore by lazy { SkillStore(appContext) }
     val canvasStore: CanvasStore by lazy { CanvasStore(appContext) }
     val builtinAgents: BuiltinAgents by lazy { BuiltinAgents(appContext, agentRepository) }
+    val runnerApi: RunnerApi by lazy { RunnerApi(okHttpClient, toolsRepository) }
+    val vpsTasks: VpsTasks by lazy { VpsTasks(appContext, runnerApi, routerEngine, chatRepository, agentRepository) }
     val runnerConnector: RunnerConnector by lazy {
         RunnerConnector(toolsRepository, mcpClient, agentRepository, builtinAgents, settingsRepository)
     }
@@ -255,6 +262,12 @@ class AppContainer(context: Context) {
             }
             // Selalu terakhir: perbarui agent bawaan yang belum diubah pengguna & sembunyikan yang sudah digabung.
             runCatching { builtinAgents.sync() }
+            // Log langsung tool VPS Runner + pemeriksa tugas latar VPS.
+            McpTool.liveLog = { serverId, ws ->
+                if (serverId != RunnerConnector.SERVER_ID) null
+                else runnerApi.live(ws).let { if (it.bool("running")) it.str("output") else null }
+            }
+            runCatching { if (runnerApi.isConnected()) VpsTasks.Scheduler.apply(appContext, true) }
             cooldownTracker.start()
             runCatching { HealthScheduler.apply(appContext, settingsRepository.current.healthIntervalMin) }
             runCatching { BackupScheduler.apply(appContext, settingsRepository.current.autoBackup) }

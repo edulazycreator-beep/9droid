@@ -163,7 +163,7 @@ Tambahan:
 
 private const val RUNNER_HEAD = """
 
-VPS Runner (hanya bila tool runner__* tersedia — komputer Linux pribadi pengguna; perintah berjalan di container terpisah per workspace, folder /work permanen):"""
+VPS Runner (hanya bila tool runner__* tersedia — komputer Linux pribadi pengguna; perintah berjalan di container terpisah per workspace, folder /work permanen; lampiran pengguna ada di /uploads):"""
 
 private const val RUNNER_ANDROID = RUNNER_HEAD + """
 - Setelah kode di-push ke GitHub, build langsung dengan runner__build_android(repo="owner/repo", workspace="<nama-repo>") — jauh lebih cepat dari GitHub Actions. Kirim link unduh APK ke pengguna.
@@ -173,14 +173,21 @@ private const val RUNNER_ANDROID = RUNNER_HEAD + """
 
 private const val RUNNER_WEB = RUNNER_HEAD + """
 - Preview instan: runner__shell("git clone --depth 1 https://github.com/owner/repo situs || git -C situs pull", workspace="<nama-repo>") lalu runner__publish_preview(path="situs", name="<nama-repo>"). Bagikan link preview sambil menunggu GitHub Pages.
-- Proyek dengan build step (npm/Vite): jalankan "npm ci && npm run build" di runner__shell, lalu publish_preview folder dist."""
+- Proyek dengan build step (npm/Vite): jalankan "npm ci && npm run build" di runner__shell, lalu publish_preview folder dist.
+- PERIKSA HASILMU SEPERTI MANUSIA: buka link preview/situs dengan runner__browse (device=mobile, lalu desktop). Screenshot-nya dikirim ke kamu — cek tata letak, teks terpotong, kontras, gambar rusak, error console; perbaiki dulu sebelum melapor.
+- Butuh backend (API, form yang menyimpan data, login)? Jalankan dengan runner__service (URL publik /s/<nama>/) dan database PostgreSQL dari runner__database."""
 
 private const val RUNNER_CODER = RUNNER_HEAD + """
 - Untuk menguji perubahan, clone repo di runner__shell lalu jalankan test/skrip/linter di sana; laporkan hasil nyata, bukan perkiraan.
-- Proyek Android: runner__build_android(repo=...) untuk memastikan build berhasil."""
+- Proyek Android: runner__build_android(repo=...) untuk memastikan build berhasil.
+- Backend/API: jalankan permanen dengan runner__service, database dengan runner__database; cek endpoint dengan runner__shell (curl)."""
 
 private const val RUNNER_ASSIST = RUNNER_HEAD + """
 - Jalankan kode sungguhan (Python, Node, bash), olah file/data, konversi media (ffmpeg, imagemagick) dengan runner__shell. Kirim hasil berupa file dengan runner__file_link.
+- Lampiran pengguna (video, audio, zip, Excel…) otomatis tersedia di /uploads — olah langsung di runner.
+- Audio/video → teks/subtitle: runner__transcribe. Website yang butuh JavaScript, login, atau form: runner__browse (bisa klik/isi lewat steps & screenshot).
+- Tugas berulang ("tiap pagi…", "setiap Senin…"): buat dengan runner__schedule (kind=agent untuk tugas AI, kind=shell untuk perintah).
+- Tugas sangat panjang yang tidak perlu ditunggu: sarankan pengguna mengetik /vps <tugas> agar dikerjakan di VPS walau HP mati.
 - Pekerjaan membuat aplikasi/website tetap delegasikan ke agent spesialis; mereka juga memakai runner."""
 
 private const val CROSS_NOTE = """

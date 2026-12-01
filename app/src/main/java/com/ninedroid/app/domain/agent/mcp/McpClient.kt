@@ -6,6 +6,16 @@ import com.ninedroid.app.data.repository.McpToolInfo
 import com.ninedroid.app.data.repository.ProviderRepository
 import com.ninedroid.app.domain.agent.tools.AgentTool
 import com.ninedroid.app.domain.agent.tools.ToolRisk
+import com.ninedroid.app.domain.agent.tools.ToolProgress
+import com.ninedroid.app.domain.agent.tools.RunArtifacts
+import com.ninedroid.app.domain.agent.AgentStep
+import com.ninedroid.app.domain.agent.StepStatus
+import com.ninedroid.app.domain.agent.StepType
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import com.ninedroid.app.domain.llm.LlmHttpException
 import com.ninedroid.app.domain.llm.LlmJson
 import kotlinx.coroutines.Dispatchers
@@ -77,7 +87,10 @@ class McpClient(baseClient: OkHttpClient) {
         }
     }
 
-    suspend fun callTool(server: McpServerEntity, name: String, args: JsonObject): Pair<String, Boolean> =
+    /** Hasil tools/call: teks, status error, dan gambar (mime, base64) bila ada. */
+    data class CallResult(val text: String, val isError: Boolean, val images: List<Pair<String, String>> = emptyList())
+
+    suspend fun callTool(server: McpServerEntity, name: String, args: JsonObject): CallResult =
         withContext(Dispatchers.IO) {
             withSession(server) {
                 val result = rpc(server, "tools/call", buildJsonObject {
@@ -85,6 +98,7 @@ class McpClient(baseClient: OkHttpClient) {
                     put("arguments", args)
                 })
                 val isError = (result["isError"] as? JsonPrimitive)?.booleanOrNull == true
+                val images = mutableListOf<Pair<String, String>>()
                 val text = buildString {
                     (result["content"] as? JsonArray)?.forEach { el ->
                         val c = el as? JsonObject ?: return@forEach
@@ -94,13 +108,18 @@ class McpClient(baseClient: OkHttpClient) {
                                 val r = c["resource"] as? JsonObject
                                 appendLine((r?.get("text") as? JsonPrimitive)?.contentOrNull ?: "[resource ${r?.get("uri")}]")
                             }
-                            "image" -> appendLine("[gambar dari tool]")
+                            "image" -> {
+                                val data = (c["data"] as? JsonPrimitive)?.contentOrNull
+                                val mime = (c["mimeType"] as? JsonPrimitive)?.contentOrNull ?: "image/png"
+                                if (data != null && images.size < 4) images += mime to data
+                                appendLine("[gambar terlampir untuk dilihat]")
+                            }
                             else -> appendLine(c.toString())
                         }
                     }
                     if (isEmpty()) result["structuredContent"]?.let { append(it.toString()) }
                 }
-                text.trim() to isError
+                CallResult(text.trim(), isError, images)
             }
         }
 
@@ -289,13 +308,40 @@ class McpTool(
     override fun risk(args: JsonObject): ToolRisk =
         ToolRisk(!info.readOnly, "${server.name}: ${info.name}", scope = "mcp:${server.name}")
 
-    override suspend fun execute(args: JsonObject): String {
-        val (text, isError) = client.callTool(server, info.name, coerceArgs(args, parameters))
-        if (isError) throw IOException(text.ifBlank { "Tool MCP mengembalikan error" })
-        return text.ifBlank { "(tool selesai tanpa output teks)" }
+    override suspend fun execute(args: JsonObject): String = coroutineScope {
+        // Log langsung untuk tool runner yang berjalan lama (build, npm install, transkripsi…).
+        val live = liveLog
+        val progress = currentCoroutineContext()[ToolProgress]
+        val poller = if (live != null && progress != null && info.name in LIVE_TOOLS) launch {
+            val ws = (args["workspace"] as? JsonPrimitive)?.contentOrNull ?: "default"
+            delay(3_000)
+            while (isActive) {
+                runCatching { live(server.id, ws) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { tail ->
+                    progress.onChildren(
+                        listOf(AgentStep(type = StepType.TOOL_CALL, title = "Log VPS", output = tail.takeLast(1500), status = StepStatus.RUNNING))
+                    )
+                }
+                delay(2_500)
+            }
+        } else null
+        try {
+            val res = client.callTool(server, info.name, coerceArgs(args, parameters))
+            if (res.isError) throw IOException(res.text.ifBlank { "Tool MCP mengembalikan error" })
+            // Gambar (mis. screenshot) dikirim ke model untuk dilihat di langkah berikutnya.
+            if (res.images.isNotEmpty()) currentCoroutineContext()[RunArtifacts]?.addVision(res.images)
+            res.text.ifBlank { "(tool selesai tanpa output teks)" }
+        } finally {
+            poller?.cancel()
+            if (poller != null) progress?.onChildren(emptyList())
+        }
     }
 
     companion object {
+        /** Diset AppContainer: ambil potongan log job terbaru di workspace (khusus VPS Runner). */
+        @Volatile
+        var liveLog: (suspend (serverId: String, workspace: String) -> String?)? = null
+        private val LIVE_TOOLS = setOf("shell", "build_android", "job_status", "transcribe", "service")
+
         /**
          * Banyak model mengirim argumen array/object sebagai string JSON (mis. "files": "[{...}]").
          * Server MCP memvalidasi ketat, jadi string seperti itu di-parse ulang sesuai schema.
