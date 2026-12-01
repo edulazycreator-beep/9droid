@@ -161,7 +161,7 @@ CLI
 chmod +x /usr/local/bin/9runner
 
 say "Mengatur firewall…"
-SSH_PORTS="$( { sshd -T 2>/dev/null | awk '/^port /{print $2}'; ss -tlnpH 2>/dev/null | grep -E 'sshd' | awk '{print $4}' | sed 's/.*://'; } | grep -E '^[0-9]+$' | sort -u | tr '\n' ' ')"
+SSH_PORTS="$( { sshd -T 2>/dev/null | awk '/^port /{print $2}'; ss -tlnpH 2>/dev/null | grep -E 'sshd' | awk '{print $4}' | sed 's/.*://'; } | grep -E '^[0-9]+$' | sort -u | tr '\n' ' ' || true)"
 if [ -n "$SSH_PORTS" ]; then
   for p in $SSH_PORTS; do ufw allow "$p/tcp" >/dev/null; done
   if [ -n "$DOMAIN" ]; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
