@@ -21,6 +21,7 @@ jobs:
           }
           call shell '{"command":"java -version 2>&1 | head -1; node -v; python3 -V; gradle -v | grep Gradle; ls $ANDROID_HOME/platforms; python3 -c \"import docx, openpyxl, pptx, reportlab; print(1+1)\""}' | tee /tmp/sh.txt
           grep -q "^2$" /tmp/sh.txt
+          grep -q "^v22" /tmp/sh.txt
           call write_files '{"workspace":"web","files":[{"path":"site/index.html","content":"<h1>ok</h1>"}]}'
           call publish_preview '{"workspace":"web","path":"site"}'
           curl -sf http://127.0.0.1:8787/p/web/ | grep -q ok

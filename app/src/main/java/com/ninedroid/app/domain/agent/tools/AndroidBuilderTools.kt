@@ -107,7 +107,10 @@ class GitHubWriteFilesTool(
         val repo = files.resolveRepo(token, args.string("repo") ?: throw IllegalArgumentException("Parameter 'repo' wajib diisi"))
         val branch = args.string("branch")?.takeIf { it.isNotBlank() } ?: files.defaultBranch(token, repo)
         val map = parseFiles(args)
-        if (map.isEmpty()) throw IllegalArgumentException("'files' kosong. Isi dengan [{path, content}].")
+        if (map.isEmpty()) throw IllegalArgumentException(
+            "'files' kosong atau tidak terbaca. Kemungkinan isinya terlalu panjang untuk satu panggilan sehingga terpotong. " +
+                "Kirim ulang dengan format files=[{path, content}] dan maksimal 1-2 file per panggilan (file besar: satu file per panggilan)."
+        )
         val sha = files.writeFiles(token, repo, branch, map, args.string("message")?.takeIf { it.isNotBlank() } ?: "Update ${map.size} file")
         // Tandai jenis proyek dari isinya bila belum diketahui.
         projects?.let { pr ->
@@ -126,13 +129,19 @@ class GitHubWriteFilesTool(
     }
 
     private fun parseFiles(args: JsonObject): Map<String, String> {
-        val raw = args["files"]
-        val arr = when (raw) {
-            is JsonArray -> raw
-            is JsonPrimitive -> raw.contentOrNull?.let { runCatching { LlmJson.parseToJsonElement(it) as? JsonArray }.getOrNull() }
-            else -> null
-        } ?: return emptyMap()
         val out = LinkedHashMap<String, String>()
+        // Bentuk alternatif yang sering dikirim model: satu file di level atas, atau map {path: content}.
+        val single = (args["path"] as? JsonPrimitive)?.contentOrNull?.trim()?.trimStart('/')
+        val singleContent = (args["content"] as? JsonPrimitive)?.contentOrNull
+        if (!single.isNullOrEmpty() && singleContent != null) out[single] = singleContent
+        var raw = args["files"]
+        if (raw is JsonPrimitive) raw = raw.contentOrNull?.let { runCatching { LlmJson.parseToJsonElement(it) }.getOrNull() }
+        if (raw is JsonObject && raw["path"] == null) {
+            raw.forEach { (p, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { if (p.isNotBlank()) out[p.trim().trimStart('/')] = it } }
+            return out
+        }
+        if (raw is JsonObject) raw = JsonArray(listOf(raw))
+        val arr = raw as? JsonArray ?: return out
         arr.forEach { el ->
             val o = el as? JsonObject ?: return@forEach
             val path = (o["path"] as? JsonPrimitive)?.contentOrNull?.trim()?.trimStart('/') ?: return@forEach

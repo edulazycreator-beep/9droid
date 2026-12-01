@@ -11,8 +11,12 @@ APP=/opt/9runner
 ETC=/etc/9runner
 DATA=/srv/9runner
 DOMAIN="${DOMAIN:-}"
+NGROK_DOMAIN="${NGROK_DOMAIN:-}"
+NGROK_AUTHTOKEN="${NGROK_AUTHTOKEN:-}"
 # Ingat domain dari pemasangan sebelumnya (untuk "9runner update").
 if [ -z "$DOMAIN" ] && [ -f "$ETC/env" ]; then DOMAIN="$(sed -n 's/^RUNNER_DOMAIN=//p' "$ETC/env")"; fi
+if [ -z "$NGROK_DOMAIN" ] && [ -f "$ETC/env" ]; then NGROK_DOMAIN="$(sed -n 's/^RUNNER_NGROK_DOMAIN=//p' "$ETC/env")"; fi
+NGROK_DOMAIN="${NGROK_DOMAIN#https://}"; NGROK_DOMAIN="${NGROK_DOMAIN%/}"
 
 # Jangan biarkan apt/needrestart menampilkan dialog tersembunyi yang menunggu input.
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1
@@ -58,6 +62,8 @@ ENV
 fi
 grep -q '^RUNNER_DOMAIN=' "$ETC/env" || echo 'RUNNER_DOMAIN=' >> "$ETC/env"
 sed -i "s|^RUNNER_DOMAIN=.*|RUNNER_DOMAIN=$DOMAIN|" "$ETC/env"
+grep -q '^RUNNER_NGROK_DOMAIN=' "$ETC/env" || echo 'RUNNER_NGROK_DOMAIN=' >> "$ETC/env"
+sed -i "s|^RUNNER_NGROK_DOMAIN=.*|RUNNER_NGROK_DOMAIN=$NGROK_DOMAIN|" "$ETC/env"
 set -a; . "$ETC/env"; set +a
 
 if [ ! -f "$DATA/cache/gradle/gradle.properties" ]; then
@@ -110,8 +116,32 @@ $DOMAIN {
 }
 CADDY
   sed -i "s|^RUNNER_PUBLIC_URL=.*|RUNNER_PUBLIC_URL=https://$DOMAIN|" "$ETC/env"
-  systemctl disable --now 9runner-tunnel >/dev/null 2>&1 || true
+  systemctl disable --now 9runner-tunnel 9runner-ngrok >/dev/null 2>&1 || true
   systemctl enable caddy >/dev/null && systemctl restart caddy
+elif [ -n "$NGROK_DOMAIN" ]; then
+  say "Memasang ngrok dengan alamat tetap $NGROK_DOMAIN…"
+  if ! command -v ngrok >/dev/null; then
+    curl -fsSL https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz -o /tmp/ngrok.tgz
+    tar -xzf /tmp/ngrok.tgz -C /usr/local/bin && rm /tmp/ngrok.tgz
+  fi
+  if [ -n "$NGROK_AUTHTOKEN" ]; then ngrok config add-authtoken "$NGROK_AUTHTOKEN" >/dev/null; fi
+  sed -i "s|^RUNNER_PUBLIC_URL=.*|RUNNER_PUBLIC_URL=https://$NGROK_DOMAIN|" "$ETC/env"
+  cat > /etc/systemd/system/9runner-ngrok.service <<UNIT
+[Unit]
+Description=9droid Runner tunnel (ngrok, alamat tetap)
+After=network-online.target 9runner.service
+
+[Service]
+ExecStart=/usr/local/bin/ngrok http 127.0.0.1:8787 --url=https://$NGROK_DOMAIN --log=stdout --log-level=warn
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl disable --now 9runner-tunnel >/dev/null 2>&1 || true
+  systemctl daemon-reload
+  systemctl enable 9runner-ngrok >/dev/null && systemctl restart 9runner-ngrok
 else
   say "Memasang Cloudflare Tunnel (HTTPS tanpa domain & tanpa buka port)…"
   if ! command -v cloudflared >/dev/null; then
@@ -119,6 +149,7 @@ else
     dpkg -i /tmp/cloudflared.deb >/dev/null && rm /tmp/cloudflared.deb
   fi
   sed -i "s|^RUNNER_PUBLIC_URL=https://.*|RUNNER_PUBLIC_URL=|" "$ETC/env"
+  systemctl disable --now 9runner-ngrok >/dev/null 2>&1 || true
   cat > /etc/systemd/system/9runner-tunnel.service <<UNIT
 [Unit]
 Description=9droid Runner tunnel (trycloudflare)
@@ -153,9 +184,9 @@ case "${1:-info}" in
     echo "  $U/mcp#$RUNNER_TOKEN"
     echo
     ;;
-  status) systemctl --no-pager status 9runner 9runner-tunnel caddy 2>/dev/null | grep -E "●|Active" ;;
-  logs) journalctl -u 9runner -u 9runner-tunnel -n 80 --no-pager ;;
-  restart) systemctl restart 9runner; systemctl restart 9runner-tunnel 2>/dev/null; sleep 6; exec "$0" info ;;
+  status) systemctl --no-pager status 9runner 9runner-tunnel 9runner-ngrok caddy 2>/dev/null | grep -E "●|Active" ;;
+  logs) journalctl -u 9runner -u 9runner-tunnel -u 9runner-ngrok -n 80 --no-pager; tail -n 15 /var/log/9runner-tunnel.log 2>/dev/null ;;
+  restart) systemctl restart 9runner; for u in 9runner-tunnel 9runner-ngrok caddy; do systemctl try-restart "$u" 2>/dev/null; done; sleep 6; exec "$0" info ;;
   update) curl -fsSL https://raw.githubusercontent.com/edulazycreator-beep/9droid/main/runner/install.sh | bash ;;
   token-baru)
     sed -i "s|^RUNNER_TOKEN=.*|RUNNER_TOKEN=$(openssl rand -hex 24)|" /etc/9runner/env
@@ -179,7 +210,7 @@ fi
 
 systemctl daemon-reload
 systemctl enable 9runner >/dev/null && systemctl restart 9runner
-if [ -z "$DOMAIN" ]; then systemctl enable 9runner-tunnel >/dev/null && systemctl restart 9runner-tunnel; fi
+if [ -z "$DOMAIN" ] && [ -z "$NGROK_DOMAIN" ]; then systemctl enable 9runner-tunnel >/dev/null && systemctl restart 9runner-tunnel; fi
 
 say "Menunggu alamat publik…"
 for _ in $(seq 1 30); do

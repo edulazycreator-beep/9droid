@@ -3,9 +3,15 @@ FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 TZ=Asia/Jakarta PIP_BREAK_SYSTEM_PACKAGES=1
 RUN apt-get update && apt-get install -y --no-install-recommends \
       openjdk-17-jdk-headless git curl wget unzip zip xz-utils ca-certificates \
-      python3 python3-pip python3-venv nodejs npm build-essential jq ripgrep procps less nano tzdata \
+      python3 python3-pip python3-venv build-essential jq ripgrep procps less nano tzdata \
       imagemagick ffmpeg sqlite3 openssh-client \
     && rm -rf /var/lib/apt/lists/*
+# Node.js 22 LTS (paket Ubuntu masih Node 18; banyak alat modern butuh ≥20).
+RUN curl -fsSL https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt -o /tmp/sums \
+    && NODE_TGZ=$(grep -o 'node-v22[0-9.]*-linux-x64.tar.xz' /tmp/sums | head -1) \
+    && curl -fsSL "https://nodejs.org/dist/latest-v22.x/$NODE_TGZ" -o /tmp/node.tar.xz \
+    && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --exclude CHANGELOG.md --exclude LICENSE --exclude README.md \
+    && rm /tmp/node.tar.xz /tmp/sums && node -v && npm -v
 ENV ANDROID_HOME=/opt/android-sdk ANDROID_SDK_ROOT=/opt/android-sdk
 RUN mkdir -p $ANDROID_HOME/cmdline-tools && cd /tmp \
     && curl -fsSL -o tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip \

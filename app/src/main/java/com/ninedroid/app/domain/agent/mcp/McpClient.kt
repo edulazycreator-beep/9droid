@@ -142,7 +142,8 @@ class McpClient(baseClient: OkHttpClient) {
         method: String,
         params: JsonObject,
         includeSession: Boolean,
-        allowRefresh: Boolean = true
+        allowRefresh: Boolean = true,
+        tunnelRetry: Int = 0
     ): Pair<JsonObject, String?> {
         val id = nextId.getAndIncrement()
         val payload = buildJsonObject {
@@ -169,9 +170,21 @@ class McpClient(baseClient: OkHttpClient) {
                     else "Server ini butuh login. Tekan 'Login OAuth', atau isi token di kolom Header."
                 )
             }
+            if (resp.code in TUNNEL_DOWN) {
+                // Cloudflare: tunnel tidak tersambung ke server — permintaan belum sampai, aman diulang.
+                if (tunnelRetry < 2) {
+                    resp.close()
+                    Thread.sleep(if (tunnelRetry == 0) 3_000L else 8_000L)
+                    return rpcRaw(server, method, params, includeSession, allowRefresh, tunnelRetry + 1)
+                }
+                throw IOException(
+                    "${server.name} tidak bisa dihubungi (HTTP ${resp.code}: tunnel ke server putus atau alamatnya berubah). " +
+                        "Bila ini VPS Runner: jalankan perintah 9runner di VPS, lalu tempel kode sambung terbaru di Pengaturan → VPS Runner."
+                )
+            }
             if (!resp.isSuccessful) {
                 val body = runCatching { resp.body?.string() }.getOrNull().orEmpty()
-                throw LlmHttpException(resp.code, body)
+                throw LlmHttpException(resp.code, body.take(300))
             }
             val sessionId = resp.header("Mcp-Session-Id")
             val message = readResponse(resp, id)
@@ -200,6 +213,8 @@ class McpClient(baseClient: OkHttpClient) {
             .url(server.url.trim())
             .header("Accept", "application/json, text/event-stream")
             .header("Content-Type", "application/json")
+            // ngrok gratis menampilkan halaman peringatan tanpa header ini.
+            .header("ngrok-skip-browser-warning", "1")
         if (includeSession) {
             b.header("MCP-Protocol-Version", PROTOCOL_VERSION)
             sessions[server.id]?.takeIf { it.isNotEmpty() }?.let { b.header("Mcp-Session-Id", it) }
@@ -251,6 +266,8 @@ class McpClient(baseClient: OkHttpClient) {
 
     companion object {
         const val PROTOCOL_VERSION = "2025-06-18"
+        /** 530/1033 Cloudflare & 502/503/504 dari proxy saat origin tidak terjangkau. */
+        private val TUNNEL_DOWN = setOf(530, 1033)
         private val JSON = "application/json".toMediaType()
     }
 }

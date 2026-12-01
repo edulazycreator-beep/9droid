@@ -376,6 +376,26 @@ class AgentOrchestrator(
                 carry.setLength(0)
             }
 
+            // Tool call terpotong batas token output: argumennya tidak utuh, jangan dijalankan.
+            val callCut = finishReason?.lowercase()?.let { it.contains("length") || it.contains("max") } == true
+            if (callCut && continuations < MAX_CONTINUATIONS) {
+                continuations++
+                steps += AgentStep(
+                    type = StepType.ROUTING,
+                    title = "Panggilan tool terpotong — meminta model memecah pekerjaan",
+                    output = "Model berhenti karena batas token output saat menulis argumen ${calls.joinToString { it.name }}.",
+                    status = StepStatus.ERROR,
+                    iteration = iteration
+                )
+                listener.onStepsChanged(steps.toList())
+                messages += LlmMessage.User(
+                    "[Sistem] Panggilan tool terakhirmu terpotong karena batas panjang output, jadi TIDAK dijalankan. " +
+                        "Pecah menjadi beberapa panggilan kecil: maksimal satu file per panggilan, dan file sangat besar dibagi " +
+                        "(tulis kerangka dulu, lalu tambah bagian dengan github_edit_file)."
+                )
+                listener.onTextDelta(carry.toString())
+                continue
+            }
             // Teks sebelum tool call = langkah berpikir (Thought) ala ReAct.
             if (text.isNotBlank()) {
                 steps += AgentStep(
