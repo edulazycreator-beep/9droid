@@ -1,0 +1,39 @@
+name: Runner smoke test
+on:
+  push:
+    paths: ["runner/**", ".github/workflows/runner.yml"]
+  workflow_dispatch:
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install runner
+        run: sudo bash runner/install.sh
+      - name: Smoke test
+        run: |
+          TOKEN=$(sudo sed -n 's/^RUNNER_TOKEN=//p' /etc/9runner/env)
+          call() {
+            curl -sf -X POST http://127.0.0.1:8787/mcp -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+              -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}" \
+              | python3 -c "import json,sys;r=json.load(sys.stdin)['result'];t=r['content'][0]['text'];print(t);sys.exit(1 if r['isError'] else 0)"
+          }
+          call shell '{"command":"java -version 2>&1 | head -1; node -v; python3 -V; gradle -v | grep Gradle; ls $ANDROID_HOME/platforms"}'
+          call write_files '{"workspace":"web","files":[{"path":"site/index.html","content":"<h1>ok</h1>"}]}'
+          call publish_preview '{"workspace":"web","path":"site"}'
+          curl -sf http://127.0.0.1:8787/p/web/ | grep -q ok
+          OUT=$(call build_android '{"workspace":"app","repo":"edulazycreator-beep/9droid","variant":"release"}' || true)
+          echo "$OUT"
+          for i in $(seq 1 25); do
+            echo "$OUT" | grep -q "job_id=" || break
+            JOB=$(echo "$OUT" | grep -o 'job_id=[0-9a-f]*' | head -1 | cut -d= -f2)
+            OUT=$(call job_status "{\"job_id\":\"$JOB\"}" || true)
+            echo "$OUT" | head -3
+          done
+          echo "$OUT" | tail -20
+          echo "$OUT" | grep -q "✅" 
+          LINK=$(echo "$OUT" | grep -o 'http[^ ]*\.apk' | head -1 | sed 's#https://[^/]*#http://127.0.0.1:8787#')
+          curl -sf -o app.apk "$LINK" && ls -la app.apk
+          docker run --rm -v "$PWD:/x" 9runner-ws apksigner verify --print-certs /x/app.apk | head -3
+          sudo 9runner

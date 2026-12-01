@@ -22,8 +22,9 @@ command -v apt-get >/dev/null || { echo "Butuh Ubuntu/Debian"; exit 1; }
 
 say "Memasang paket dasar (Docker, Python)…"
 apt-get update -qq
-apt-get install -y -qq docker.io python3 curl ca-certificates ufw openssl >/dev/null
-systemctl enable --now docker >/dev/null
+apt-get install -y -qq python3 curl ca-certificates ufw openssl >/dev/null
+command -v docker >/dev/null || apt-get install -y -qq docker.io >/dev/null
+systemctl enable --now docker >/dev/null 2>&1 || true
 
 say "Menyiapkan folder…"
 mkdir -p "$APP" "$ETC" "$DATA"/{ws,jobs,preview,keys} "$DATA"/cache/{gradle,android,npm,pip}
