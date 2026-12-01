@@ -27,7 +27,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -1156,7 +1156,10 @@ def call_llm(endpoints: list, messages: list, tools: list, temperature: float = 
         if "anthropic.com" in base:
             headers["x-api-key"] = ep.get("api_key", "")
         headers.update(ep.get("headers") or {})
-        for attempt in range(3):
+        # Gangguan sementara di penyedia (5xx, 429, timeout) dicoba ulang dengan jeda makin panjang (±1,5 menit total).
+        for attempt, pause in enumerate((4, 8, 15, 25, 0)):
+            if cancel and cancel():
+                raise RuntimeError("Dihentikan pengguna")
             try:
                 req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
                 with urllib.request.urlopen(req, timeout=300) as r:
@@ -1165,13 +1168,28 @@ def call_llm(endpoints: list, messages: list, tools: list, temperature: float = 
                     return data
                 last = f"respons tanpa choices: {str(data)[:300]}"
             except urllib.error.HTTPError as e:
-                last = f"HTTP {e.code}: {e.read().decode(errors='replace')[:300]}"
+                raw = e.read().decode(errors='replace')
+                last = f"HTTP {e.code}: {friendly_http(e.code, raw)}"
                 if e.code in (400, 401, 403, 404):
                     break  # coba endpoint berikutnya
             except Exception as e:
                 last = str(e)
-            time.sleep(3 * (attempt + 1))
-    raise RuntimeError(f"Semua model gagal: {last}")
+            if pause:
+                time.sleep(pause)
+    raise RuntimeError(f"Semua model gagal — {last}")
+
+
+def friendly_http(code: int, raw: str) -> str:
+    """Ringkas pesan error penyedia (HTML/JSON Cloudflare) menjadi satu kalimat jelas."""
+    if code in (502, 503, 504, 520, 521, 522, 523, 524, 530):
+        return "server penyedia API sedang bermasalah/kelebihan beban (bukan VPS-mu). Coba lagi sebentar, atau pakai key/provider lain."
+    if code == 429:
+        return "batas kuota/rate limit API key tercapai. Tunggu sebentar atau tambah key lain."
+    if code in (401, 403) and "1010" in raw:
+        return "diblokir Cloudflare penyedia API (error 1010)."
+    if code in (401, 403):
+        return "API key ditolak/tidak berizin. " + strip_html(raw)[:150]
+    return strip_html(raw)[:250]
 
 
 def run_agent_task(t, endpoints=None, system=None):
