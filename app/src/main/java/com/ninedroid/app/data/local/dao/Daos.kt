@@ -198,6 +198,9 @@ interface ChatDao {
     @Query("SELECT * FROM chat_sessions WHERE id = :id")
     suspend fun getSession(id: String): ChatSessionEntity?
 
+    @Query("SELECT * FROM chat_sessions")
+    suspend fun allSessions(): List<ChatSessionEntity>
+
     @Upsert
     suspend fun upsertSession(session: ChatSessionEntity)
 

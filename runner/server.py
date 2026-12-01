@@ -27,7 +27,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -1053,6 +1053,7 @@ def run_shell_task(t, _e=None, _s=None):
         t["status"], t["error"] = "error", str(e)
     t["finished"] = time.time()
     save_task(t)
+    notify(("✅ " if t["status"] == "done" else "❌ ") + t["title"], clip(t.get("result") or t.get("error") or "", 300))
 
 
 # ---- Tool web untuk agent VPS ----------------------------------------------
@@ -1254,6 +1255,8 @@ def run_agent_task(t, endpoints=None, system=None):
     t["finished"] = time.time()
     save_task(t)
     TASKS.pop(t["id"], None)
+    notify(("✅ " if t["status"] == "done" else "❌ ") + t["title"], re.sub(r"[*_`#>]", "", t.get("result") or t.get("error") or "")[:300],
+           click=f"ninedroid://chat/{t.get('session_id') or ''}")
 
 
 # ---------------------------------------------------------------------------
@@ -1675,6 +1678,10 @@ def wait_user(run, kind: str, payload: dict, timeout: int = 1800):
     run["pending"] = {"kind": kind, **payload, "since": time.time()}
     run["status"] = "waiting_approval" if kind == "approval" else "waiting_input"
     persist_run(run)
+    if time.time() - run.get("_last_poll", 0) > 8:  # aplikasi tidak sedang terbuka di chat ini
+        notify("🖥️ Agent butuh izin" if kind == "approval" else "🖥️ Agent bertanya",
+               payload.get("summary") or payload.get("question") or "Buka 9droid untuk menjawab",
+               click=f"ninedroid://chat/{run.get('session_id', '')}", priority=4)
     deadline = time.time() + timeout
     while not ev.is_set() and time.time() < deadline:
         if run.get("_cancel"):
@@ -1703,10 +1710,36 @@ def engine_call(run, messages, tools, temperature, on_text=None):
         data = call_llm(eps, messages, tools, temperature=temperature, deep=run.get("deep_think"),
                         cancel=lambda: run.get("_cancel"), on_text=on_text)
     u = data.get("usage") or {}
-    run["usage"]["prompt"] += int(u.get("prompt_tokens") or 0)
-    run["usage"]["completion"] += int(u.get("completion_tokens") or 0)
+    pt, ct = int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
+    run["usage"]["prompt"] += pt
+    run["usage"]["completion"] += ct
     run["model"] = data.get("model") or eps[0].get("model")
+    ep = next((e for e in eps if e.get("model") and e["model"] in str(run["model"])), eps[0])
+    run["cost_usd"] = run.get("cost_usd", 0.0) + (pt * float(ep.get("price_in") or 1.0) + ct * float(ep.get("price_out") or 3.0)) / 1e6
+    check_budget(run)
     return data
+
+
+class BudgetStop(BaseException):
+    """Turunan BaseException agar tidak tertelan oleh `except Exception` di eksekusi tool."""
+    pass
+
+
+def check_budget(run):
+    budget = float(run.get("budget_usd") or 0)
+    level = run.setdefault("_budget_level", 1)
+    if budget <= 0 or run.get("cost_usd", 0) <= budget * level:
+        return
+    ans = wait_user(run, "approval", {
+        "tool": "batas_biaya",
+        "summary": f"Biaya jawaban ini sudah ${run['cost_usd']:.2f} (batas ${budget * level:.2f}). Lanjutkan?",
+        "detail": f"Izinkan untuk melanjutkan hingga ${budget * (level + 1):.2f}, atau tolak untuk berhenti. Atur batas di Pengaturan → Kecerdasan agent.",
+        "destructive": True})
+    if ans in ("allow", "allow_tool", "allow_all"):
+        run["_budget_level"] = level + 1
+        return
+    run["_budget_stop"] = f"batas biaya ${budget * level:.2f} tercapai"
+    raise BudgetStop(run["_budget_stop"])
 
 
 def msgs_size(messages) -> int:
@@ -1883,6 +1916,8 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
     for it in range(1, max_iter + 1):
         if run.get("_cancel"):
             raise RuntimeError("Dihentikan pengguna")
+        if run.get("_budget_stop"):
+            raise BudgetStop(run["_budget_stop"])
         # Hanya screenshot terbaru yang dikirim ke model; yang lama diganti catatan teks.
         img_msgs = [m for m in messages if isinstance(m.get("content"), list)]
         for m in img_msgs[:-1]:
@@ -1942,7 +1977,7 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                 def work(c=c):
                     try:
                         results[c["id"]] = delegate(run, agent, json.loads(c["function"].get("arguments") or "{}"), depth, parent_step)
-                    except Exception as e:
+                    except BaseException as e:  # termasuk BudgetStop
                         results[c["id"]] = f"Error: {e}"
                 th = threading.Thread(target=work, daemon=True)
                 th.start()
@@ -2032,11 +2067,18 @@ def chat_run_thread(run):
         text = agent_loop(run, run["agent"], msgs, 0, None)
         run["text"] = linkify_paths(text or "(selesai tanpa teks)", run["workspace"])
         run["status"] = "done"
+    except BudgetStop as e:
+        run["text"] = (run.get("text") or "").strip() + f"\n\n_⏸ Dihentikan: {e}._"
+        run["status"] = "done"
     except Exception as e:
         run["status"] = "cancelled" if run.get("_cancel") else "error"
         run["error"] = str(e)
     run["finished"] = time.time()
     persist_run(run)
+    if time.time() - run.get("_last_poll", 0) > 8:
+        notify("🖥️ Agent selesai" if run["status"] == "done" else "🖥️ Pekerjaan VPS berhenti",
+               re.sub(r"[*_`#>\[\]]", "", (run.get("text") or run.get("error") or ""))[:300],
+               click=f"ninedroid://chat/{run.get('session_id', '')}")
     with _run_lock:
         RUNS.pop(run["id"], None)
 
@@ -2067,11 +2109,12 @@ def start_chat_run(data: dict) -> dict:
         cfg["github_token"] = data["github_token"]
         save_json(AGENT_CFG, cfg)
     run = {
-        "id": secrets.token_hex(6), "session_id": str(data.get("session_id") or ""), "status": "running",
+        "id": secrets.token_hex(6), "session_id": str(data.get("session_id") or ""), "status": "running", "_last_poll": time.time(),
         "created": time.time(), "finished": None, "agent": agent, "agents": data.get("agents") or [],
         "input": str(data.get("input") or ""), "endpoints": data["endpoints"], "image_endpoints": data.get("image_endpoints") or [],
         "workspace": ws_name(data.get("workspace") or "chat"), "approval_mode": data.get("approval_mode") or "auto",
         "auto_rounds": int(data.get("auto_rounds") or 0), "deep_think": bool(data.get("deep_think")),
+        "budget_usd": float(data.get("budget_usd") or 0), "cost_usd": 0.0,
         "skills": data.get("skills") or [], "memory_enabled": data.get("memory_enabled", True),
         "steps": [], "text": "", "pending": None, "usage": {"prompt": 0, "completion": 0}, "model": "",
         "images": [], "memory_ops": [], "canvas_ops": [], "canvases": {c["id"]: c for c in data.get("canvases") or [] if c.get("id")},
@@ -2088,6 +2131,84 @@ def start_chat_run(data: dict) -> dict:
 
 def public_run(run: dict) -> dict:
     return {k: v for k, v in run.items() if not k.startswith("_") and k not in ("endpoints", "image_endpoints", "agents", "skills", "canvases")}
+
+
+
+
+# ---------------------------------------------------------------------------
+# Notifikasi instan (ntfy) & sinkron data 9droid antar-perangkat
+# ---------------------------------------------------------------------------
+
+def notify(title: str, message: str, click: str = "", priority: int = 3, tags=None) -> None:
+    cfg = load_json(AGENT_CFG, {})
+    topic = cfg.get("ntfy_topic")
+    if not topic:
+        return
+    server = (cfg.get("ntfy_server") or "https://ntfy.sh").rstrip("/")
+    body = {"topic": topic, "title": title[:120], "message": (message or " ")[:1500], "priority": priority}
+    if click:
+        body["click"] = click
+    if tags:
+        body["tags"] = tags
+
+    def send():
+        try:
+            req = urllib.request.Request(server, data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json", "User-Agent": LLM_UA}, method="POST")
+            urllib.request.urlopen(req, timeout=15).read()
+        except Exception as e:
+            print("ntfy error:", e, flush=True)
+    threading.Thread(target=send, daemon=True).start()
+
+
+SYNC_FILE = DATA / "sync.json"
+_sync_lock = threading.Lock()
+
+
+def sync_push(data: dict) -> dict:
+    """Gabungkan data dari satu perangkat (union berdasarkan id; yang lebih baru menang)."""
+    now = time.time()
+    with _sync_lock:
+        st = load_json(SYNC_FILE, {})
+        counts = {}
+        dev = str(data.get("device") or "")
+        for kind, key, newer in (("sessions", "id", "updatedAt"), ("messages", "id", None), ("memory", "id", None),
+                                 ("skills", "name", None), ("canvases", "id", "updatedAt")):
+            bucket = st.setdefault(kind, {})
+            n = 0
+            for item in data.get(kind) or []:
+                k = str(item.get(key) or "")
+                if not k:
+                    continue
+                old = bucket.get(k)
+                if newer:
+                    changed = old is None or (item.get(newer) or 0) > (old.get(newer) or 0)
+                else:
+                    changed = old is None or {a: b for a, b in old.items() if not a.startswith("_")} != item
+                if changed:
+                    bucket[k] = dict(item, _rx=now, _dev=dev)
+                    n += 1
+            counts[kind] = n
+        for k in data.get("deleted_sessions") or []:
+            st.setdefault("deleted_sessions", {})[str(k)] = {"t": now, "dev": dev}
+            st.get("sessions", {}).pop(str(k), None)
+            msgs = st.get("messages", {})
+            for mid in [m for m, v in msgs.items() if v.get("sessionId") == str(k)]:
+                msgs.pop(mid, None)
+        save_json(SYNC_FILE, st)
+    return {"ok": True, "merged": counts, "server_time": now}
+
+
+def sync_pull(since: float, device: str = "") -> dict:
+    """Perubahan sejak `since` dari perangkat lain. since=0 → semuanya (untuk pemulihan)."""
+    st = load_json(SYNC_FILE, {})
+    out = {"server_time": time.time()}
+    for kind in ("sessions", "messages", "memory", "skills", "canvases"):
+        out[kind] = [{k: v for k, v in i.items() if not k.startswith("_")} for i in (st.get(kind) or {}).values()
+                     if (i.get("_rx") or 0) > since and (since == 0 or i.get("_dev") != device)]
+    out["deleted_sessions"] = [k for k, v in (st.get("deleted_sessions") or {}).items()
+                               if v.get("t", 0) > since and v.get("dev") != device]
+    return out
 
 
 HANDLERS = {
@@ -2313,7 +2434,8 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
         return 200, {"id": job.id, "running": job.running(), "exit_code": job.exit_code, "output": job.output()[-20000:]}
     if path == "/api/agent-config" and method == "POST":
         cfg = load_json(AGENT_CFG, {})
-        for k in ("endpoints", "system", "max_steps", "tz", "android_template", "image_endpoints", "github_token"):
+        for k in ("endpoints", "system", "max_steps", "tz", "android_template", "image_endpoints", "github_token",
+                  "ntfy_topic", "ntfy_server"):
             if k in data:
                 cfg[k] = data[k]
         save_json(AGENT_CFG, cfg)
@@ -2336,6 +2458,13 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
             return 200, {"ok": True}
         t = load_task(m.group(1))
         return (200, t) if t else (404, {"error": "tugas tidak ada"})
+    if path == "/api/sync/push" and method == "POST":
+        return 200, sync_push(data)
+    if path == "/api/sync/pull" and method == "GET":
+        return 200, sync_pull(float(q("since", "0") or 0), q("device", ""))
+    if path == "/api/notify/test" and method == "POST":
+        notify("9droid", "Notifikasi instan dari VPS berhasil ✅", tags=["white_check_mark"])
+        return 200, {"ok": True}
     if path == "/api/chat/run" and method == "POST":
         run = start_chat_run(data)
         return 200, {"id": run["id"], "status": run["status"]}
@@ -2365,6 +2494,8 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
             if run.get("status") not in ("running", "waiting_approval", "waiting_input"):
                 run_path(rid).unlink(missing_ok=True)
             return 200, {"ok": True}
+        if rid in RUNS:
+            RUNS[rid]["_last_poll"] = time.time()
         rev = q("rev")
         if rev and str(run.get("rev")) == rev:
             return 200, {"rev": run.get("rev"), "unchanged": True}

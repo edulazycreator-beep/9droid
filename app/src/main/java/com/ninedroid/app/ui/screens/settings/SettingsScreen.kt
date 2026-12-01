@@ -243,6 +243,31 @@ fun SettingsScreen(
                     }
                 }
             }
+            SectionHeader("Kecerdasan agent", Modifier.padding(top = 28.dp))
+            Group {
+                IntelligenceRows()
+                Divider(inset = 18.dp)
+                AgentBrainRows()
+            }
+
+            // Pengaturan yang jarang diubah disembunyikan agar layar tidak membingungkan.
+            var showAdvanced by remember { mutableStateOf(false) }
+            Group {
+                ListRow(
+                    title = if (showAdvanced) "Sembunyikan pengaturan lanjutan" else "Pengaturan lanjutan",
+                    subtitle = "Backup, suara & tampilan, data, batas teknis",
+                    leading = { IconBadge(NineIcons.Settings) },
+                    trailing = {
+                        Icon(
+                            if (showAdvanced) NineIcons.ChevronUp else NineIcons.ChevronDown, null,
+                            tint = NineColors.FaintText, modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    horizontalPadding = 18.dp,
+                    onClick = { showAdvanced = !showAdvanced }
+                )
+            }
+            if (showAdvanced) {
             SectionHeader("Backup ke GitHub", Modifier.padding(top = 28.dp))
             Group {
                 var repoName by remember(settings.backupRepo) { mutableStateOf(settings.backupRepo) }
@@ -344,13 +369,6 @@ fun SettingsScreen(
                 )
             }
 
-            SectionHeader("Kecerdasan agent", Modifier.padding(top = 28.dp))
-            Group {
-                IntelligenceRows()
-                Divider(inset = 18.dp)
-                AgentBrainRows()
-            }
-
             SectionHeader("Lanjutan", Modifier.padding(top = 28.dp))
             Group {
                 StepperRow(
@@ -380,6 +398,8 @@ fun SettingsScreen(
                 )
                 Divider(inset = 68.dp)
                 ActionRow(NineIcons.Agents, "Ulangi panduan awal", "API key → GitHub → pilih tujuan", false, extra.onReplayOnboarding)
+            }
+
             }
 
             Text(

@@ -228,6 +228,8 @@ class AgentOrchestrator(
         val carry = StringBuilder()
         var continuations = 0
         var todoNudged = false
+        val budgetMicros = (settings.current.budgetPerReplyUsd * 1_000_000).toLong()
+        var budgetLevel = 1L
 
         while (iteration < maxIter) {
             iteration++
@@ -305,6 +307,24 @@ class AgentOrchestrator(
             promptTokens += routed.promptTokens
             completionTokens += routed.completionTokens
             costMicros += routed.costMicros
+            // Batas biaya per jawaban: berhenti & tanya pengguna sebelum melanjutkan.
+            if (budgetMicros > 0 && costMicros > budgetMicros * budgetLevel && approver != null && topLevel) {
+                val ok = approver.approve(
+                    ApprovalRequest(
+                        toolName = BUDGET_TOOL,
+                        summary = "Biaya jawaban ini sudah ${PricingCatalog.formatUsd(costMicros)} (batas ${PricingCatalog.formatUsd(budgetMicros * budgetLevel)}). Lanjutkan?",
+                        detail = "Agent sudah memakai $promptTokens token input & $completionTokens token output. " +
+                            "Izinkan untuk melanjutkan hingga batas berikutnya (${PricingCatalog.formatUsd(budgetMicros * (budgetLevel + 1))}), atau tolak untuk berhenti di sini.\n" +
+                            "Atur batas di Pengaturan → Kecerdasan agent."
+                    )
+                )
+                if (!ok) {
+                    finalText = (text.toString().trim() + "\n\n_⏸ Dihentikan: batas biaya ${PricingCatalog.formatUsd(budgetMicros * budgetLevel)} tercapai._").trim()
+                    listener.onStepsChanged(steps.toList())
+                    break
+                }
+                budgetLevel++
+            }
 
             if (reasoning.isNotBlank()) {
                 steps += AgentStep(
@@ -748,6 +768,7 @@ private fun compactOldToolResults(messages: MutableList<LlmMessage>, budget: Int
 
 private const val CONTEXT_COMPACT_CHARS = 100_000
 private const val MAX_CONTINUATIONS = 3
+const val BUDGET_TOOL = "batas_biaya"
 
 /**
  * Ambang peringkasan konteks dalam karakter, mengikuti context window model:

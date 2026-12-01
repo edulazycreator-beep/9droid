@@ -98,8 +98,8 @@ fun ReasoningCard(
             Text(
                 buildString {
                     if (busy && current != null) {
-                        append(current.title)
-                        current.children.lastOrNull()?.let { c -> append(" › ").append(c.title) }
+                        append(StepLabels.title(current))
+                        current.children.lastOrNull()?.let { c -> append(" › ").append(StepLabels.title(c)) }
                     }
                     else {
                         append("Berpikir")
@@ -128,8 +128,19 @@ fun ReasoningCard(
             exit = shrinkVertically() + fadeOut()
         ) {
             Column(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
-                all.forEachIndexed { index, step ->
-                    TraceStep(step, isLast = index == all.lastIndex)
+                // Langkah sama yang berurutan (mis. menunggu proses berkali-kali) digabung.
+                val grouped = mutableListOf<Pair<AgentStep, Int>>()
+                for (s in all) {
+                    val last = grouped.lastOrNull()
+                    if (last != null && s.type == StepType.TOOL_CALL && last.first.type == StepType.TOOL_CALL &&
+                        s.children.isEmpty() && last.first.children.isEmpty() &&
+                        StepLabels.title(s) == StepLabels.title(last.first)
+                    ) {
+                        grouped[grouped.lastIndex] = s to (last.second + 1)
+                    } else grouped += s to 1
+                }
+                grouped.forEachIndexed { index, (step, n) ->
+                    TraceStep(step, isLast = index == grouped.lastIndex, repeat = n)
                 }
             }
         }
@@ -137,7 +148,7 @@ fun ReasoningCard(
 }
 
 @Composable
-private fun TraceStep(step: AgentStep, isLast: Boolean) {
+private fun TraceStep(step: AgentStep, isLast: Boolean, repeat: Int = 1) {
     var open by rememberSaveable(step.id) { mutableStateOf(false) }
     val kind = when (step.type) {
         StepType.REASONING -> "Pikiran"
@@ -180,7 +191,11 @@ private fun TraceStep(step: AgentStep, isLast: Boolean) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    if (step.type == StepType.REASONING) kind else step.title.ifBlank { kind },
+                    when (step.type) {
+                        StepType.REASONING -> kind
+                        StepType.TOOL_CALL -> StepLabels.title(step) + if (repeat > 1) " ×$repeat" else ""
+                        else -> step.title.ifBlank { kind }
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = NineColors.SecondaryText,
                     modifier = Modifier.weight(1f)
@@ -201,14 +216,18 @@ private fun TraceStep(step: AgentStep, isLast: Boolean) {
             }
             if (step.type == StepType.TOOL_CALL) {
                 if (!open) {
-                    Text(
-                        step.input.replace(Regex("\\s+"), " ").take(90),
-                        style = CodeStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize, color = NineColors.FaintText),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    StepLabels.detail(step)?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NineColors.FaintText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 } else {
                     Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Detail teknis · ${step.title}", style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText)
                         if (step.input.isNotBlank()) MonoPanel(step.input)
                         if (step.output.isNotBlank()) MonoPanel(step.output)
                     }

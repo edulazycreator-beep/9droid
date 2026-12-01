@@ -61,6 +61,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Sinkron riwayat/memori/skill/kanvas dengan VPS saat aplikasi dibuka & ditinggalkan.
+    override fun onResume() {
+        super.onResume()
+        syncVps(minGapMs = 60_000)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        syncVps(minGapMs = 15_000)
+    }
+
+    private fun syncVps(minGapMs: Long) {
+        val container = (application as NineDroidApplication).container
+        if (System.currentTimeMillis() - container.vpsSync.lastSync < minGapMs) return
+        container.appScope.launch { runCatching { container.vpsSync.sync() } }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -75,6 +92,12 @@ class MainActivity : ComponentActivity() {
         val data = intent.dataString
         if (intent.action == Intent.ACTION_VIEW && McpOAuth.isCallback(data)) {
             finishOAuth(container, data!!)
+            return
+        }
+        if (intent.action == Intent.ACTION_VIEW && data?.startsWith("ninedroid://") == true) {
+            // Dari notifikasi VPS: buka chat terkait.
+            val sid = data.removePrefix("ninedroid://chat/").substringBefore('?').takeIf { it.isNotBlank() && !it.contains('/') }
+            inbox.post(com.ninedroid.app.system.SharedInbox.Payload(sessionId = sid))
             return
         }
         when (intent.action) {

@@ -39,6 +39,16 @@ fun AgentBrainRows() {
         horizontalPadding = 18.dp
     )
     Divider(inset = 18.dp)
+    StepperRow(
+        "Batas biaya per jawaban",
+        "Bila biaya satu jawaban melewati batas ini, agent berhenti & minta izin untuk lanjut (HP & VPS)",
+        settings.budgetPerReplyUsd,
+        { v -> container.settingsRepository.update { it.copy(budgetPerReplyUsd = (Math.round(v * 100) / 100f).coerceIn(0f, 10f)) } },
+        0f..5f, 0.25f,
+        format = { if (it <= 0f) "Tanpa batas" else "$" + "%.2f".format(it) },
+        horizontalPadding = 18.dp
+    )
+    Divider(inset = 18.dp)
     val current = groups.firstOrNull { it.id == settings.utilityGroupId }
     ListRow(
         title = "Model ringan",

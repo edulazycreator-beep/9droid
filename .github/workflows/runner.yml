@@ -55,6 +55,10 @@ jobs:
           out=[s['output'] for s in r['steps'] if s['title']=='shell'][0];print(out);assert 'vps-ok' in out"
           # REST API panel
           curl -sf http://127.0.0.1:8787/api/info -H "Authorization: Bearer $TOKEN" | python3 -c "import json,sys;d=json.load(sys.stdin);print(d['version'],d['services'],d['databases'])"
+          # Sinkron antar-perangkat: A kirim, B menerima.
+          curl -sf -X POST http://127.0.0.1:8787/api/sync/push -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+            -d '{"device":"A","sessions":[{"id":"s1","title":"Tes","updatedAt":1}],"messages":[{"id":"m1","sessionId":"s1","role":"USER","content":"halo"}]}'
+          curl -sf "http://127.0.0.1:8787/api/sync/pull?since=0&device=B" -H "Authorization: Bearer $TOKEN" | python3 -c "import json,sys;d=json.load(sys.stdin);assert d['messages'][0]['content']=='halo';print('sync ok')"
           OUT=$(call build_android '{"workspace":"app","repo":"edulazycreator-beep/9droid","variant":"release"}' || true)
           echo "$OUT"
           for i in $(seq 1 25); do

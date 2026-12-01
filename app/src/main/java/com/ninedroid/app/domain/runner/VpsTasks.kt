@@ -45,7 +45,11 @@ class VpsTasks(
                 ProviderType.GEMINI -> ep.baseUrl.trimEnd('/') + "/openai"
                 else -> ep.baseUrl
             }
-            mapOf("base_url" to base, "api_key" to ep.apiKey, "model" to ep.model, "headers" to ep.headers, "max_tokens" to 8000)
+            val price = com.ninedroid.app.domain.pricing.PricingCatalog.info(ep.model)
+            mapOf(
+                "base_url" to base, "api_key" to ep.apiKey, "model" to ep.model, "headers" to ep.headers, "max_tokens" to 8000,
+                "price_in" to price.inputPerM, "price_out" to price.outputPerM
+            )
         }.toList()
 
     /** Kirim model & instruksi agent default ke VPS (dipakai jadwal kind=agent). */
@@ -59,7 +63,7 @@ class VpsTasks(
                 "endpoints" to eps, "system" to agent.systemPrompt, "tz" to TimeZone.getDefault().id,
                 "android_template" to template,
                 "image_endpoints" to runCatching { endpoints(null, 3, ApiRouterEngine.Kind.IMAGE) }.getOrDefault(emptyList())
-            )
+            ) + (context.applicationContext as NineDroidApplication).container.vpsSync.ntfyConfig()
         )
     }
 
@@ -165,6 +169,7 @@ class VpsTaskWorker(appContext: Context, params: WorkerParameters) : CoroutineWo
         val container = (applicationContext as NineDroidApplication).container
         runCatching { container.vpsTasks.sync() }
         runCatching { container.remoteChat.syncPending() }
+        runCatching { container.vpsSync.sync() }
         return Result.success()
     }
 }

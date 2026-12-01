@@ -167,6 +167,9 @@ class AppContainer(context: Context) {
     val canvasStore: CanvasStore by lazy { CanvasStore(appContext) }
     val builtinAgents: BuiltinAgents by lazy { BuiltinAgents(appContext, agentRepository) }
     val runnerApi: RunnerApi by lazy { RunnerApi(okHttpClient, toolsRepository) }
+    val vpsSync: com.ninedroid.app.domain.runner.VpsSync by lazy {
+        com.ninedroid.app.domain.runner.VpsSync(appContext, runnerApi, database.chatDao(), memoryStore, skillStore, canvasStore)
+    }
     val vpsTasks: VpsTasks by lazy { VpsTasks(appContext, runnerApi, routerEngine, chatRepository, agentRepository) }
     val remoteChat: RemoteChat by lazy {
         RemoteChat(

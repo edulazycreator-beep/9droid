@@ -255,6 +255,7 @@ private fun StatusTab() {
             }
         }
     }
+    SyncCard()
     Card {
         Label("Perawatan")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -281,6 +282,98 @@ private fun StatusTab() {
             }
         }
         message?.let { Body(it, NineColors.SecondaryText) }
+    }
+}
+
+/** Sinkron data antar-perangkat & notifikasi instan dari VPS (ntfy). */
+@Composable
+private fun SyncCard() {
+    val context = LocalContext.current
+    val container = (context.applicationContext as NineDroidApplication).container
+    val sync = container.vpsSync
+    val uri = LocalUriHandler.current
+    val scope = rememberCoroutineScope()
+    var syncOn by remember { mutableStateOf(sync.enabled) }
+    var notifyOn by remember { mutableStateOf(sync.notifyEnabled) }
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    fun run(label: String, block: suspend () -> String) {
+        busy = true
+        msg = label
+        scope.launch {
+            msg = runCatching { block() }.getOrElse { "Gagal: ${it.message}" }
+            busy = false
+        }
+    }
+    Card {
+        Label("Sinkron & backup ke VPS")
+        Body(
+            "Riwayat chat, memori, skill, dan kanvas disalin ke VPS otomatis saat aplikasi dibuka/ditutup. " +
+                "Di HP lain (atau setelah instal ulang), sambungkan runner yang sama lalu ketuk Pulihkan.",
+            NineColors.SecondaryText
+        )
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SecondaryButton(if (syncOn) "Otomatis: aktif" else "Otomatis: mati", icon = NineIcons.Refresh, onClick = {
+                syncOn = !syncOn
+                sync.enabled = syncOn
+            })
+            SecondaryButton("Sinkron sekarang", icon = NineIcons.Upload, onClick = {
+                if (!busy) run("Menyinkronkan…") {
+                    val r = sync.sync(full = false) ?: return@run "Sinkron otomatis mati atau VPS belum tersambung"
+                    "Selesai · ${r.sent} percakapan dikirim, ${r.received} item baru diterima"
+                }
+            })
+            SecondaryButton("Pulihkan dari VPS", icon = NineIcons.Download, onClick = {
+                if (!busy) run("Memulihkan semua data…") {
+                    val r = sync.sync(full = true) ?: return@run "VPS belum tersambung"
+                    "Pemulihan selesai · ${r.received} item diterima"
+                }
+            })
+        }
+        if (sync.lastSync > 0) {
+            Text(
+                "Terakhir sinkron: " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                    .format(java.util.Date(sync.lastSync)),
+                style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+        Label("Notifikasi instan")
+        Body(
+            "VPS langsung mengirim notifikasi lewat aplikasi gratis ntfy saat agent selesai, butuh izin, atau bertanya — " +
+                "tidak perlu menunggu pengecekan 15 menit. Ketuk notifikasinya untuk membuka chat terkait.",
+            NineColors.SecondaryText
+        )
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SecondaryButton(if (notifyOn) "Notifikasi: aktif" else "Aktifkan", icon = NineIcons.Pulse, onClick = {
+                notifyOn = !notifyOn
+                sync.notifyEnabled = notifyOn
+                run(if (notifyOn) "Mengaktifkan…" else "Mematikan…") {
+                    sync.pushNotifyConfig()
+                    if (notifyOn) "Aktif. Lanjutkan: pasang ntfy, lalu ketuk Langganan." else "Notifikasi instan dimatikan"
+                }
+            })
+            if (notifyOn) {
+                SecondaryButton("1. Pasang ntfy", icon = NineIcons.Download, onClick = {
+                    runCatching { uri.openUri("https://play.google.com/store/apps/details?id=io.heckel.ntfy") }
+                })
+                SecondaryButton("2. Langganan", icon = NineIcons.Plus, onClick = {
+                    val ok = runCatching {
+                        context.startActivity(
+                            android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("ntfy://ntfy.sh/${sync.ntfyTopic}"))
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }.isSuccess
+                    if (!ok) msg = "Aplikasi ntfy belum terpasang. Atau tambahkan topik ini manual di ntfy: ${sync.ntfyTopic}"
+                })
+                SecondaryButton("3. Tes", icon = NineIcons.Send, onClick = {
+                    if (!busy) run("Mengirim tes…") { sync.testNotify(); "Terkirim — cek notifikasi di HP" }
+                })
+            }
+        }
+        if (notifyOn) Text("Topik: ${sync.ntfyTopic}", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+        msg?.let { Body(it, NineColors.SecondaryText) }
     }
 }
 

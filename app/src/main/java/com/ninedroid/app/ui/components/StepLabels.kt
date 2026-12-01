@@ -1,0 +1,96 @@
+package com.ninedroid.app.ui.components
+
+import com.ninedroid.app.domain.agent.AgentStep
+import com.ninedroid.app.domain.agent.StepType
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+/** Ubah langkah teknis agent (nama tool + JSON) menjadi kalimat yang mudah dipahami. */
+object StepLabels {
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    private fun args(step: AgentStep): JsonObject =
+        runCatching { json.parseToJsonElement(step.input) as? JsonObject }.getOrNull() ?: JsonObject(emptyMap())
+
+    private fun JsonObject.s(k: String): String? = (this[k] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+    private fun JsonObject.count(k: String): Int = (this[k] as? JsonArray)?.size ?: 0
+    private fun host(url: String?): String = url?.substringAfter("://")?.substringBefore('/')?.removePrefix("www.") ?: "web"
+    private fun repo(a: JsonObject) = a.s("repo")?.substringAfter('/')?.let { " $it" } ?: ""
+    private fun short(s: String?, n: Int = 48) = s?.replace(Regex("\\s+"), " ")?.let { if (it.length > n) it.take(n) + "…" else it }.orEmpty()
+
+    /** Judul ramah. Nama tool MCP "server__tool" → "Server: tool". */
+    fun title(step: AgentStep): String {
+        if (step.type != StepType.TOOL_CALL) return step.title
+        val raw = step.title
+        val a = args(step)
+        val tool = raw.substringAfter("__", raw)
+        val prefix = raw.substringBefore("__", "")
+        val base = when (tool) {
+            "github_write_files" -> "Menulis ${a.count("files").takeIf { it > 0 } ?: ""} file ke repo${repo(a)}".replace("  ", " ")
+            "github_edit_file" -> "Mengedit ${a.s("path") ?: "file"}"
+            "github_read_file" -> "Membaca ${a.s("path") ?: "file"}"
+            "github_grep" -> "Mencari \"${short(a.s("pattern") ?: a.s("query"), 30)}\" di repo"
+            "github_create_repo" -> "Membuat repo ${a.s("name") ?: ""}".trim()
+            "github_commit_diff" -> "Melihat perubahan commit"
+            "github_actions_status" -> "Mengecek build GitHub Actions"
+            "github_pages" -> "Menerbitkan website (GitHub Pages)"
+            "github_save_image" -> "Menyimpan gambar ke repo"
+            "android_scaffold" -> "Menyiapkan proyek Android ${a.s("app_name") ?: ""}".trim()
+            "android_set_icon" -> "Membuat ikon aplikasi"
+            "web_search" -> "Mencari di web: ${short(a.s("query"), 40)}"
+            "web_fetch" -> "Membaca ${host(a.s("url"))}"
+            "http_request" -> "Memanggil API ${host(a.s("url"))}"
+            "calculator" -> "Menghitung"
+            "run_javascript" -> "Menjalankan kode JavaScript"
+            "generate_image" -> "Membuat gambar"
+            "edit_image" -> "Mengedit gambar"
+            "image_transform" -> "Mengubah ukuran gambar"
+            "update_todos" -> "Memperbarui daftar tugas"
+            "memory" -> if (a.s("action") == "delete") "Menghapus dari ingatan" else "Mengingat hal penting"
+            "canvas" -> "Menulis kanvas ${a.s("title")?.let { "\"${short(it, 30)}\"" } ?: ""}".trim()
+            "ask_user" -> "Bertanya ke kamu"
+            "load_skill" -> "Memuat skill /${a.s("name") ?: ""}"
+            "search_knowledge" -> "Mencari di dokumen: ${short(a.s("query"), 36)}"
+            "search_past_chats" -> "Mencari di chat lama: ${short(a.s("query"), 36)}"
+            "local_notes" -> "Catatan lokal"
+            "phone_action" -> "Aksi di HP"
+            "delegate_to_agent" -> "Meminta bantuan ${a.s("agent") ?: "agent lain"}"
+            // VPS Runner
+            "shell" -> "Menjalankan perintah: ${short(a.s("command"), 44)}"
+            "job_status" -> "Menunggu proses di VPS"
+            "write_files" -> "Menulis ${a.count("files").takeIf { it > 0 } ?: ""} file di VPS".replace("  ", " ")
+            "read_file" -> "Membaca ${a.s("path") ?: "file"} di VPS"
+            "list_files" -> "Melihat isi folder di VPS"
+            "file_link" -> "Membuat link unduh ${a.s("path")?.substringAfterLast('/') ?: ""}".trim()
+            "build_android" -> "Build APK${a.s("repo")?.let { " " + it.substringAfter('/') } ?: ""}"
+            "publish_preview" -> "Menerbitkan preview website"
+            "browse" -> "Membuka ${host(a.s("url"))} (${if (a.s("device") == "desktop") "desktop" else "HP"})"
+            "transcribe" -> "Mentranskripsi ${a.s("path")?.substringAfterLast('/') ?: "audio"}"
+            "service" -> when (a.s("action")) {
+                "deploy" -> "Menjalankan layanan ${a.s("name") ?: ""}".trim()
+                "logs" -> "Melihat log layanan ${a.s("name") ?: ""}".trim()
+                "stop" -> "Menghentikan layanan ${a.s("name") ?: ""}".trim()
+                else -> "Mengelola layanan"
+            }
+            "database" -> if (a.s("action") == "create") "Menyiapkan database ${a.s("name") ?: ""}".trim() else "Mengelola database"
+            "schedule" -> if (a.s("action") == "add") "Membuat jadwal ${short(a.s("name"), 30)}".trim() else "Mengelola jadwal"
+            "runner_info" -> "Mengecek kondisi VPS"
+            else -> null
+        }
+        if (base != null) return base
+        // Tool MCP lain: "notion__search" → "Notion: search"
+        return if (prefix.isNotEmpty()) "${prefix.replaceFirstChar { it.uppercase() }}: ${tool.replace('_', ' ')}" else raw.replace('_', ' ')
+    }
+
+    /** Baris kecil di bawah judul (ringkasan hasil), bukan JSON mentah. */
+    fun detail(step: AgentStep): String? {
+        if (step.type != StepType.TOOL_CALL) return null
+        val out = step.output.trim()
+        if (out.isBlank()) return if (step.status.name == "RUNNING") "Sedang berjalan…" else null
+        val firstLine = out.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("{") && !it.startsWith("---") }
+        return firstLine?.let { short(it, 90) }
+    }
+}

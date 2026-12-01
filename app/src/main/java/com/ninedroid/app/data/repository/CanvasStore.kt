@@ -68,6 +68,8 @@ class CanvasStore(context: Context) {
         return meta
     }
 
+    fun all(): List<Meta> = root.listFiles().orEmpty().mapNotNull { get(it.name) }
+
     fun forSession(sessionId: String): List<Meta> =
         root.listFiles().orEmpty().mapNotNull { get(it.name) }.filter { it.sessionId == sessionId }.sortedBy { it.updatedAt }
 

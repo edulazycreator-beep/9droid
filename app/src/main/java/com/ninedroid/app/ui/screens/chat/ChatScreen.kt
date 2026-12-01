@@ -160,7 +160,8 @@ data class ChatActions(
     val onContinueTask: () -> Unit = {},
     val onAnnotated: (String, ByteArray) -> Unit = { _, _ -> },
     val onAnswer: (String?) -> Unit = {},
-    val onToggleThink: () -> Unit = {}
+    val onToggleThink: () -> Unit = {},
+    val onRetryLocal: () -> Unit = {}
 )
 
 @Composable
@@ -253,7 +254,8 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
                 input = ""
             },
             onStop = viewModel::stop,
-            onRetry = viewModel::retryLast,
+            onRetry = { viewModel.retryLast() },
+            onRetryLocal = { viewModel.retryLast(forceLocal = true) },
             onDeleteMessage = viewModel::deleteMessage,
             onNewChat = viewModel::newChat,
             onOpenSession = viewModel::openSession,
@@ -304,6 +306,7 @@ fun ChatScreen(
     var showHistory by remember { mutableStateOf(false) }
     var showAgents by remember { mutableStateOf(false) }
     var showSessionMenu by remember { mutableStateOf(false) }
+    var showVps by remember { mutableStateOf(false) }
 
     Box(
         Modifier
@@ -323,7 +326,8 @@ fun ChatScreen(
                 onHistory = { showHistory = true },
                 onAgent = { showAgents = true },
                 onMore = { showSessionMenu = true },
-                onNewChat = actions.onNewChat
+                onNewChat = actions.onNewChat,
+                onVps = if (state.vpsActive) ({ showVps = true }) else null
             )
             Box(Modifier.weight(1f)) {
                 MessageList(state = state, actions = actions)
@@ -367,6 +371,7 @@ fun ChatScreen(
         SessionMenu(session = session, actions = actions, onDismiss = { showSessionMenu = false })
     }
     state.approval?.let { ApprovalDialog(it, actions.onApproval) }
+    if (showVps) com.ninedroid.app.ui.screens.settings.VpsPanel(onDismiss = { showVps = false })
 }
 
 @Composable
@@ -378,7 +383,8 @@ private fun ChatTopBar(
     onHistory: () -> Unit,
     onAgent: () -> Unit,
     onMore: () -> Unit,
-    onNewChat: () -> Unit
+    onNewChat: () -> Unit,
+    onVps: (() -> Unit)? = null
 ) {
     Row(
         Modifier
@@ -410,6 +416,7 @@ private fun ChatTopBar(
             }
             Text(groupName ?: "Semua key aktif", style = MaterialTheme.typography.labelSmall, color = NineColors.TertiaryText, maxLines = 1)
         }
+        if (onVps != null) IconCircleButton(NineIcons.Server, "Panel VPS", onVps, tint = NineColors.TertiaryText)
         if (hasSession) IconCircleButton(NineIcons.More, "Opsi percakapan", onMore)
         IconCircleButton(NineIcons.Plus, "Chat baru", onNewChat)
     }
@@ -1059,15 +1066,25 @@ private fun AssistantMessage(
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val err = remember(message.content) { ErrorInfo.from(message.content, message.providerName) }
+                var showRaw by remember { mutableStateOf(false) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     StatusDot(KeyStatus.ERROR)
                     Spacer(Modifier.width(10.dp))
-                    Text("Tidak ada rute yang berhasil", style = MaterialTheme.typography.titleSmall, color = NineColors.PrimaryText)
+                    Text(err.title, style = MaterialTheme.typography.titleSmall, color = NineColors.PrimaryText)
                 }
-                SelectionContainer {
-                    Text(message.content, style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+                Text(err.hint, style = MaterialTheme.typography.bodySmall, color = NineColors.SecondaryText)
+                if (showRaw) {
+                    SelectionContainer {
+                        Text(message.content, style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+                    }
                 }
-                if (isLast) SecondaryButton("Coba lagi", onClick = actions.onRetry, icon = NineIcons.Refresh)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isLast) SecondaryButton("Coba lagi", onClick = actions.onRetry, icon = NineIcons.Refresh)
+                    if (isLast && err.vps) SecondaryButton("Kerjakan di HP", onClick = actions.onRetryLocal, icon = NineIcons.Swap)
+                    if (err.keys) GhostButton("Buka API key", onClick = actions.onOpenKeys, icon = NineIcons.Key)
+                    GhostButton(if (showRaw) "Sembunyikan detail" else "Detail", onClick = { showRaw = !showRaw }, color = NineColors.TertiaryText)
+                }
             }
         } else {
             SelectionContainer { MarkdownText(message.content) }
@@ -1282,7 +1299,8 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                     color = NineColors.FaintText
                 )
             }
-            val label = if (tokens > 40) {
+            // Jumlah token baru ditampilkan saat mulai besar (mendekati peringkasan), agar baris ini tidak sesak.
+            val label = if (tokens > 4_000) {
                 "~${TokenEstimator.format(tokens)} token konteks" +
                     if (tokens > ConversationSummarizer.THRESHOLD_TOKENS) " · akan diringkas" else ""
             } else " "

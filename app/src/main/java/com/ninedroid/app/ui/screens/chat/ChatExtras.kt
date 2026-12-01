@@ -232,7 +232,8 @@ private fun CanvasViewer(store: CanvasStore, initial: CanvasStore.Meta, onDismis
     val content = remember(meta, version) { store.content(meta.id, version).orEmpty() }
     var editing by remember { mutableStateOf(false) }
     var draft by remember(content) { mutableStateOf(content) }
-    var preview by remember { mutableStateOf(false) }
+    // Halaman HTML langsung ditampilkan sebagai pratinjau; kodenya tetap ada di belakang.
+    var preview by remember { mutableStateOf(initial.type == "html") }
 
     Sheet(
         title = meta.title,
@@ -304,4 +305,39 @@ private fun CanvasViewer(store: CanvasStore, initial: CanvasStore.Meta, onDismis
         }
     }
     if (preview) HtmlPreviewDialog(html = content, onDismiss = { preview = false })
+}
+
+// ---------------------------------------------------------------------
+// Pesan error yang ramah
+// ---------------------------------------------------------------------
+
+internal data class ErrorInfo(val title: String, val hint: String, val vps: Boolean, val keys: Boolean) {
+    companion object {
+        fun from(raw: String, provider: String?): ErrorInfo {
+            val t = raw.lowercase()
+            val onVps = provider == "VPS" || t.contains("vps")
+            return when {
+                t.contains("batas biaya") ->
+                    ErrorInfo("Batas biaya tercapai", "Pekerjaan dihentikan karena biayanya melewati batas. Naikkan batas di Pengaturan → Kecerdasan agent, lalu coba lagi.", false, false)
+                t.contains("tidak ada api key") || t.contains("belum ada api key") || t.contains("no active key") ->
+                    ErrorInfo("Belum ada API key aktif", "Tambahkan atau aktifkan API key untuk grup router agent ini.", false, true)
+                t.contains("1010") || t.contains("diblokir cloudflare") ->
+                    ErrorInfo("Penyedia API memblokir permintaan", "Server penyedia model menolak permintaan dari ${if (onVps) "VPS" else "perangkat ini"}. Coba kerjakan di HP atau pakai provider lain.", onVps, true)
+                t.contains("http 401") || t.contains("http 403") || t.contains("ditolak") && t.contains("key") || t.contains("invalid api key") || t.contains("unauthorized") ->
+                    ErrorInfo("API key ditolak", "Key salah, kedaluwarsa, atau tidak punya akses ke model ini. Periksa key di menu API key.", false, true)
+                t.contains("429") || t.contains("rate limit") || t.contains("kuota") || t.contains("quota") ->
+                    ErrorInfo("Kuota / batas API tercapai", "Tunggu sebentar lalu coba lagi, atau tambahkan key lain ke grup router.", false, true)
+                t.contains("tidak bisa dihubungi") || t.contains("tidak terjangkau") || t.contains("tunnel") || t.contains("530") ||
+                    t.contains("unable to resolve host") || t.contains("runner restart") ->
+                    ErrorInfo("VPS tidak terjangkau", "Koneksi ke VPS Runner putus. Jalankan 9runner di VPS & tempel kode sambung terbaru, atau kerjakan di HP dulu.", true, false)
+                Regex("http 5\\d\\d|bad gateway|overload|bermasalah|service unavailable").containsMatchIn(t) ->
+                    ErrorInfo("Penyedia API sedang bermasalah", "Server penyedia model sedang gangguan (bukan aplikasimu). Coba lagi sebentar, atau pakai provider lain.", onVps, true)
+                t.contains("timeout") || t.contains("timed out") || t.contains("waktu habis") ->
+                    ErrorInfo("Waktu habis", "Model terlalu lama merespons. Coba lagi, atau pakai model yang lebih cepat.", onVps, false)
+                t.contains("semua model gagal") || t.contains("semua rute") ->
+                    ErrorInfo("Semua model gagal", "Tidak ada key/model di grup router yang berhasil menjawab. Buka detail untuk penyebabnya.", onVps, true)
+                else -> ErrorInfo("Gagal mendapatkan jawaban", "Terjadi kesalahan. Buka detail untuk penyebabnya, lalu coba lagi.", onVps, false)
+            }
+        }
+    }
 }

@@ -234,6 +234,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
                 AttachmentJson.decode(m.attachmentsJson).forEach { container.attachmentStore.delete(it) }
             }
             chatRepo.deleteSession(id)
+            container.vpsSync.noteDeleted(id)
             if (local.value.sessionId == id) local.update { it.copy(sessionId = null) }
         }
     }
@@ -329,8 +330,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     private val approver = object : ToolApprover {
         override suspend fun approve(request: ApprovalRequest): Boolean {
-            if (request.toolName in sessionAllowedTools) return true
+            val isBudget = request.toolName == com.ninedroid.app.domain.agent.BUDGET_TOOL
+            if (!isBudget && request.toolName in sessionAllowedTools) return true
             val s = container.settingsRepository.current
+            if (isBudget) return askUser(request)
             if (local.value.sessionId?.let { it in s.autoApproveSessions } == true) return true
             when (s.approvalMode) {
                 "full" -> return true
@@ -353,6 +356,20 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             }
             return choice != ApprovalChoice.DENY
         }
+    }
+
+    /** Tampilkan dialog izin apa adanya (tanpa izin otomatis). */
+    private suspend fun askUser(request: ApprovalRequest): Boolean {
+        val deferred = CompletableDeferred<ApprovalChoice>()
+        approvalDeferred = deferred
+        local.update { it.copy(approval = PendingApproval(request)) }
+        val choice = try {
+            deferred.await()
+        } finally {
+            local.update { it.copy(approval = null) }
+            approvalDeferred = null
+        }
+        return choice != ApprovalChoice.DENY
     }
 
     fun respondApproval(choice: ApprovalChoice) {
@@ -675,7 +692,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     /** Ulangi jawaban terakhir (menghapus balasan error/terakhir). */
-    fun retryLast() {
+    fun retryLast(forceLocal: Boolean = false) {
         if (local.value.streaming.active) return
         val sessionId = local.value.sessionId ?: return
         job = viewModelScope.launch {
@@ -686,7 +703,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             val agent = state.value.selectedAgent ?: agentRepo.getDefault() ?: return@launch
             val session = chatRepo.getSession(sessionId) ?: return@launch
             val last = all[lastUserIdx]
-            runAgent(session, agent, all.take(lastUserIdx), last.content, AttachmentJson.decode(last.attachmentsJson))
+            runAgent(session, agent, all.take(lastUserIdx), last.content, AttachmentJson.decode(last.attachmentsJson), forceLocal)
         }
     }
 
