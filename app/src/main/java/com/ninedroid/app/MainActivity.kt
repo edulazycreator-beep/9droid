@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         com.ninedroid.app.system.AppVisibility.foreground = false
         super.onStop()
+        syncVps(minGapMs = 15_000)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -65,11 +66,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         syncVps(minGapMs = 60_000)
-    }
-
-    override fun onStop() {
-        super.onStop()
-        syncVps(minGapMs = 15_000)
     }
 
     private fun syncVps(minGapMs: Long) {
