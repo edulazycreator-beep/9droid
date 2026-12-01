@@ -1446,9 +1446,11 @@ def persist_run(run: dict) -> None:
     with _run_lock:
         run["rev"] = run.get("rev", 0) + 1
         run["updated"] = time.time()
-        data = {k: v for k, v in run.items() if not k.startswith("_")}
+        # API key model tidak ditulis ke disk (hanya di memori selama run berjalan).
+        data = {k: v for k, v in run.items() if not k.startswith("_") and k not in ("endpoints", "image_endpoints")}
         tmp = run_path(run["id"]).with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False))
+        os.chmod(tmp, 0o600)
         tmp.replace(run_path(run["id"]))
 
 
