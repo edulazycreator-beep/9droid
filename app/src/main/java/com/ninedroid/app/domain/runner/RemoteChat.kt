@@ -69,8 +69,10 @@ class RemoteChat(
         agent: AgentProfileEntity,
         history: List<MessageEntity>,
         input: String,
-        deepThink: Boolean
+        deepThinkRequested: Boolean
     ): String {
+        // Berpikir dalam otomatis untuk tugas besar (sama seperti di HP).
+        val deepThink = deepThinkRequested || com.ninedroid.app.domain.agent.TaskClassifier.isHeavy(input)
         val eps = vps.endpoints(agent.routerGroupId, max = 5)
         require(eps.isNotEmpty()) { "Tidak ada API key aktif untuk agent ini" }
         val visible = agents.getVisible()
@@ -148,6 +150,11 @@ class RemoteChat(
 
     suspend fun respond(runId: String, answer: String?) {
         api.rpc("POST", "/api/chat/runs/$runId/respond", mapOf("answer" to answer))
+    }
+
+    /** Kirim arahan ke agent VPS yang sedang bekerja (dibaca di langkah berikutnya). */
+    suspend fun steer(runId: String, text: String) {
+        api.rpc("POST", "/api/chat/runs/$runId/steer", body = mapOf("text" to text))
     }
 
     suspend fun cancel(runId: String) {

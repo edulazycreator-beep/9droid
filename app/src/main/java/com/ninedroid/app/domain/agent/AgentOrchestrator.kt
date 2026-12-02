@@ -158,9 +158,13 @@ class AgentOrchestrator(
         val resolved = tools.resolve((profile.toolList() + extras).distinct())
         val toolSpecs = resolved.specs()
         val policy = ToolPolicy(profile.domainList(), profile.confirmRiskyTools, approver?.let { SerialApprover(it) })
-        val useLight = profile.lightRouterGroupId != null &&
+        // Model sesuai tugas: obrolan/teks pendek → model ringan (agent, atau "Model ringan" global).
+        val lightGroup = profile.lightRouterGroupId ?: settings.current.utilityGroupId
+        val useLight = topLevel && lightGroup != null && lightGroup != profile.routerGroupId &&
             TaskClassifier.isLight(userInput, userAttachments.isNotEmpty())
-        val groupId = if (useLight) profile.lightRouterGroupId else profile.routerGroupId
+        val groupId = if (useLight) lightGroup else profile.routerGroupId
+        // Berpikir dalam otomatis hanya untuk tugas besar (buat aplikasi, debug, dsb.); pertanyaan biasa dijawab cepat.
+        val effectiveDeep = deepThink || (topLevel && !useLight && TaskClassifier.isHeavy(userInput))
         // Pekerjaan latar (ringkasan) memakai model ringan bila ada, dengan grup agent sebagai cadangan.
         val utilityGroups = listOfNotNull(profile.lightRouterGroupId, settings.current.utilityGroupId, groupId).distinct()
             .ifEmpty { listOf<String?>(null) }
@@ -172,7 +176,7 @@ class AgentOrchestrator(
                 ". Untuk pertanyaan yang berkaitan, cari dulu dengan search_knowledge dan kutip sumbernya [nama, hal. N]."
         messages += LlmMessage.System(
             buildSystemPrompt(profile, resolved.tools.keys.toList(), summary) + knowledgeNote +
-                claudeLikeNotes(resolved.tools.keys, useMemory, sessionId, deepThink)
+                claudeLikeNotes(resolved.tools.keys, useMemory, sessionId, effectiveDeep) + timeNote()
         )
         val recent = history
             .filter { !it.isError && (it.content.isNotBlank() || it.attachmentsJson != "[]") }
@@ -230,10 +234,18 @@ class AgentOrchestrator(
         var todoNudged = false
         val budgetMicros = (settings.current.budgetPerReplyUsd * 1_000_000).toLong()
         var budgetLevel = 1L
+        val guard = LoopGuard()
+        val steer = coroutineContext[SteerInbox]
 
         while (iteration < maxIter) {
             iteration++
             listener.onIterationStart(iteration)
+            // Arahan pengguna yang dikirim saat agent bekerja.
+            if (topLevel) steer?.drain()?.forEach { note ->
+                messages += LlmMessage.User("[Arahan pengguna di tengah pekerjaan — utamakan ini] $note")
+                steps += AgentStep(type = StepType.ROUTING, title = "Arahan pengguna", output = note, iteration = iteration)
+                listener.onStepsChanged(steps.toList())
+            }
             val text = StringBuilder()
             val reasoning = StringBuilder()
             var calls: List<ToolCall> = emptyList()
@@ -264,7 +276,7 @@ class AgentOrchestrator(
                     tools = toolSpecs,
                     temperature = profile.temperature,
                     maxTokens = profile.maxTokens,
-                    deepThink = deepThink
+                    deepThink = effectiveDeep
                 ),
                 listener = object : ApiRouterEngine.Listener {
                     override fun onAttempt(route: RouteInfo) {
@@ -504,7 +516,17 @@ class AgentOrchestrator(
                 calls.indices.map { runOne(it) }
             }
             calls.forEachIndexed { i, call ->
-                messages += LlmMessage.ToolResult(call.id, call.name, results[i].output)
+                // Hasil panjang (log build, file besar) dipangkas ke bagian penting agar model cepat & fokus.
+                messages += LlmMessage.ToolResult(call.id, call.name, smartTrim(results[i].output))
+            }
+            // Deteksi putaran & batas percobaan: tool/error yang sama berulang → paksa ganti pendekatan.
+            guard.record(calls, results)?.let { nudge ->
+                steps += AgentStep(
+                    type = StepType.ROUTING, title = "⚠️ Agent tersendat — diminta ganti pendekatan",
+                    output = nudge.reason, status = StepStatus.ERROR, iteration = iteration
+                )
+                listener.onStepsChanged(steps.toList())
+                messages += LlmMessage.User(nudge.message)
             }
             artifacts.drainVision().takeIf { it.isNotEmpty() }?.let { imgs ->
                 messages += LlmMessage.User(
@@ -622,10 +644,8 @@ class AgentOrchestrator(
     }
 
     private fun buildSystemPrompt(profile: AgentProfileEntity, enabled: List<String>, summary: String?): String {
-        val date = SimpleDateFormat("EEEE, dd MMMM yyyy HH:mm", Locale("id", "ID")).format(Date())
         return buildString {
             append(profile.systemPrompt.trim())
-            append("\n\nWaktu perangkat saat ini: ").append(date).append('.')
             if (enabled.isNotEmpty()) {
                 append("\nKamu memiliki akses ke tool: ").append(enabled.joinToString(", ")).append('.')
                 append(" Panggil tool hanya bila benar-benar diperlukan, gunakan hasilnya secara jujur, ")
@@ -637,6 +657,8 @@ class AgentOrchestrator(
                 append("tandai satu tugas in_progress saat dikerjakan dan done begitu selesai. Untuk pertanyaan sederhana, jangan buat daftar.")
             }
             append("\nGunakan format Markdown (heading, list, tabel, code block berbahasa) untuk jawaban yang rapi.")
+            if (enabled.isNotEmpty()) append(EFFICIENT_WORK)
+            if (enabled.any { it.startsWith("runner__") || it == "shell" }) append(VPS_BUILD_RULES)
             if (!summary.isNullOrBlank()) {
                 append("\n\nRingkasan percakapan sebelumnya (pesan lama telah diringkas):\n").append(summary)
             }
@@ -647,8 +669,13 @@ class AgentOrchestrator(
     fun remoteSystemPrompt(profile: AgentProfileEntity, summary: String?, sessionId: String?, deepThink: Boolean): String {
         val names = setOf(WebSearchTool.NAME, AskUserTool.NAME, CanvasTool.NAME, LoadSkillTool.NAME)
         val useMemory = memory != null && settings.current.memoryEnabled
-        return buildSystemPrompt(profile, names.toList(), summary) + claudeLikeNotes(names, useMemory, sessionId, deepThink)
+        return buildSystemPrompt(profile, (names + "shell").toList(), summary) +
+            claudeLikeNotes(names, useMemory, sessionId, deepThink) + timeNote()
     }
+
+    /** Waktu di AKHIR prompt: awalan prompt tetap sama antar-permintaan sehingga bisa di-cache penyedia. */
+    private fun timeNote(): String =
+        "\n\nWaktu perangkat saat ini: " + SimpleDateFormat("EEEE, dd MMMM yyyy HH:mm", Locale("id", "ID")).format(Date()) + "."
 
     /** Gaya jawaban, mode berpikir, ingatan, skill, dan kanvas di chat ini. */
     private fun claudeLikeNotes(enabled: Set<String>, useMemory: Boolean, sessionId: String?, deepThink: Boolean): String = buildString {
@@ -714,7 +741,99 @@ class AgentOrchestrator(
 private fun snapshot(steps: MutableList<AgentStep>): List<AgentStep> = synchronized(steps) { steps.toList() }
 
 /** Nama tool yang aman dijalankan bersamaan. */
-private val PARALLEL_SAFE = setOf("delegate_to_agent", "web_fetch", "calculator", "github_read_file", "github_grep", "github_commit_diff", "image_transform")
+private val PARALLEL_SAFE = setOf(
+    "delegate_to_agent", "web_fetch", "web_search", "calculator", "github_read_file", "github_grep", "github_commit_diff",
+    "image_transform", "search_knowledge", "search_past_chats", "load_skill",
+    // Tool VPS yang hanya membaca.
+    "runner__read_file", "runner__list_files", "runner__web_fetch", "runner__web_search", "runner__job_status", "runner__runner_info"
+)
+
+/** Aturan kerja efisien (anti mutar-mutar) untuk semua agent yang memakai tool. */
+private const val EFFICIENT_WORK = """
+
+CARA KERJA EFISIEN:
+- Pahami dulu: bila permintaan besar ambigu, tanyakan SATU hal terpenting (ask_user) sebelum mulai; jangan menebak lalu mengulang.
+- Panggil beberapa tool baca (baca file, cari, fetch) SEKALIGUS dalam satu langkah bila tidak saling bergantung.
+- Jangan membaca ulang file/hasil yang sudah ada di percakapan; ingat apa yang sudah kamu ketahui.
+- Ubah seperlunya: edit bagian file yang perlu (edit kecil), jangan menulis ulang seluruh file kecuali file baru/kecil.
+- Satu error yang sama maksimal 3 kali percobaan. Setelah itu BERHENTI dan laporkan: yang sudah dicoba, dugaan penyebab, pilihan berikutnya.
+- Bila suatu langkah gagal, ganti pendekatan — jangan mengulang perintah yang sama.
+- Berhenti begitu tugas selesai; jawaban akhir singkat: apa yang dikerjakan, hasilnya, dan yang perlu dicek pengguna.
+- Catatan proyek: saat mulai bekerja di sebuah repo, baca .9droid/notes.md bila ada (struktur, cara build, error yang pernah terjadi & solusinya). Setelah menemukan hal penting (cara build, perbaikan error, keputusan), perbarui file itu secara singkat (maks ±60 baris) agar pekerjaan berikutnya tidak menjelajah ulang."""
+
+/** Aturan build cepat bila agent punya komputer VPS. */
+private const val VPS_BUILD_RULES = """
+- Build & uji aplikasi di VPS Runner (jauh lebih cepat dari GitHub Actions); GitHub Actions cukup untuk rilis akhir.
+- Sebelum build APK penuh, cek cepat dulu: ./gradlew compileDebugKotlin --console=plain (error ketahuan dalam detik). Baru assembleDebug setelah lolos.
+- Di VPS, catatan proyek .9droid/notes.md jangan di-commit: tambahkan .9droid/ ke .git/info/exclude.
+- Perintah yang bisa lama/macet: beri batas waktu (timeout 600 …) dan jangan menunggu input interaktif (pakai -y / --no-input)."""
+
+/** Kotak arahan pengguna saat agent bekerja (tombol "Arahkan"). */
+class SteerInbox : kotlin.coroutines.AbstractCoroutineContextElement(SteerInbox) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<SteerInbox>
+    private val queue = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    fun post(text: String) { if (text.isNotBlank()) queue.add(text.trim()) }
+    fun drain(): List<String> = generateSequence { queue.poll() }.toList()
+}
+
+/** Pemangkasan cerdas: awal + baris error (dengan konteks) + akhir. */
+internal fun smartTrim(out: String, limit: Int = 7000): String {
+    if (out.length <= limit) return out
+    val lines = out.lines()
+    val err = Regex("(?i)(error|exception|failed|failure|fatal|unresolved|cannot|not found|e: |warning: .*deprecated)")
+    val keep = sortedSetOf<Int>()
+    lines.forEachIndexed { i, l -> if (err.containsMatchIn(l)) (maxOf(0, i - 2)..minOf(lines.lastIndex, i + 2)).forEach { keep += it } }
+    val head = out.take(1500)
+    val tail = out.takeLast(2000)
+    val middle = buildString {
+        var prev = -2
+        for (i in keep) {
+            if (length > limit - 3800) break
+            if (i != prev + 1) append("…\n")
+            append(lines[i].take(300)).append('\n')
+            prev = i
+        }
+    }
+    return head + "\n\n…[dipangkas: ${out.length} karakter → bagian penting saja]…\n" +
+        (if (middle.isNotBlank()) "Baris error yang relevan:\n$middle\n" else "") + "…\n" + tail
+}
+
+/** Mendeteksi agent yang mengulang langkah atau error yang sama. */
+private class LoopGuard {
+    class Nudge(val reason: String, val message: String)
+    private val calls = HashMap<String, Int>()
+    private val errors = HashMap<String, Int>()
+    private var nudges = 0
+
+    fun record(batch: List<ToolCall>, results: List<ToolExecResult>): Nudge? {
+        var reason: String? = null
+        batch.forEachIndexed { i, c ->
+            val sig = c.name + ":" + c.arguments.replace(Regex("\\s+"), "").take(400)
+            val n = (calls[sig] ?: 0) + 1
+            calls[sig] = n
+            if (n >= 3) reason = "Memanggil ${c.name} dengan isi yang sama $n kali."
+            val r = results.getOrNull(i)
+            if (r != null && r.isError) {
+                val e = c.name + ":" + r.output.lowercase().replace(Regex("[0-9]+"), "#").take(160)
+                val m = (errors[e] ?: 0) + 1
+                errors[e] = m
+                if (m >= 3) reason = "Error yang sama muncul $m kali di ${c.name}."
+            }
+        }
+        val why = reason ?: return null
+        nudges++
+        calls.clear()
+        errors.clear()
+        val msg = if (nudges >= 3) {
+            "[Sistem] Kamu sudah beberapa kali tersendat ($why). BERHENTI memanggil tool. Tulis jawaban akhir sekarang: " +
+                "apa yang sudah dicoba, dugaan penyebab masalah, dan 2–3 pilihan langkah berikutnya untuk pengguna."
+        } else {
+            "[Sistem] Kamu mengulang langkah yang sama ($why). Jangan ulangi. Pikirkan penyebabnya, lalu GANTI pendekatan " +
+                "(baca bagian lain, cek asumsi, cara lain), atau tanyakan pengguna dengan ask_user bila butuh keputusan."
+        }
+        return Nudge(why, msg)
+    }
+}
 
 /** Menjamin dialog konfirmasi muncul satu per satu walau tool berjalan paralel. */
 private class SerialApprover(private val inner: ToolApprover) : ToolApprover {

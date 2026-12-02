@@ -19,6 +19,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -264,9 +265,38 @@ class Job:
         threading.Thread(target=self._wait, daemon=True).start()
 
     def _wait(self):
+        threading.Thread(target=self._watch, daemon=True).start()
         self.exit_code = self.proc.wait()
         self.fh.close()
         _last_used[self.ws] = time.time()
+
+    def _watch(self):
+        """Batas waktu: hentikan job yang macet (tanpa output 15 menit) atau berjalan > 90 menit."""
+        idle_max = int(os.environ.get("RUNNER_JOB_IDLE_MIN", "15")) * 60
+        total_max = int(os.environ.get("RUNNER_JOB_MAX_MIN", "90")) * 60
+        last_size, last_change = -1, time.time()
+        while self.running():
+            time.sleep(20)
+            try:
+                size = self.log.stat().st_size
+            except OSError:
+                size = last_size
+            if size != last_size:
+                last_size, last_change = size, time.time()
+            now = time.time()
+            why = None
+            if now - last_change > idle_max:
+                why = f"tidak ada output selama {idle_max // 60} menit (kemungkinan macet/menunggu input)"
+            elif now - self.started > total_max:
+                why = f"melewati batas {total_max // 60} menit"
+            if why and self.running():
+                try:
+                    with open(self.log, "ab") as f:
+                        f.write(f"\n[9runner] Job dihentikan otomatis: {why}.\n".encode())
+                except OSError:
+                    pass
+                self.stop()
+                return
 
     def running(self) -> bool:
         return self.exit_code is None
@@ -1176,6 +1206,13 @@ def call_llm(endpoints: list, messages: list, tools: list, temperature: float = 
             body.pop("temperature", None)
         if deep and "openrouter.ai" in base:
             body["reasoning"] = {"effort": "high"}
+        # Prompt caching: OpenAI memakai prompt_cache_key; Claude lewat OpenRouter butuh penanda cache_control.
+        if "api.openai.com" in base and run_key_ctx.get("key"):
+            body["prompt_cache_key"] = run_key_ctx["key"]
+        if "openrouter.ai" in base and "claude" in m and messages and messages[0].get("role") == "system" \
+                and isinstance(messages[0].get("content"), str):
+            body["messages"] = [{"role": "system", "content": [{"type": "text", "text": messages[0]["content"],
+                                                                 "cache_control": {"type": "ephemeral"}}]}] + messages[1:]
         # User-Agent bawaan Python ("Python-urllib") sering diblokir Cloudflare (error 1010) — pakai UA klien HP.
         headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": LLM_UA,
                    "Authorization": f"Bearer {ep.get('api_key', '')}"}
@@ -1201,11 +1238,21 @@ def call_llm(endpoints: list, messages: list, tools: list, temperature: float = 
                 last = f"HTTP {e.code}: {friendly_http(e.code, raw)}"
                 if e.code in (400, 401, 403, 404):
                     break  # coba endpoint berikutnya
+            except FirstByteTimeout as e:
+                last = str(e)
+                break  # penyedia lambat — langsung pindah ke endpoint cadangan
             except Exception as e:
                 last = str(e)
             if pause:
                 time.sleep(pause)
     raise RuntimeError(f"Semua model gagal — {last}")
+
+
+class FirstByteTimeout(Exception):
+    pass
+
+
+run_key_ctx: dict = {}
 
 
 def friendly_http(code: int, raw: str) -> str:
@@ -1297,7 +1344,16 @@ def stream_llm(ep: dict, body: dict, headers: dict, url: str, on_text, cancel) -
     req = urllib.request.Request(url, data=json.dumps(b).encode(), headers=dict(headers, Accept="text/event-stream"), method="POST")
     content, reasoning, finish, model, usage = [], [], None, None, None
     calls: dict = {}
-    with urllib.request.urlopen(req, timeout=300) as r:
+    # Cadangan cepat: penyedia yang belum menjawab dalam 25 detik dianggap lambat.
+    try:
+        r = urllib.request.urlopen(req, timeout=25)
+    except (TimeoutError, socket.timeout) as e:
+        raise FirstByteTimeout(f"penyedia {ep.get('model')} lambat merespons (>25 dtk)") from e
+    try:
+        r.fp.raw._sock.settimeout(300)  # setelah mulai menjawab, beri waktu panjang antar-potongan
+    except Exception:
+        pass
+    with r:
         ctype = r.headers.get("Content-Type", "")
         if "event-stream" not in ctype:
             data = json.loads(r.read().decode())  # penyedia mengabaikan stream
@@ -1721,6 +1777,7 @@ def wait_user(run, kind: str, payload: dict, timeout: int = 1800):
 
 
 def engine_call(run, messages, tools, temperature, on_text=None):
+    run_key_ctx["key"] = "9droid-" + str(run.get("session_id") or run.get("id") or "")[:40]
     eps = run["endpoints"]
     try:
         data = call_llm(eps, messages, tools, temperature=temperature, deep=run.get("deep_think"),
@@ -1929,6 +1986,60 @@ def tools_for(agent, depth, run):
             for d in defs]
 
 
+PARALLEL_SAFE = {"read_file", "list_files", "web_search", "web_fetch", "job_status", "runner_info", "search_knowledge",
+                 "calculator", "load_skill", "file_link"}
+_ERR_RX = re.compile(r"(?i)(error|exception|failed|failure|fatal|unresolved|cannot|not found|e: )")
+
+
+def smart_trim(out: str, limit: int = 7000) -> str:
+    """Hasil panjang → awal + baris error (dengan konteks) + akhir, supaya model cepat & fokus."""
+    if len(out) <= limit:
+        return out
+    lines = out.splitlines()
+    keep = sorted({j for i, l in enumerate(lines) if _ERR_RX.search(l) for j in range(max(0, i - 2), min(len(lines), i + 3))})
+    mid, prev, size = [], -2, 0
+    for i in keep:
+        if size > limit - 3800:
+            break
+        if i != prev + 1:
+            mid.append("…")
+        mid.append(lines[i][:300])
+        size += len(mid[-1])
+        prev = i
+    return (out[:1500] + f"\n\n…[dipangkas: {len(out)} karakter → bagian penting saja]…\n"
+            + ("Baris error yang relevan:\n" + "\n".join(mid) + "\n" if mid else "") + "…\n" + out[-2000:])
+
+
+class LoopGuard:
+    """Deteksi agent mengulang tool/error yang sama → paksa ganti pendekatan, lalu berhenti & lapor."""
+
+    def __init__(self):
+        self.calls, self.errors, self.nudges = {}, {}, 0
+
+    def record(self, name: str, args: dict, out: str, is_err: bool):
+        sig = name + ":" + re.sub(r"\s+", "", json.dumps(args, sort_keys=True, ensure_ascii=False))[:400]
+        self.calls[sig] = self.calls.get(sig, 0) + 1
+        reason = None
+        if self.calls[sig] >= 3:
+            reason = f"Memanggil {name} dengan isi yang sama {self.calls[sig]} kali."
+        if is_err or re.search(r"(?i)exit code [1-9]|build failed|error:", out[:4000]):
+            e = name + ":" + re.sub(r"[0-9]+", "#", (_ERR_RX.search(out) and out[_ERR_RX.search(out).start():][:160] or out[:160]).lower())
+            self.errors[e] = self.errors.get(e, 0) + 1
+            if self.errors[e] >= 3:
+                reason = f"Error yang sama muncul {self.errors[e]} kali di {name}."
+        return reason
+
+    def nudge(self, reason: str) -> str:
+        self.nudges += 1
+        self.calls.clear()
+        self.errors.clear()
+        if self.nudges >= 3:
+            return (f"[Sistem] Kamu sudah beberapa kali tersendat ({reason}). BERHENTI memanggil tool. Tulis jawaban akhir sekarang: "
+                    "apa yang sudah dicoba, dugaan penyebab, dan 2–3 pilihan langkah berikutnya untuk pengguna.")
+        return (f"[Sistem] Kamu mengulang langkah yang sama ({reason}). Jangan ulangi. Pikirkan penyebabnya lalu GANTI pendekatan "
+                "(baca bagian lain, cek asumsi, cara lain), atau tanyakan pengguna dengan ask_user bila butuh keputusan.")
+
+
 def agent_loop(run, agent, messages_tail, depth, parent_step):
     system = agent["system"] + VPS_CHAT_NOTE
     messages = [{"role": "system", "content": system}] + messages_tail
@@ -1938,9 +2049,16 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
     carry = ""
     continuations = 0
     last_summary = -99
+    guard = LoopGuard()
     for it in range(1, max_iter + 1):
         if run.get("_cancel"):
             raise RuntimeError("Dihentikan pengguna")
+        # Arahan pengguna yang dikirim saat agent bekerja (tombol "Arahkan").
+        if depth == 0:
+            while run.get("_steer"):
+                note = run["_steer"].pop(0)
+                messages.append({"role": "user", "content": f"[Arahan pengguna di tengah pekerjaan — utamakan ini] {note}"})
+                new_step(run, "ROUTING", "Arahan pengguna", output=note, iteration=it, parent=parent_step)
         if run.get("_budget_stop"):
             raise BudgetStop(run["_budget_stop"])
         # Hanya screenshot terbaru yang dikirim ke model; yang lama diganti catatan teks.
@@ -1993,8 +2111,41 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
         if depth == 0:
             run["text"] = carry  # teks tadi menjadi langkah "Pemikiran"
         messages.append({"role": "assistant", "content": content, "tool_calls": calls})
-        # Delegasi paralel; tool lain berurutan.
+        # Delegasi & tool baca-saja paralel; tool lain berurutan.
         results = {}
+        safe = [c for c in calls if c.get("function", {}).get("name") in PARALLEL_SAFE and not (run.get("_mcp_map") or {}).get(c["function"]["name"])]
+        if len(safe) > 1 and len(safe) == len([c for c in calls if c.get("function", {}).get("name") != "delegate_to_agent"]):
+            pre = {}
+
+            def read_work(c):
+                try:
+                    a = json.loads(c["function"].get("arguments") or "{}")
+                except ValueError:
+                    a = {}
+                st = new_step(run, "TOOL_CALL", c["function"]["name"], input_=json.dumps(a, ensure_ascii=False, indent=1),
+                              status="RUNNING", iteration=it, parent=parent_step)
+                t0 = time.time()
+                try:
+                    o, err = str(exec_tool(run, agent, c["function"]["name"], a, depth, st)), False
+                except Exception as e:
+                    o, err = f"Error: {e}", True
+                st.update(output=o[:4000], status="ERROR" if err else "DONE", durationMs=int((time.time() - t0) * 1000))
+                pre[c["id"]] = (o, err, a)
+            ths = [threading.Thread(target=read_work, args=(c,), daemon=True) for c in safe]
+            for th in ths:
+                th.start()
+            persist_run(run)
+            for th in ths:
+                th.join()
+            for c in safe:
+                o, err, a = pre[c["id"]]
+                messages.append({"role": "tool", "tool_call_id": c["id"], "content": smart_trim(o)})
+                reason = guard.record(c["function"]["name"], a, o, err)
+                if reason:
+                    messages.append({"role": "user", "content": guard.nudge(reason)})
+                    new_step(run, "ROUTING", "⚠️ Agent tersendat — diminta ganti pendekatan", output=reason, status="ERROR",
+                             iteration=it, parent=parent_step)
+                results[c["id"]] = None
         dels = [c for c in calls if c.get("function", {}).get("name") == "delegate_to_agent"]
         if len(dels) > 1:
             threads = []
@@ -2014,7 +2165,8 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
             fn = c.get("function", {})
             name = fn.get("name", "")
             if c.get("id") in results:
-                messages.append({"role": "tool", "tool_call_id": c.get("id", ""), "content": clip(str(results[c["id"]]), 12000)})
+                if results[c["id"]] is not None:
+                    messages.append({"role": "tool", "tool_call_id": c.get("id", ""), "content": smart_trim(str(results[c["id"]]))})
                 continue
             try:
                 args = json.loads(fn.get("arguments") or "{}")
@@ -2053,10 +2205,15 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                     out = str(exec_tool(run, agent, name, args, depth, step))
                 except Exception as e:
                     out, is_err = f"Error: {e}", True
-            out = clip(out, 12000)
+            out = smart_trim(out)
             if step is not None:
                 step.update(output=out[:4000], status="ERROR" if is_err else "DONE", durationMs=int((time.time() - started) * 1000))
             messages.append({"role": "tool", "tool_call_id": c.get("id", ""), "content": out})
+            reason = guard.record(name, args, out, is_err)
+            if reason:
+                messages.append({"role": "user", "content": guard.nudge(reason)})
+                new_step(run, "ROUTING", "⚠️ Agent tersendat — diminta ganti pendekatan", output=reason, status="ERROR",
+                         iteration=it, parent=parent_step)
             persist_run(run)
         vision = run.pop("_vision", [])
         if vision:
@@ -2691,6 +2848,15 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
             return 200, {"ok": True}
         t = load_task(m.group(1))
         return (200, t) if t else (404, {"error": "tugas tidak ada"})
+    m_steer = re.fullmatch(r"/api/chat/runs/([a-z0-9]+)/steer", path)
+    if m_steer and method == "POST":
+        run = RUNS.get(m_steer.group(1))
+        if not run:
+            return 404, {"error": "run tidak aktif"}
+        text = str(data.get("text") or "").strip()[:2000]
+        if text:
+            run.setdefault("_steer", []).append(text)
+        return 200, {"ok": True}
     if path == "/api/sync/push" and method == "POST":
         return 200, sync_push(data)
     if path == "/api/sync/pull" and method == "GET":

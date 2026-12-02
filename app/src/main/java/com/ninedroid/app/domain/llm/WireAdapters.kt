@@ -402,22 +402,31 @@ object AnthropicAdapter : WireAdapter {
             put("max_tokens", request.maxTokens)
             put("temperature", request.temperature.coerceIn(0f, 1f))
             put("stream", true)
-            if (system.isNotBlank()) put("system", system)
+            // Prompt caching: instruksi sistem, daftar tool, dan percakapan sejauh ini ditandai agar
+            // langkah berikutnya tidak memproses ulang awalan yang sama (lebih cepat & ±90% lebih murah).
+            val ephemeral = buildJsonObject { put("type", "ephemeral") }
+            if (system.isNotBlank()) putJsonArray("system") {
+                addJsonObject { put("type", "text"); put("text", system); put("cache_control", ephemeral) }
+            }
             putJsonArray("messages") {
-                turns.forEach { (role, blocks) ->
+                turns.forEachIndexed { ti, (role, blocks) ->
+                    val marked = if (ti == turns.lastIndex && blocks.isNotEmpty()) {
+                        blocks.dropLast(1) + JsonObject(blocks.last() + ("cache_control" to ephemeral))
+                    } else blocks
                     addJsonObject {
                         put("role", role)
-                        put("content", JsonArray(blocks))
+                        put("content", JsonArray(marked))
                     }
                 }
             }
             if (request.tools.isNotEmpty()) {
                 putJsonArray("tools") {
-                    request.tools.forEach { t ->
+                    request.tools.forEachIndexed { i, t ->
                         addJsonObject {
                             put("name", t.name)
                             put("description", t.description)
                             put("input_schema", t.parameters)
+                            if (i == request.tools.lastIndex) put("cache_control", ephemeral)
                         }
                     }
                 }
@@ -463,7 +472,10 @@ object AnthropicAdapter : WireAdapter {
                 "error" -> throwIfError(obj)
                 "message_start" -> {
                     val usage = obj["message"].obj()?.get("usage").obj()
-                    inputTokens = usage?.get("input_tokens").int() ?: 0
+                    // Token setara tagihan: tulis cache ×1,25, baca cache ×0,1.
+                    inputTokens = (usage?.get("input_tokens").int() ?: 0) +
+                        ((usage?.get("cache_creation_input_tokens").int() ?: 0) * 5 / 4) +
+                        ((usage?.get("cache_read_input_tokens").int() ?: 0) / 10)
                     outputTokens = usage?.get("output_tokens").int() ?: outputTokens
                 }
                 "content_block_start" -> {

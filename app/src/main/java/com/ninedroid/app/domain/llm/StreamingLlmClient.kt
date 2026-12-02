@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -51,8 +52,15 @@ class StreamingLlmClient(
         val parser = adapter.newParser()
         val httpRequest = adapter.buildStreamRequest(endpoint, request)
 
+        // Cadangan cepat: bila penyedia belum menjawab dalam batas ini, batalkan supaya router pindah ke key/provider lain.
+        val opened = java.util.concurrent.atomic.AtomicBoolean(false)
         val listener = object : EventSourceListener() {
+            override fun onOpen(eventSource: EventSource, response: Response) {
+                opened.set(true)
+            }
+
             override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
+                opened.set(true)
                 try {
                     parser.onEvent(type, data).forEach { trySend(it) }
                     if (parser.isDone) {
@@ -101,7 +109,17 @@ class StreamingLlmClient(
         }
 
         val eventSource = EventSources.createFactory(client()).newEventSource(httpRequest, listener)
-        awaitClose { eventSource.cancel() }
+        val watchdog = launch {
+            kotlinx.coroutines.delay(FIRST_RESPONSE_MS)
+            if (!opened.get()) {
+                eventSource.cancel()
+                close(SocketTimeoutException("Penyedia lambat merespons (>${FIRST_RESPONSE_MS / 1000} dtk) — pindah ke cadangan"))
+            }
+        }
+        awaitClose {
+            watchdog.cancel()
+            eventSource.cancel()
+        }
     }.flowOn(Dispatchers.IO)
 
     /**
@@ -278,6 +296,8 @@ class StreamingLlmClient(
     }
 
     companion object {
+        /** Batas tunggu sampai penyedia mulai menjawab sebelum pindah ke cadangan. */
+        const val FIRST_RESPONSE_MS = 25_000L
         fun isNetworkError(t: Throwable): Boolean =
             t is SocketTimeoutException || t is ConnectException ||
                 t is UnknownHostException || t is InterruptedIOException ||

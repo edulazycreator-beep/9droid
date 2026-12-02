@@ -434,6 +434,21 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
 
     fun toggleDeepThink() = local.update { it.copy(deepThink = !it.deepThink) }
 
+    private var steerInbox: com.ninedroid.app.domain.agent.SteerInbox? = null
+    private var remoteSteerRun: String? = null
+
+    /** "Arahkan": beri petunjuk ke agent yang sedang bekerja tanpa menghentikannya. */
+    fun steer(text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        val run = remoteSteerRun
+        if (state.value.vpsActive && run != null) {
+            viewModelScope.launch { runCatching { container.remoteChat.steer(run, t) } }
+        } else {
+            steerInbox?.post(t)
+        }
+    }
+
     /** Folder untuk chat baru berikutnya (dipilih dari Riwayat → folder → Chat baru). */
     var pendingFolderId: String? = null
 
@@ -559,6 +574,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     /** Ikuti progres run di VPS (juga dipakai saat membuka ulang aplikasi). */
     private suspend fun followRemote(runId: String, retryLocal: (suspend () -> Unit)? = null) {
         val remote = container.remoteChat
+        remoteSteerRun = runId
         local.update { it.copy(streaming = StreamingState(active = true, status = "Dikerjakan di VPS…"), error = null) }
         var rev: Long? = null
         var failures = 0
@@ -971,7 +987,8 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             val recent = usable.drop(session.summarizedCount.coerceAtMost(usable.size))
             // "/skill teks" → instruksi skill + permintaan (yang tersimpan di chat tetap teks asli).
             val expanded = folderWrap(session.id, input, planWrap((container.skillStore.expand(input) ?: input) + uploadNote(attachments)))
-            val result = withContext(ChatSessionScope(session.id) + UserAskScope(asker)) {
+            val inbox = com.ninedroid.app.domain.agent.SteerInbox().also { steerInbox = it }
+            val result = withContext(ChatSessionScope(session.id) + UserAskScope(asker) + inbox) {
                 container.agentOrchestrator.run(
                     profile = agent,
                     history = recent,

@@ -31,6 +31,17 @@ object TaskClassifier {
         "algoritma", "sql", "regex", "kotlin", "python", "javascript", "android", "buatkan aplikasi", "terjemahkan dokumen"
     )
 
+    private val bigTaskHints = listOf(
+        "buat aplikasi", "buatkan aplikasi", "bikin aplikasi", "buat app", "debug", "error", "bug", "refactor",
+        "arsitektur", "perbaiki", "fix ", "build gagal", "crash", "implementasi", "implement", "website lengkap", "backend"
+    )
+
+    /** Tugas besar yang layak "berpikir dalam" otomatis. */
+    fun isHeavy(input: String): Boolean {
+        val lower = input.lowercase()
+        return input.length > 400 || bigTaskHints.any { lower.contains(it) }
+    }
+
     fun isLight(input: String, hasAttachments: Boolean): Boolean {
         if (hasAttachments) return false
         val t = input.trim()

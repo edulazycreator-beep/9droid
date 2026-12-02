@@ -170,7 +170,8 @@ data class ChatActions(
     val onTogglePlan: () -> Unit = {},
     val onNewChatInFolder: (String) -> Unit = {},
     val onVoiceMode: () -> Unit = {},
-    val onShareLink: (String) -> Unit = {}
+    val onShareLink: (String) -> Unit = {},
+    val onSteer: () -> Unit = {}
 )
 
 @Composable
@@ -283,6 +284,11 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
                 input = ""
             },
             onStop = viewModel::stop,
+            onSteer = {
+                viewModel.steer(input)
+                input = ""
+                scope.launch { snackbar.showSnackbar("Arahan dikirim — dipakai di langkah berikutnya") }
+            },
             onRetry = { viewModel.retryLast() },
             onRetryLocal = { viewModel.retryLast(forceLocal = true) },
             onSendText = { viewModel.send(it) },
@@ -1576,7 +1582,10 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                     .padding(start = 2.dp, top = 11.dp, bottom = 11.dp)
             ) {
                 if (value.isEmpty()) {
-                    Text("Tanyakan apa saja", style = MaterialTheme.typography.bodyLarge, color = NineColors.FaintText)
+                    Text(
+                        if (streaming) "Arahkan agent… (mis. fokus ke file X)" else "Tanyakan apa saja",
+                        style = MaterialTheme.typography.bodyLarge, color = NineColors.FaintText
+                    )
                 }
                 BasicTextField(
                     value = value,
@@ -1590,6 +1599,7 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
             Spacer(Modifier.width(4.dp))
             AnimatedContent(
                 targetState = when {
+                    streaming && value.isNotBlank() -> 3
                     streaming -> 2
                     canSend -> 1
                     else -> 0
@@ -1598,6 +1608,8 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                 label = "composerAction"
             ) { mode ->
                 when (mode) {
+                    // Saat agent bekerja: ketik petunjuk lalu "Arahkan" — pekerjaan tidak dihentikan.
+                    3 -> IconCircleButton(NineIcons.Sparkle, "Arahkan agent", actions.onSteer, filled = true)
                     2 -> IconCircleButton(NineIcons.Stop, "Hentikan", actions.onStop, tonal = true, tint = NineColors.PrimaryText)
                     1 -> {
                         val haptics = LocalHapticFeedback.current
