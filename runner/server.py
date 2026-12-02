@@ -2852,6 +2852,9 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").split(":")[0].lower()
         if not host.endswith("." + SITES_DOMAIN):
             return
+        # Alamat runner sendiri (mis. runner.domainmu.com) tetap dilayani sebagai runner.
+        if host == (urllib.parse.urlparse(public_url()).hostname or ""):
+            return
         name = host[: -len(SITES_DOMAIN) - 1]
         if not re.fullmatch(r"[a-z0-9-]+", name) or self.path.startswith(("/api/", "/mcp", "/dl/")):
             return
