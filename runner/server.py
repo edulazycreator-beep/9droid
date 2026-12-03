@@ -52,6 +52,10 @@ NETWORK = "9runner-net"
 CONTAINER_REV = "3"
 
 WS_DIR = DATA / "ws"
+CKPT_DIR = DATA / "checkpoints"      # checkpoint percakapan agent per sesi (lanjut setelah terputus)
+SNAP_DIR = DATA / "snapshots"        # snapshot workspace sebelum perubahan
+SESS_FILES_DIR = DATA / "sessfiles"  # file yang dibuat agent per sesi
+SESSION_WS = DATA / "session_ws.json"
 JOB_DIR = DATA / "jobs"
 PREVIEW_DIR = DATA / "preview"
 UPLOAD_DIR = DATA / "uploads"
@@ -353,6 +357,18 @@ WS_PROP = {"type": "string", "description": "Nama workspace (mis. nama proyek). 
 
 TOOLS = [
     {
+        "name": "workspace",
+        "description": "File lintas workspace & snapshot. action: find (cari file/folder by nama atau glob di 'pattern'; all=true = semua workspace & arsip), "
+                       "import (salin 'path' dari workspace 'from' — juga dari arsip — ke workspace ini), snapshots (daftar), "
+                       "restore (kembalikan workspace ke snapshot 'id', default 'latest' = sebelum perubahan terakhir), snapshot (buat sekarang), workspaces (daftar).",
+        "inputSchema": {"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["find", "import", "snapshot", "snapshots", "restore", "workspaces"]},
+            "pattern": {"type": "string"}, "all": {"type": "boolean"}, "from": {"type": "string"},
+            "path": {"type": "string"}, "id": {"type": "string"}, "label": {"type": "string"},
+            "workspace": WS_PROP,
+        }, "required": ["action"]},
+    },
+    {
         "name": "shell",
         "description": ("Jalankan perintah bash di container Linux pribadi (Ubuntu, JDK 17, Android SDK, Gradle, Node, Python, git). "
                         "Folder kerja /work tersimpan permanen per workspace. Internet tersedia. "
@@ -555,15 +571,21 @@ def tool_write_files(a):
     files = a.get("files") or []
     if isinstance(files, dict):
         files = [files]
-    done = []
+    done, bad = [], []
     for f in files:
         target = safe_join(base, str(f.get("path", "")))
         target.parent.mkdir(parents=True, exist_ok=True)
         content = f.get("content") or ""
         data = base64.b64decode(content) if f.get("base64") else str(content).encode()
         target.write_bytes(data)
-        done.append(f"{target.relative_to(base)} ({len(data)} byte)")
-    return f"Ditulis {len(done)} file di workspace '{ws}':\n" + "\n".join(done)
+        # Verifikasi: file benar-benar ada & ukurannya sesuai.
+        ok = target.is_file() and target.stat().st_size == len(data)
+        done.append(f"/work/{target.relative_to(base)} ({len(data)} byte) " + ("✓" if ok else "⚠️ GAGAL VERIFIKASI"))
+        if not ok:
+            bad.append(str(target.relative_to(base)))
+    if bad:
+        raise ValueError("File gagal ditulis/diverifikasi: " + ", ".join(bad) + "\n" + "\n".join(done))
+    return f"Ditulis & diverifikasi {len(done)} file di workspace '{ws}':\n" + "\n".join(done)
 
 
 def tool_read_file(a):
@@ -571,7 +593,7 @@ def tool_read_file(a):
     base = ws_path(ws)
     target = safe_join(base, str(a.get("path", "")))
     if not target.is_file():
-        raise ValueError(f"File tidak ditemukan: {a.get('path')}")
+        raise ValueError(f"File tidak ditemukan di workspace '{ws}': {a.get('path')}" + elsewhere_hint(ws, str(a.get("path") or "")))
     lines = target.read_text(errors="replace").splitlines()
     offset = max(1, int(a.get("offset") or 1))
     limit = max(1, min(2000, int(a.get("limit") or 400)))
@@ -589,7 +611,7 @@ def tool_list_files(a):
     root = safe_join(base, str(a.get("path") or "."))
     depth = max(1, min(5, int(a.get("depth") or 2)))
     if not root.exists():
-        raise ValueError("Folder tidak ditemukan")
+        raise ValueError(f"Folder tidak ditemukan di workspace '{ws}': {a.get('path')}" + elsewhere_hint(ws, str(a.get("path") or "")))
     skip = {".git", "node_modules", ".gradle", "build", "__pycache__", ".venv"}
     out = []
 
@@ -613,6 +635,371 @@ def tool_list_files(a):
 
     walk(root, 0)
     return f"/work/{root.relative_to(base) if root != base else ''}\n" + ("\n".join(out) or "(kosong)")
+
+
+# ---------------------------------------------------------------------------
+# Workspace: cari lintas workspace, snapshot, catatan proyek, file per sesi
+# ---------------------------------------------------------------------------
+SNAP_SKIP = {".git", "node_modules", ".gradle", "build", "__pycache__", ".venv", "dist", ".next", ".cache"}
+SNAP_MAX_BYTES = 150 * 1024 * 1024
+
+
+def _walk(base: Path, max_depth: int = 5):
+    base_depth = len(base.parts)
+    for root, dirs, files in os.walk(base):
+        dirs[:] = [d for d in dirs if d not in SNAP_SKIP]
+        if len(Path(root).parts) - base_depth >= max_depth:
+            dirs[:] = []
+        for f in files:
+            yield Path(root) / f
+        for d in dirs:
+            yield Path(root) / d
+
+
+def _norm_rel(rel: str) -> str:
+    rel = (rel or "").strip()
+    if rel.startswith("/work"):
+        rel = rel[len("/work"):]
+    return rel.lstrip("/").rstrip("/")
+
+
+def find_files(ws: str, pattern: str, all_ws: bool = False, limit: int = 40) -> list:
+    """Cari file/folder berdasarkan nama atau pola glob (mis. *.kt, MainActivity*)."""
+    import fnmatch
+    pat = (pattern or "").strip().strip("/") or "*"
+    if "/" in pat:
+        pat = pat.rsplit("/", 1)[-1]
+    if not any(ch in pat for ch in "*?["):
+        pat = f"*{pat}*"
+    spaces = [ws] if not all_ws else [ws] + [p.name for p in sorted(WS_DIR.iterdir(), key=lambda x: -x.stat().st_mtime)
+                                             if p.is_dir() and p.name != ws] if WS_DIR.exists() else [ws]
+    hits = []
+    for w in spaces:
+        base = ws_path(w)
+        for f in _walk(base, 6):
+            if fnmatch.fnmatch(f.name.lower(), pat.lower()):
+                hits.append(f"{w}: /work/{f.relative_to(base)}" + ("/" if f.is_dir() else ""))
+                if len(hits) >= limit:
+                    return hits
+    return hits
+
+
+def archived_workspaces() -> list:
+    a = DATA / "arsip"
+    return sorted((f.name[:-7] for f in a.glob("*.tar.gz")), reverse=True) if a.exists() else []
+
+
+def elsewhere_hint(ws: str, rel: str) -> str:
+    """Saat file tidak ditemukan: tunjukkan lokasinya di workspace ini (nama sama) atau workspace/arsip lain."""
+    rel = _norm_rel(rel)
+    name = Path(rel).name if rel else ""
+    if not name:
+        return ""
+    lines = []
+    try:
+        here = [h for h in find_files(ws, name, False, 5) if h.split(": ", 1)[1].rstrip("/") != f"/work/{rel}"]
+        if here:
+            lines.append("Di workspace ini ada yang bernama sama:\n" + "\n".join("- " + h for h in here))
+        other = []
+        if WS_DIR.exists():
+            for w in sorted(WS_DIR.iterdir(), key=lambda x: -x.stat().st_mtime):
+                if w.is_dir() and w.name != ws and (w / rel).exists():
+                    other.append(f"- {w.name}: /work/{rel}")
+                if len(other) >= 5:
+                    break
+        if not other:
+            other = ["- " + h for h in find_files(ws, name, True, 8) if not h.startswith(ws + ":")][:5]
+        if other:
+            lines.append("Ditemukan di workspace lain (salin dengan tool workspace action=import from=<workspace> path=<path>):\n" + "\n".join(other))
+        arch = archived_workspaces()[:5]
+        if arch and not other:
+            lines.append("Workspace yang diarsipkan (bisa diimpor dengan action=import from=<nama>): " + ", ".join(arch))
+    except Exception:
+        return ""
+    return ("\n\n" + "\n".join(lines)) if lines else ""
+
+
+def _ws_size(base: Path, cap: int) -> int:
+    total = 0
+    for f in _walk(base, 12):
+        try:
+            if f.is_file():
+                total += f.stat().st_size
+                if total > cap:
+                    return total
+        except OSError:
+            pass
+    return total
+
+
+def make_snapshot(ws: str, label: str = ""):
+    """Simpan isi workspace (tanpa node_modules/build/.git) sebagai tar.gz. Maks 10 per workspace."""
+    if ws == "_uploads":
+        return None
+    base = ws_path(ws)
+    if not any(base.iterdir()) or _ws_size(base, SNAP_MAX_BYTES) > SNAP_MAX_BYTES:
+        return None
+    import tarfile
+    d = SNAP_DIR / ws
+    d.mkdir(parents=True, exist_ok=True)
+    sid = time.strftime("%Y%m%d-%H%M%S")
+    n = 1
+    while (d / f"{sid}.tar.gz").exists():
+        n += 1
+        sid = time.strftime("%Y%m%d-%H%M%S") + f"-{n}"
+    with tarfile.open(d / f"{sid}.tar.gz", "w:gz", compresslevel=3) as tar:
+        tar.add(base, arcname=".", filter=lambda ti: None if any(p in SNAP_SKIP for p in Path(ti.name).parts) else ti)
+    (d / f"{sid}.txt").write_text(label[:200])
+    snaps = sorted(d.glob("*.tar.gz"), key=lambda f: f.stat().st_mtime)
+    for old in snaps[:-10]:
+        old.unlink(missing_ok=True)
+        old.with_suffix("").with_suffix(".txt").unlink(missing_ok=True)
+    return sid
+
+
+def list_snapshots(ws: str) -> list:
+    d = SNAP_DIR / ws
+    out = []
+    for f in sorted(d.glob("*.tar.gz"), key=lambda f: f.stat().st_mtime, reverse=True) if d.exists() else []:
+        sid = f.name[:-7]
+        lab = d / f"{sid}.txt"
+        out.append({"id": sid, "label": lab.read_text() if lab.exists() else "", "size": f.stat().st_size})
+    return out
+
+
+def restore_snapshot(ws: str, sid: str = "latest") -> str:
+    import tarfile
+    snaps = list_snapshots(ws)
+    if not snaps:
+        raise ValueError(f"Belum ada snapshot untuk workspace '{ws}'")
+    pick = snaps[0] if sid in ("", "latest", None) else next((x for x in snaps if x["id"] == sid), None)
+    if not pick:
+        raise ValueError("Snapshot tidak ditemukan. Ada: " + ", ".join(x["id"] for x in snaps[:10]))
+    base = ws_path(ws)
+    safety = make_snapshot(ws, f"Otomatis sebelum mengembalikan ke {pick['id']}")
+    with tarfile.open(SNAP_DIR / ws / f"{pick['id']}.tar.gz") as tar:
+        members = [m for m in tar.getmembers() if not m.name.startswith("/") and ".." not in Path(m.name).parts]
+        keep = {str(Path(m.name)) for m in members}
+        try:
+            tar.extractall(base, members=members, filter="data")
+        except TypeError:
+            tar.extractall(base, members=members)
+    # File yang dibuat setelah snapshot dihapus (folder berat seperti node_modules/.git dibiarkan).
+    removed = 0
+    for f in list(_walk(base, 12)):
+        rel = str(f.relative_to(base))
+        if f.is_file() and rel not in keep:
+            f.unlink(missing_ok=True)
+            removed += 1
+    return (f"Workspace '{ws}' dikembalikan ke snapshot {pick['id']} ({pick['label'] or 'tanpa label'}); {removed} file baru dihapus."
+            + (f" Keadaan sebelum restore disimpan sebagai snapshot {safety}." if safety else ""))
+
+
+def import_into(ws: str, src: str, rel: str) -> str:
+    """Salin file/folder dari workspace lain (atau arsip) ke workspace ini."""
+    import tarfile
+    src = ws_name(src)
+    rel = _norm_rel(rel)
+    dest_base = ws_path(ws)
+    src_dir = WS_DIR / src
+    if not src_dir.exists():
+        arch = DATA / "arsip" / f"{src}.tar.gz"
+        if not arch.exists():
+            raise ValueError(f"Workspace '{src}' tidak ada (juga tidak di arsip)")
+        with tarfile.open(arch) as tar:  # pulihkan arsip dulu
+            try:
+                tar.extractall(WS_DIR, filter="data")
+            except TypeError:
+                tar.extractall(WS_DIR)
+    source = safe_join(src_dir, rel or ".")
+    if not source.exists():
+        raise ValueError(f"'{rel}' tidak ada di workspace '{src}'")
+    target = safe_join(dest_base, rel or src)
+    if source.is_dir():
+        shutil.copytree(source, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns(*SNAP_SKIP))
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+    return f"Disalin dari {src}:/work/{rel} ke workspace '{ws}': /work/{target.relative_to(dest_base)}"
+
+
+def tool_workspace(a):
+    ws = ws_name(a.get("workspace"))
+    act = str(a.get("action") or "find")
+    if act == "find":
+        hits = find_files(ws, str(a.get("pattern") or a.get("path") or ""), bool(a.get("all")))
+        arch = archived_workspaces() if a.get("all") else []
+        return ("\n".join(hits) or "Tidak ada yang cocok.") + (f"\n\nDiarsipkan: {', '.join(arch[:10])}" if arch else "")
+    if act == "import":
+        if not a.get("from"):
+            raise ValueError("isi 'from' (nama workspace sumber)")
+        return import_into(ws, str(a["from"]), str(a.get("path") or ""))
+    if act == "snapshot":
+        sid = make_snapshot(ws, str(a.get("label") or "Manual"))
+        return f"Snapshot {sid} dibuat." if sid else "Workspace kosong atau terlalu besar untuk snapshot."
+    if act == "snapshots":
+        lst = list_snapshots(ws)
+        return "\n".join(f"{x['id']} · {x['label']}" for x in lst) or "Belum ada snapshot."
+    if act == "restore":
+        return restore_snapshot(ws, str(a.get("id") or "latest"))
+    if act == "workspaces":
+        names = sorted(p.name for p in WS_DIR.iterdir() if p.is_dir()) if WS_DIR.exists() else []
+        return "Aktif: " + ", ".join(names) + ("\nDiarsipkan: " + ", ".join(archived_workspaces()) if archived_workspaces() else "")
+    raise ValueError("action: find | import | snapshot | snapshots | restore | workspaces")
+
+
+def record_session_files(run, paths, ws=None):
+    sid = re.sub(r"[^A-Za-z0-9_-]", "", str(run.get("session_id") or ""))
+    if not sid or not paths:
+        return
+    run["_wrote"] = True
+    SESS_FILES_DIR.mkdir(parents=True, exist_ok=True)
+    f = SESS_FILES_DIR / f"{sid}.json"
+    data = load_json(f, [])
+    w = ws or run["workspace"]
+    for p_ in paths:
+        entry = f"{w}:/work/{_norm_rel(p_)}"
+        if entry in data:
+            data.remove(entry)
+        data.append(entry)
+    save_json(f, data[-150:])
+
+
+def session_files(sid: str) -> list:
+    sid = re.sub(r"[^A-Za-z0-9_-]", "", sid or "")
+    return load_json(SESS_FILES_DIR / f"{sid}.json", []) if sid else []
+
+
+def workspace_context(run) -> str:
+    """Konteks workspace yang selalu disertakan: nama, isi /work, file sesi ini, CATATAN.md."""
+    ws = run.get("workspace") or "default"
+    try:
+        base = ws_path(ws)
+        parts = [f"\n\n[Workspace aktif: '{ws}' (= /work)] Semua tool file/shell otomatis memakai workspace ini — jangan mengisi "
+                 "parameter workspace dengan nama lain. Pakai path relatif terhadap /work. Bila file tidak ada: tool workspace "
+                 "action=find (all=true untuk semua workspace & arsip), lalu action=import untuk menyalinnya ke sini. "
+                 "Untuk membatalkan perubahan: action=snapshots lalu action=restore."]
+        tree = tool_list_files({"workspace": ws, "depth": 2}).splitlines()
+        if len(tree) > 1:
+            parts.append("Isi /work sekarang:\n" + "\n".join(tree[1:61]) + ("\n…" if len(tree) > 61 else ""))
+        else:
+            parts.append("/work masih kosong.")
+        files = session_files(run.get("session_id"))
+        if files:
+            parts.append("[File yang sudah dibuat/diubah di chat ini — gunakan path persis ini]\n" + "\n".join("- " + x for x in files[-60:]))
+        notes = base / "CATATAN.md"
+        if notes.is_file():
+            parts.append("[/work/CATATAN.md — catatan proyek. Ikuti, dan PERBARUI bila ada perubahan struktur, cara build, atau keputusan penting]\n"
+                         + clip(notes.read_text(errors="replace"), 4000))
+        else:
+            parts.append("Belum ada /work/CATATAN.md. Setelah membuat/mengubah proyek, tulis CATATAN.md singkat: tujuan, struktur folder, "
+                         "cara build/jalankan, keputusan penting, langkah berikutnya.")
+        legacy = ws_name(run.get("legacy_workspace") or "")
+        if legacy and legacy != ws and (WS_DIR / legacy).is_dir() and any((WS_DIR / legacy).iterdir()):
+            parts.append(f"Catatan: chat ini dulu memakai workspace '{legacy}'. File lama ada di sana — impor bila dibutuhkan.")
+        return "\n".join(parts)
+    except Exception:
+        return ""
+
+
+def update_notes(run):
+    """Setelah run yang menulis file: pastikan CATATAN.md ada & catat riwayat singkat."""
+    if not run.get("_wrote"):
+        return
+    try:
+        base = ws_path(run["workspace"])
+        notes = base / "CATATAN.md"
+        if notes.is_file():
+            txt = notes.read_text(errors="replace")
+        else:
+            tree = "\n".join(tool_list_files({"workspace": run["workspace"], "depth": 2}).splitlines()[1:40])
+            txt = (f"# Catatan proyek ({run['workspace']})\n\n_Dibuat otomatis oleh 9droid — agent memperbaruinya saat bekerja._\n\n"
+                   f"## Struktur\n```\n{tree}\n```\n")
+        brief = re.sub(r"\s+", " ", run.get("input") or "")[:120]
+        entry = f"- {time.strftime('%Y-%m-%d %H:%M')}: {brief}"
+        head, sep, hist = txt.partition("\n## Riwayat\n")
+        lines = [l for l in hist.splitlines() if l.strip()] if sep else []
+        lines = (lines + [entry])[-15:]
+        notes.write_text(head.rstrip() + "\n\n## Riwayat\n" + "\n".join(lines) + "\n")
+    except Exception:
+        pass
+
+
+def save_session_ws(sid: str, ws: str):
+    if not sid:
+        return
+    m = load_json(SESSION_WS, {})
+    if m.get(sid) != ws:
+        m[sid] = ws
+        save_json(SESSION_WS, m)
+
+
+# ---- Checkpoint percakapan: agent bisa melanjutkan setelah runner restart / terputus / batas langkah.
+def _ckpt_path(sid: str) -> Path:
+    return CKPT_DIR / f"{re.sub(r'[^A-Za-z0-9_-]', '', sid)}.json"
+
+
+def save_checkpoint(run, messages):
+    sid = run.get("session_id")
+    if not sid:
+        return
+    try:
+        msgs = []
+        for m in messages[1:]:
+            m2 = dict(m)
+            if isinstance(m2.get("content"), list):
+                m2["content"] = "[gambar dihapus]"
+            msgs.append(m2)
+        blob = json.dumps({"run": run["id"], "workspace": run["workspace"], "time": time.time(), "messages": msgs}, ensure_ascii=False)
+        if len(blob) > 2_000_000:
+            for m in msgs[:-6]:
+                if m.get("role") == "tool" and len(m.get("content") or "") > 800:
+                    m["content"] = m["content"][:800] + "\n…[dipangkas]"
+            blob = json.dumps({"run": run["id"], "workspace": run["workspace"], "time": time.time(), "messages": msgs}, ensure_ascii=False)
+        CKPT_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = _ckpt_path(sid).with_suffix(".tmp")
+        tmp.write_text(blob)
+        os.chmod(tmp, 0o600)
+        tmp.replace(_ckpt_path(sid))
+    except Exception:
+        pass
+
+
+def load_checkpoint(sid: str, max_age: float = 7 * 86400):
+    try:
+        d = json.loads(_ckpt_path(sid).read_text())
+        return d if time.time() - d.get("time", 0) < max_age else None
+    except (OSError, ValueError):
+        return None
+
+
+def clear_checkpoint(sid: str):
+    if sid:
+        _ckpt_path(sid).unlink(missing_ok=True)
+
+
+def fix_tool_pairs(msgs: list) -> list:
+    """Pastikan tiap tool_call punya jawaban tool (checkpoint bisa terputus di tengah tool)."""
+    out, i = [], 0
+    while i < len(msgs):
+        m = msgs[i]
+        out.append(m)
+        i += 1
+        if m.get("role") == "assistant" and m.get("tool_calls"):
+            seen = set()
+            while i < len(msgs) and msgs[i].get("role") == "tool":
+                seen.add(msgs[i].get("tool_call_id"))
+                out.append(msgs[i])
+                i += 1
+            for c in m["tool_calls"]:
+                if c.get("id") not in seen:
+                    out.append({"role": "tool", "tool_call_id": c.get("id", ""), "content": "Error: terputus sebelum tool ini selesai — periksa hasilnya."})
+        elif m.get("role") == "tool" and (len(out) < 2 or out[-2].get("role") not in ("assistant", "tool")):
+            out.pop()
+    return out
+
+
+RESUME_RX = re.compile(r"(?i)\s*(lanjut|lanjutkan|teruskan|lanjutin|continue|resume)\b[\s.!]*(dari (checkpoint|tadi|sebelumnya))?[\s.!]*")
 
 
 def tool_live_preview(a):
@@ -1715,7 +2102,7 @@ DELEGATE_DEF = {"name": "delegate_to_agent", "description": "Serahkan sub-tugas 
                 "inputSchema": {"type": "object", "properties": {"agent": {"type": "string"}, "task": {"type": "string"}},
                                 "required": ["agent", "task"]}}
 CORE_RUNNER = ["shell", "job_status", "write_files", "read_file", "list_files", "file_link", "build_android",
-               "publish_preview", "browse", "transcribe", "service", "database", "schedule"]
+               "publish_preview", "browse", "transcribe", "service", "database", "schedule", "workspace"]
 
 VPS_CHAT_NOTE = """
 
@@ -1740,6 +2127,8 @@ def risk_of(name: str, args: dict) -> str:
                      cmd, re.I):
             return "destructive"
         return "write"
+    if name == "workspace":
+        return "write" if args.get("action") in ("import", "restore") else "none"
     if name in ("write_files", "build_android", "publish_preview", "service", "database", "schedule", "android_scaffold",
                 "generate_image", "http_request"):
         if name == "http_request" and str(args.get("method") or "GET").upper() == "GET":
@@ -1901,9 +2290,20 @@ def exec_tool(run, agent, name, args, depth, parent_step):
     if name == "search_knowledge":
         return knowledge_search(run.get("_knowledge") or [], str(args.get("query") or ""))
     if name in HANDLERS and name in CORE_RUNNER:
-        if "workspace" not in args and name not in ("job_status", "database", "schedule"):
+        # Workspace dikunci ke workspace chat/proyek ini — agent tidak bisa "nyasar" ke folder lain.
+        if name not in ("job_status", "database", "schedule") and args.get("workspace") != "_uploads":
+            if args.get("workspace") and ws_name(args["workspace"]) != run["workspace"]:
+                new_step(run, "ROUTING", "Workspace dikunci", output=f"Agent meminta '{args['workspace']}', tetap dipakai '{run['workspace']}'.",
+                         parent=parent_step)
             args["workspace"] = run["workspace"]
         out = HANDLERS[name](args)
+        if name == "write_files":
+            fl = args.get("files") or []
+            record_session_files(run, [str(f.get("path", "")) for f in ([fl] if isinstance(fl, dict) else fl) if isinstance(f, dict)])
+        elif name == "workspace" and args.get("action") in ("import", "restore"):
+            record_session_files(run, [str(args.get("path") or ".")])
+        elif name == "shell":
+            run["_wrote"] = True
         if isinstance(out, dict):
             for im in out.get("images", [])[:2]:
                 run.setdefault("_vision", []).append(im)
@@ -1912,14 +2312,15 @@ def exec_tool(run, agent, name, args, depth, parent_step):
     simple = {"web_search": tool_web_search, "web_fetch": tool_web_fetch, "http_request": tool_http_request,
               "calculator": tool_calculator, "android_scaffold": tool_android_scaffold}
     if name in simple:
-        if name == "android_scaffold" and "workspace" not in args:
+        if name == "android_scaffold":
             args["workspace"] = run["workspace"]
+            run["_wrote"] = True
         return simple[name](args)
     if name == "run_javascript":
-        args.setdefault("workspace", run["workspace"])
+        args["workspace"] = run["workspace"]
         return tool_run_javascript(args)
     if name == "generate_image":
-        args.setdefault("workspace", run["workspace"])
+        args["workspace"] = run["workspace"]
         return tool_generate_image(args, run)
     if name == "update_todos":
         todos = args.get("todos") or []
@@ -2072,7 +2473,7 @@ class LoopGuard:
 
 
 def agent_loop(run, agent, messages_tail, depth, parent_step):
-    system = agent["system"] + VPS_CHAT_NOTE
+    system = agent["system"] + VPS_CHAT_NOTE + workspace_context(run)
     messages = [{"role": "system", "content": system}] + messages_tail
     tools = tools_for(agent, depth, run)
     max_iter = int(agent.get("max_iterations") or 20) * (1 + int(run.get("auto_rounds") or 0))
@@ -2136,6 +2537,11 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                     persist_run(run)
                 continue
             final = carry + content
+            if depth == 0:
+                if it == max_iter:
+                    run["_limit"] = True  # checkpoint dipertahankan agar bisa "lanjutkan"
+                else:
+                    clear_checkpoint(run.get("session_id"))
             break
         if content.strip():
             new_step(run, "REASONING", f"Pemikiran (iterasi {it})", output=content, iteration=it, parent=parent_step)
@@ -2217,6 +2623,15 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
             mm = (run.get("_mcp_map") or {}).get(name)
             if mm and not mm.get("read_only"):
                 level = "write"
+            if level != "none" and name in ("write_files", "shell", "android_scaffold") and not run.get("_snapped"):
+                run["_snapped"] = True
+                try:
+                    sid_ = make_snapshot(run["workspace"], "Sebelum: " + re.sub(r"\s+", " ", run.get("input") or "")[:140])
+                    if sid_:
+                        new_step(run, "ROUTING", "📸 Snapshot workspace", output=f"Snapshot {sid_} — bisa dikembalikan dengan "
+                                 "\"kembalikan ke sebelum tadi\".", iteration=it, parent=parent_step)
+                except Exception:
+                    pass
             mode = run.get("approval_mode", "auto")
             allowed = run.setdefault("allowed_tools", [])
             need = (level == "destructive" and mode != "full") or (level == "write" and mode == "ask" and name not in allowed)
@@ -2246,6 +2661,8 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                 new_step(run, "ROUTING", "⚠️ Agent tersendat — diminta ganti pendekatan", output=reason, status="ERROR",
                          iteration=it, parent=parent_step)
             persist_run(run)
+        if depth == 0:
+            save_checkpoint(run, messages)
         vision = run.pop("_vision", [])
         if vision:
             messages.append({"role": "user", "content": [{"type": "text", "text": "[Screenshot dari tool di atas — periksa tampilannya]"}] +
@@ -2275,17 +2692,36 @@ def linkify_paths(text: str, ws: str) -> str:
 
 def chat_run_thread(run):
     try:
-        msgs = list(run.pop("_history", []))
-        msgs.append({"role": "user", "content": run["input"]})
+        resume = run.pop("_resume", None)
+        if resume:
+            msgs = fix_tool_pairs(resume)
+            note = "[Sistem] Pekerjaan sebelumnya terhenti (terputus / batas langkah). Lanjutkan dari checkpoint ini: periksa langkah terakhir, " \
+                   "jangan ulangi yang sudah berhasil, lalu selesaikan tugasnya."
+            inp = run["input"].strip()
+            msgs.append({"role": "user", "content": note + ("" if RESUME_RX.fullmatch(inp) else f"\nPesan pengguna: {inp}")})
+            new_step(run, "ROUTING", "🔁 Melanjutkan dari checkpoint", output=f"{len(resume)} pesan dipulihkan.")
+            run.pop("_history", None)
+        else:
+            msgs = list(run.pop("_history", []))
+            msgs.append({"role": "user", "content": run["input"]})
         text = agent_loop(run, run["agent"], msgs, 0, None)
+        if run.get("_limit"):
+            text = (text or "").rstrip() + "\n\n_⏸ Batas langkah tercapai — progres disimpan. Ketik **lanjutkan** untuk meneruskan dari checkpoint._"
         run["text"] = linkify_paths(text or "(selesai tanpa teks)", run["workspace"])
         run["status"] = "done"
     except BudgetStop as e:
-        run["text"] = (run.get("text") or "").strip() + f"\n\n_⏸ Dihentikan: {e}._"
+        run["text"] = (run.get("text") or "").strip() + f"\n\n_⏸ Dihentikan: {e}. Progres disimpan — ketik **lanjutkan** untuk meneruskan._"
         run["status"] = "done"
     except Exception as e:
         run["status"] = "cancelled" if run.get("_cancel") else "error"
         run["error"] = str(e)
+        if run["status"] == "cancelled":
+            clear_checkpoint(run.get("session_id"))
+        elif run.get("steps") and load_checkpoint(run.get("session_id") or ""):
+            # Model/jaringan terputus di tengah pekerjaan: aplikasi melanjutkan otomatis dari checkpoint.
+            run["auto_resume"] = bool(re.search(r"(?i)semua model|timeout|timed out|connection|koneksi|reset|503|502|529|overload", str(e)))
+            run["error"] = str(e) + " — progres disimpan; ketik 'lanjutkan' untuk meneruskan."
+    update_notes(run)
     run["finished"] = time.time()
     persist_run(run)
     if time.time() - run.get("_last_poll", 0) > 8:
@@ -2335,6 +2771,12 @@ def start_chat_run(data: dict) -> dict:
         "_knowledge": prepare_knowledge(data.get("knowledge")),
         "_mcp_map": build_mcp_map(data.get("mcp_servers") or []),
     }
+    run["legacy_workspace"] = ws_name(data.get("legacy_workspace") or "") if data.get("legacy_workspace") else ""
+    save_session_ws(run["session_id"], run["workspace"])
+    if run["session_id"] and (data.get("resume") or RESUME_RX.fullmatch(run["input"] or "")):
+        ck = load_checkpoint(run["session_id"])
+        if ck and ck.get("messages"):
+            run["_resume"] = ck["messages"]
     with _run_lock:
         RUNS[run["id"]] = run
     persist_run(run)
@@ -2811,7 +3253,7 @@ HANDLERS = {
     "live_preview": lambda a: tool_live_preview(a),
     "build_android": tool_build_android, "publish_preview": tool_publish_preview, "runner_info": tool_runner_info,
     "browse": tool_browse, "transcribe": tool_transcribe, "service": tool_service, "database": tool_database,
-    "schedule": tool_schedule,
+    "schedule": tool_schedule, "workspace": tool_workspace,
 }
 
 # ---------------------------------------------------------------------------
@@ -3006,7 +3448,29 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
             return 200, {"ok": True, "token": new, "message": "Kunci baru aktif. Kode sambung lama tidak berlaku lagi."}
         return 400, {"error": "action tidak dikenal"}
     if path == "/api/workspaces" and method == "GET":
-        return 200, {"workspaces": ["_uploads"] + sorted(p.name for p in WS_DIR.iterdir() if p.is_dir())}
+        return 200, {"workspaces": ["_uploads"] + sorted(p.name for p in WS_DIR.iterdir() if p.is_dir()), "archived": archived_workspaces(),
+                     "sessions": load_json(SESSION_WS, {})}
+    if path == "/api/file" and method == "GET":
+        ws = ws_name(q("ws", "default"))
+        target = safe_join(ws_path(ws), q("path"))
+        if not target.is_file():
+            return 404, {"error": "file tidak ada"}
+        raw = target.read_bytes()[:300_000]
+        if b"\x00" in raw[:4000]:
+            return 200, {"binary": True, "size": target.stat().st_size}
+        return 200, {"text": raw.decode(errors="replace"), "size": target.stat().st_size, "truncated": target.stat().st_size > 300_000}
+    if path == "/api/find" and method == "GET":
+        return 200, {"hits": find_files(ws_name(q("ws", "default")), q("q"), q("all") == "1", 80)}
+    if path == "/api/snapshots" and method == "GET":
+        return 200, {"snapshots": list_snapshots(ws_name(q("ws", "default")))}
+    if path == "/api/snapshots" and method == "POST":
+        ws = ws_name(data.get("ws") or "default")
+        if data.get("action") == "restore":
+            return 200, {"ok": True, "message": restore_snapshot(ws, str(data.get("id") or "latest"))}
+        sid = make_snapshot(ws, str(data.get("label") or "Manual dari aplikasi"))
+        return 200, {"ok": bool(sid), "id": sid}
+    if path == "/api/session-files" and method == "GET":
+        return 200, {"files": session_files(q("session")), "workspace": load_json(SESSION_WS, {}).get(q("session"))}
     if path == "/api/files" and method == "GET":
         return 200, api_files(ws_name(q("ws", "default")), q("path", "."))
     if path == "/api/link" and method == "GET":
@@ -3104,7 +3568,8 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
             "agent": {"name": "Asisten", "emoji": "✨", "system": cfg.get("system") or
                       "Kamu asisten 9droid yang membantu dengan jelas dan ringkas dalam bahasa Indonesia.",
                       "max_iterations": cfg.get("max_steps") or 20},
-            "workspace": "chat-web", "approval_mode": data.get("approval_mode") or "ask", "github_token": cfg.get("github_token"),
+            "workspace": data.get("workspace") or load_json(SESSION_WS, {}).get(str(data.get("session_id") or "")) or "chat-web",
+            "approval_mode": data.get("approval_mode") or "ask", "github_token": cfg.get("github_token"),
         })
         return 200, {"id": run["id"]}
     if path == "/api/hook/info" and method == "GET":
@@ -3490,7 +3955,8 @@ def main():
     for f in CHAT_DIR.glob("*.json"):
         r = load_run(f.stem)
         if r and r.get("status") in ("running", "waiting_approval", "waiting_input"):
-            r.update(status="error", error="Runner restart saat chat berjalan. Kirim 'lanjutkan' untuk meneruskan.", finished=time.time(), pending=None)
+            r.update(status="error", error="Runner restart saat chat berjalan. Kirim 'lanjutkan' untuk meneruskan.", finished=time.time(), pending=None,
+                     auto_resume=bool(load_checkpoint(r.get("session_id") or "")))
             persist_run(r)
         elif r and time.time() - (r.get("updated") or 0) > 14 * 86400:
             f.unlink(missing_ok=True)

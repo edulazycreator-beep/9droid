@@ -308,7 +308,13 @@ class McpTool(
     override fun risk(args: JsonObject): ToolRisk =
         ToolRisk(!info.readOnly, "${server.name}: ${info.name}", scope = "mcp:${server.name}")
 
-    override suspend fun execute(args: JsonObject): String = coroutineScope {
+    override suspend fun execute(rawArgs: JsonObject): String = coroutineScope {
+        // Tool VPS dari HP: workspace selalu milik proyek/chat ini (agent tidak bisa salah folder).
+        val args = if (server.id == com.ninedroid.app.domain.runner.RunnerConnector.SERVER_ID && "workspace" in parameters.properties()) {
+            val sid = currentCoroutineContext()[com.ninedroid.app.domain.agent.tools.ChatSessionScope]?.sessionId
+            val asked = (rawArgs["workspace"] as? JsonPrimitive)?.contentOrNull
+            if (sid != null && asked != "_uploads") JsonObject(rawArgs + ("workspace" to JsonPrimitive(com.ninedroid.app.domain.runner.Workspaces.forSession(sid)))) else rawArgs
+        } else rawArgs
         // Log langsung untuk tool runner yang berjalan lama (build, npm install, transkripsi…).
         val live = liveLog
         val progress = currentCoroutineContext()[ToolProgress]
@@ -393,3 +399,5 @@ class McpTool(
         }
     }
 }
+
+private fun JsonObject.properties(): Set<String> = ((this["properties"] as? JsonObject)?.keys) ?: emptySet()

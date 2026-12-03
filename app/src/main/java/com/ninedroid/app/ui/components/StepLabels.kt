@@ -64,6 +64,13 @@ object StepLabels {
             "write_files" -> "Menulis ${a.count("files").takeIf { it > 0 } ?: ""} file di VPS".replace("  ", " ")
             "read_file" -> "Membaca ${a.s("path") ?: "file"} di VPS"
             "list_files" -> "Melihat isi folder di VPS"
+            "workspace" -> when (a.s("action")) {
+                "find" -> "Mencari ${a.s("pattern") ?: "file"} di workspace"
+                "import" -> "Menyalin ${a.s("path") ?: "file"} dari ${a.s("from") ?: "workspace lain"}"
+                "restore" -> "Mengembalikan workspace ke snapshot"
+                "snapshot" -> "Membuat snapshot workspace"
+                else -> "Mengelola workspace"
+            }
             "file_link" -> "Membuat link unduh ${a.s("path")?.substringAfterLast('/') ?: ""}".trim()
             "build_android" -> "Build APK${a.s("repo")?.let { " " + it.substringAfter('/') } ?: ""}"
             "publish_preview" -> "Menerbitkan preview website"

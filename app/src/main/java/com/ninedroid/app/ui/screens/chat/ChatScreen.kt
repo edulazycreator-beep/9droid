@@ -172,7 +172,8 @@ data class ChatActions(
     val onVoiceMode: () -> Unit = {},
     val onShareLink: (String) -> Unit = {},
     val onSteer: () -> Unit = {},
-    val onSchedule: () -> Unit = {}
+    val onSchedule: () -> Unit = {},
+    val onFiles: () -> Unit = {}
 )
 
 @Composable
@@ -188,6 +189,10 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
 
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         viewModel.addAttachments(uris)
+    }
+    var showFiles by remember { mutableStateOf(false) }
+    if (showFiles) {
+        ProjectFilesSheet(state.currentSession?.id, onDismiss = { showFiles = false }) { p -> input = (input.trimEnd() + " `$p` ").trimStart() }
     }
     var scheduling by remember { mutableStateOf(false) }
     if (scheduling) {
@@ -294,6 +299,7 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
             },
             onStop = viewModel::stop,
             onSchedule = { scheduling = true },
+            onFiles = { showFiles = true },
             onSteer = {
                 viewModel.steer(input)
                 input = ""
@@ -1582,6 +1588,10 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                         MenuRow(NineIcons.Sparkle, if (learn) "Mode belajar: aktif" else "Mode belajar (jelaskan langkahnya)") {
                             settingsRepo.update { it.copy(learnMode = !it.learnMode) }
                             plusMenu = false
+                        }
+                        MenuRow(NineIcons.Folder, "File proyek (VPS)") {
+                            plusMenu = false
+                            actions.onFiles()
                         }
                         MenuRow(NineIcons.History, "Jadwalkan pesan ini…") {
                             plusMenu = false

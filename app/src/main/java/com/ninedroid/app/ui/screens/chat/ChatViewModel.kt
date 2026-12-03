@@ -661,6 +661,8 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
                             return
                         }
                         remote.finalize(runId, run)
+                        // Terputus lalu dilanjutkan otomatis dari checkpoint: ikuti run barunya.
+                        remote.resumedRun(runId)?.let { next -> followRemote(next) }
                         return
                     }
                     val since = pending?.num("since")?.toLong() ?: -1L

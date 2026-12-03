@@ -69,7 +69,8 @@ class RemoteChat(
         agent: AgentProfileEntity,
         history: List<MessageEntity>,
         input: String,
-        deepThinkRequested: Boolean
+        deepThinkRequested: Boolean,
+        resume: Boolean = false
     ): String {
         // Berpikir dalam otomatis untuk tugas besar (sama seperti di HP).
         val deepThink = deepThinkRequested || com.ninedroid.app.domain.agent.TaskClassifier.isHeavy(input)
@@ -81,7 +82,9 @@ class RemoteChat(
         val body = mapOf(
             "session_id" to session.id,
             "input" to input,
-            "workspace" to "chat-" + session.id.take(8),
+            "resume" to resume,
+            "workspace" to Workspaces.forSession(session.id),
+            "legacy_workspace" to Workspaces.legacy(session.id),
             "agent" to mapOf(
                 "name" to agent.name, "emoji" to agent.emoji,
                 "system" to orchestrator.remoteSystemPrompt(agent, session.summary, session.id, deepThink),
@@ -212,8 +215,12 @@ class RemoteChat(
                 }
             }
         }
+        // Terputus (runner restart / semua model sempat gagal): lanjut otomatis dari checkpoint, maks 2x berturut-turut.
+        val tries = prefs.getInt("auto_$sessionId", 0)
+        val autoResume = status == "error" && run.bool("auto_resume") && tries < 2
         val usage = run.obj("usage")
-        val text = when (status) {
+        val text = if (autoResume) (run.str("text").orEmpty() + "\n\n_🔁 Terputus (${run.str("error").orEmpty().take(90)}). Melanjutkan otomatis dari checkpoint…_").trim()
+        else when (status) {
             "done" -> run.str("text").orEmpty()
             "cancelled" -> (run.str("text").orEmpty() + "\n\n_⏹ Dihentikan oleh pengguna._").trim()
             else -> run.str("error") ?: "Gagal di VPS"
@@ -230,10 +237,23 @@ class RemoteChat(
                 promptTokens = usage?.long("prompt")?.toInt() ?: 0,
                 completionTokens = usage?.long("completion")?.toInt() ?: 0,
                 attachmentsJson = AttachmentJson.encode(atts),
-                isError = status == "error"
+                isError = status == "error" && !autoResume
             )
         )
         prefs.edit().remove("r_$runId").remove("n_$runId").apply()
+        if (autoResume) {
+            val next = runCatching {
+                val session = chats.getSession(sessionId)!!
+                val agent = session.agentProfileId?.let { agents.get(it) } ?: agents.getDefault()!!
+                val history = chats.getMessages(sessionId).filter { !it.isError }
+                start(session, agent, history.drop(session.summarizedCount.coerceAtMost(history.size)), "lanjutkan", false, resume = true)
+            }.getOrNull()
+            if (next != null) {
+                prefs.edit().putInt("auto_$sessionId", tries + 1).putString("next_$runId", next).apply()
+                runCatching { api.rpc("POST", "/api/chat/runs/$runId/ack", emptyMap<String, Any?>()) }
+                return@withLock true
+            }
+        } else prefs.edit().remove("auto_$sessionId").apply()
         runCatching { api.rpc("POST", "/api/chat/runs/$runId/ack", emptyMap<String, Any?>()) }
         if (!AppVisibility.foreground) {
             AgentRunService.notifyDone(
@@ -243,6 +263,10 @@ class RemoteChat(
         }
         true
     }
+
+    /** Run lanjutan yang otomatis dibuat setelah [runId] terputus (sekali baca). */
+    fun resumedRun(runId: String): String? =
+        prefs.getString("next_$runId", null)?.also { prefs.edit().remove("next_$runId").apply() }
 
     /** Dipanggil worker / saat aplikasi dibuka: ambil hasil yang selesai & beri tahu bila butuh izin. */
     suspend fun syncPending(skip: String? = null): Int {
