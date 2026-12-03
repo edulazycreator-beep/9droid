@@ -44,6 +44,19 @@ textarea{flex:1;background:transparent;border:0;outline:none;color:var(--text);r
 .login button{background:var(--cta);color:var(--cta-ink);border:0;border-radius:999px;padding:11px 20px;font-weight:500}
 .err{color:#FF5A5F;font-size:13px;margin-top:8px}
 @media(max-width:760px){.app{grid-template-columns:1fr}aside{display:none}aside.show{display:flex;position:fixed;inset:0;background:var(--bg);z-index:5}.menu{display:inline-block!important}}
+.fbtn{margin-left:auto;background:var(--surface);border:1px solid var(--line);color:var(--text);border-radius:999px;padding:6px 12px;font-size:13px}
+.fp{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9;display:flex;justify-content:flex-end}
+.fpanel{width:min(560px,100%);height:100%;background:var(--bg);border-left:1px solid var(--line);display:flex;flex-direction:column}
+.fhead{padding:16px 18px;border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.fhead b{color:var(--text);font-weight:500;margin-right:auto}
+.fhead select,.fhead button{background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:13px}
+.ftabs{display:flex;gap:6px;padding:10px 18px}.ftabs button{background:var(--surface);color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:13px}
+.ftabs button.on{background:var(--cta);color:var(--cta-ink);border:0}
+.fbody{overflow:auto;flex:1;padding:4px 18px 18px}
+.frow{display:flex;gap:10px;padding:8px 6px;border-radius:10px;cursor:pointer;align-items:center}.frow:hover{background:var(--surface)}
+.frow span{flex:1;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.frow small{color:var(--faint);font-size:12px}
+.fpath{color:var(--muted);font:12px ui-monospace,monospace;padding:6px 6px}
+.fview{white-space:pre;font:12px/1.5 ui-monospace,monospace;background:#0D0D10;border:1px solid var(--line);border-radius:12px;padding:12px;overflow:auto;color:var(--text2)}
 .menu{display:none;background:none;border:0;color:var(--text);font-size:20px;padding:0 6px}
 </style>
 </head>
@@ -94,7 +107,7 @@ function render() {
   $("#root").innerHTML = `<div class="app"><aside id="side"><div class="brand"><b>9droid</b><button class="new" id="new">＋ Chat</button></div>
     <input class="search" id="q" placeholder="Cari chat" value="${esc(filter)}"><div class="list">${list.map(s =>
       `<div class="item ${s.id === current ? "on" : ""}" data-id="${s.id}">${esc(s.title || "Chat")}<small>${new Date(s.updatedAt || 0).toLocaleString("id-ID")}</small></div>`).join("")}</div></aside>
-    <main><div class="top"><button class="menu" id="menu">☰</button><span class="dot"></span>${esc(title)}</div>
+    <main><div class="top"><button class="menu" id="menu">☰</button><span class="dot"></span>${esc(title)}<button class="fbtn" id="files">📁 File proyek</button></div>
     <div class="msgs" id="msgs"><div class="wrap" id="wrap">${msgs.length ? msgs.map(m => m.role === "USER"
       ? `<div class="u">${esc(m.content)}</div>` : `<div class="a">${md(m.content)}</div>`).join("")
       : `<div class="empty"><h1>Mau buat apa hari ini?</h1>Chat di sini tersinkron dengan 9droid di HP.</div>`}</div></div>
@@ -110,6 +123,7 @@ function render() {
   inp.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
   $("#send").onclick = send;
   $("#send").disabled = busy;
+  $("#files").onclick = () => openFiles();
 }
 
 function uid() { return crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2); }
@@ -171,6 +185,70 @@ function pendingBox(id, p) {
     (p.options || []).forEach(o => { const b = document.createElement("button"); b.textContent = o; b.onclick = () => answer(o); box.appendChild(b); });
   }
   return box;
+}
+
+// ---- File proyek: jelajahi workspace VPS, lihat/unduh file, snapshot (sinkron dengan HP).
+const fs = {ws: null, path: "", tab: 0, list: [], wss: [], archived: []};
+const size = b => b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : b >= 1024 ? Math.round(b / 1024) + " KB" : b + " B";
+async function openFiles() {
+  try {
+    const w = await api("GET", "/api/workspaces");
+    fs.wss = (w.workspaces || []).filter(x => x !== "_uploads");
+    fs.archived = w.archived || [];
+    fs.ws = (current && (w.sessions || {})[current]) || fs.ws || fs.wss[0] || "default";
+  } catch (e) { alert("Gagal: " + e.message); return; }
+  fs.path = ""; fs.tab = 0;
+  drawFiles();
+}
+async function drawFiles(view) {
+  let host = $("#fp");
+  if (!host) { host = document.createElement("div"); host.id = "fp"; host.className = "fp"; document.body.appendChild(host);
+    host.onclick = e => { if (e.target === host) host.remove(); }; }
+  let body = "";
+  try {
+    if (view) {
+      body = `<div class="fpath">/work/${esc(view.path)}</div><div style="margin:6px 0 10px"><button class="fbtn" id="dl">⬇ Unduh</button>
+        <button class="fbtn" id="bk">← Kembali</button></div>` + (view.binary ? `<p style="color:var(--muted)">File biner (${size(view.size)}) — unduh untuk membuka.</p>`
+        : `<div class="fview">${esc(view.text)}${view.truncated ? "\n…(terpotong)" : ""}</div>`);
+    } else if (fs.tab === 0) {
+      const d = await api("GET", `/api/files?ws=${encodeURIComponent(fs.ws)}&path=${encodeURIComponent(fs.path || ".")}`);
+      fs.list = d.entries || [];
+      body = `<div class="fpath">/work/${esc(fs.path)}</div>` + (fs.path ? `<div class="frow" data-up="1">📁<span>..</span></div>` : "") +
+        (fs.list.length ? fs.list.map((e, i) => `<div class="frow" data-i="${i}">${e.dir ? "📁" : "📄"}<span>${esc(e.name)}</span><small>${e.dir ? "" : size(e.size)}</small></div>`).join("")
+          : `<p style="color:var(--muted)">(kosong)</p>`);
+    } else {
+      const d = await api("GET", `/api/snapshots?ws=${encodeURIComponent(fs.ws)}`);
+      body = `<p style="color:var(--muted);font-size:13px">Snapshot dibuat otomatis sebelum agent mengubah file. Ketuk untuk mengembalikan.</p>
+        <button class="fbtn" id="mk">📸 Buat snapshot</button>` + ((d.snapshots || []).map(x =>
+        `<div class="frow" data-snap="${esc(x.id)}">🕘<span>${esc(x.id)} · ${esc(x.label || "")}</span><small>${size(x.size)}</small></div>`).join("") || "<p>Belum ada snapshot.</p>");
+    }
+  } catch (e) { body = `<div class="err">${esc(e.message)}</div>`; }
+  host.innerHTML = `<div class="fpanel"><div class="fhead"><b>📁 File proyek</b>
+    <select id="wsSel">${fs.wss.map(w => `<option ${w === fs.ws ? "selected" : ""}>${esc(w)}</option>`).join("")}</select>
+    <button id="fx">✕</button></div>
+    <div class="ftabs"><button class="${fs.tab === 0 ? "on" : ""}" data-t="0">Pohon file</button><button class="${fs.tab === 1 ? "on" : ""}" data-t="1">Snapshot</button></div>
+    <div class="fbody">${body}${fs.archived.length && !view ? `<p style="color:var(--faint);font-size:12px;margin-top:18px">Diarsipkan: ${esc(fs.archived.join(", "))}</p>` : ""}</div></div>`;
+  $("#fx", host).onclick = () => host.remove();
+  $("#wsSel", host).onchange = e => { fs.ws = e.target.value; fs.path = ""; drawFiles(); };
+  host.querySelectorAll("[data-t]").forEach(b => b.onclick = () => { fs.tab = +b.dataset.t; drawFiles(); });
+  host.querySelectorAll("[data-up]").forEach(b => b.onclick = () => { fs.path = fs.path.split("/").slice(0, -1).join("/"); drawFiles(); });
+  host.querySelectorAll("[data-i]").forEach(b => b.onclick = async () => {
+    const e = fs.list[+b.dataset.i]; const p = fs.path ? fs.path + "/" + e.name : e.name;
+    if (e.dir) { fs.path = p; drawFiles(); return; }
+    try { const f = await api("GET", `/api/file?ws=${encodeURIComponent(fs.ws)}&path=${encodeURIComponent(p)}`); drawFiles({...f, path: p}); }
+    catch (err) { alert(err.message); }
+  });
+  host.querySelectorAll("[data-snap]").forEach(b => b.onclick = async () => {
+    if (!confirm(`Kembalikan '${fs.ws}' ke snapshot ${b.dataset.snap}? Keadaan sekarang disimpan dulu sebagai snapshot.`)) return;
+    try { const r = await api("POST", "/api/snapshots", {ws: fs.ws, action: "restore", id: b.dataset.snap}); alert(r.message); drawFiles(); }
+    catch (err) { alert(err.message); }
+  });
+  const mk = $("#mk", host); if (mk) mk.onclick = async () => { await api("POST", "/api/snapshots", {ws: fs.ws, label: "Manual dari web"}); drawFiles(); };
+  const bk = $("#bk", host); if (bk) bk.onclick = () => drawFiles();
+  const dl = $("#dl", host); if (dl) dl.onclick = async () => {
+    try { const r = await api("GET", `/api/link?ws=${encodeURIComponent(fs.ws)}&path=${encodeURIComponent(view.path)}`); window.open(r.url, "_blank"); }
+    catch (err) { alert(err.message); }
+  };
 }
 
 token ? load() : login();

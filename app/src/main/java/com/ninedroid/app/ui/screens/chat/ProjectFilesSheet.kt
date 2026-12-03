@@ -117,7 +117,7 @@ fun ProjectFilesSheet(sessionId: String?, onDismiss: () -> Unit, onMention: (Str
                 Text(
                     label,
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (tab == i) NineColors.Background else NineColors.SecondaryText,
+                    color = if (tab == i) NineColors.InverseText else NineColors.SecondaryText,
                     modifier = Modifier
                         .background(if (tab == i) NineColors.PrimaryText else NineColors.Elevated, Radius.Pill)
                         .clickable { tab = i }
