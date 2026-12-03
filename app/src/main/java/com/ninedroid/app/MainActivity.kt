@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
                             .background(NineColors.PageGround)
                     ) {
                         NineDroidNavHost()
+                        com.ninedroid.app.ui.mascot.MascotIntro()
                     }
                 }
             }

@@ -15,6 +15,8 @@ securityCrypto = "1.1.0-alpha06"
 work = "2.9.1"
 
 [libraries]
+filament-android = { group = "com.google.android.filament", name = "filament-android", version = "1.56.0" }
+filament-gltfio = { group = "com.google.android.filament", name = "gltfio-android", version = "1.56.0" }
 mediapipe-genai = { group = "com.google.mediapipe", name = "tasks-genai", version = "0.10.27" }
 gms-code-scanner = { group = "com.google.android.gms", name = "play-services-code-scanner", version = "16.1.0" }
 rhino = { group = "org.mozilla", name = "rhino", version = "1.7.15" }

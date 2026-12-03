@@ -373,6 +373,8 @@ fun SettingsScreen(
                     )
                 }
                 Divider(inset = 18.dp)
+                MascotSettingsRows()
+                Divider(inset = 18.dp)
                 run {
                     val repo = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container.settingsRepository
                     SwitchRow(
@@ -572,6 +574,8 @@ private val SETTINGS_INDEX = listOf(
     Triple("Suara (bicara & dengarkan)", "Suara & tampilan", true),
     Triple("Tampilan", "Suara & tampilan", true),
     Triple("Tema terang / gelap", "Suara & tampilan", true),
+    Triple("Maskot 3D (ekspresi & animasi)", "Suara & tampilan", true),
+    Triple("Kurangi animasi", "Suara & tampilan", true),
     Triple("Suara natural", "Suara & tampilan", true),
     Triple("Ekspor / impor data", "Data", true),
     Triple("Log aktivitas agent", "Data", true),

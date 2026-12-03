@@ -401,6 +401,7 @@ fun ChatScreen(
             )
             Box(Modifier.weight(1f)) {
                 MessageList(state = state, actions = actions)
+                com.ninedroid.app.ui.mascot.ChatMascot(state, Modifier.align(Alignment.BottomEnd))
             }
             Composer(value = input, state = state, actions = actions)
         }
@@ -964,6 +965,11 @@ private fun EmptyChat(state: ChatUiState, actions: ChatActions) {
                 Modifier.padding(horizontal = NineSpacing.ScreenHWide, vertical = 40.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                com.ninedroid.app.ui.mascot.Mascot(
+                    if (!state.hasKeys) com.ninedroid.app.ui.mascot.MascotMood.ASKING else com.ninedroid.app.ui.mascot.MascotMood.HAPPY,
+                    150.dp,
+                    Modifier.padding(bottom = 8.dp)
+                )
                 val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
                 val greet = when (hour) {
                     in 4..10 -> "Selamat pagi"
@@ -1479,12 +1485,7 @@ private fun StreamingMessage(streaming: StreamingState) {
             MarkdownText(streaming.text + " ●")
         } else if (streaming.steps.isEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(12.dp),
-                    color = NineColors.SecondaryText,
-                    trackColor = Color.Transparent,
-                    strokeWidth = 1.5.dp
-                )
+                com.ninedroid.app.ui.mascot.Mascot2D(com.ninedroid.app.ui.mascot.MascotMood.THINKING, Modifier.size(24.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(
                     streaming.status ?: streaming.route?.let { "${it.providerName} · ${it.keyAlias}" } ?: "Memilih rute…",

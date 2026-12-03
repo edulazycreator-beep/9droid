@@ -73,7 +73,15 @@ data class AppSettings(
     /** Agent wajib bertanya sampai paham & minta konfirmasi sebelum mengerjakan tugas besar. */
     val clarifyFirst: Boolean = true,
     /** Grup cadangan saat grup agent gagal (diisi oleh "Atur 3 grup otomatis"). */
-    val fallbackGroupId: String? = null
+    val fallbackGroupId: String? = null,
+    /** Maskot 3D (Filament); mati = versi 2D ringan. */
+    val mascot3d: Boolean = true,
+    /** Kepala maskot mengikuti kemiringan HP. */
+    val mascotGyro: Boolean = true,
+    /** Kurangi animasi (maskot diam, tanpa memantul). */
+    val reduceMotion: Boolean = false,
+    /** Maskot kecil di pojok chat. */
+    val mascotInChat: Boolean = true
 )
 
 class SettingsRepository(context: Context) {
@@ -128,7 +136,11 @@ class SettingsRepository(context: Context) {
         guestPin = prefs.getString(K_GUEST_PIN, "") ?: "",
         offlineOnly = prefs.getBoolean(K_OFFLINE, false),
         clarifyFirst = prefs.getBoolean(K_CLARIFY, true),
-        fallbackGroupId = prefs.getString(K_FALLBACK_GROUP, null)
+        fallbackGroupId = prefs.getString(K_FALLBACK_GROUP, null),
+        mascot3d = prefs.getBoolean(K_MASCOT3D, true),
+        mascotGyro = prefs.getBoolean(K_MASCOT_GYRO, true),
+        reduceMotion = prefs.getBoolean(K_REDUCE_MOTION, false),
+        mascotInChat = prefs.getBoolean(K_MASCOT_CHAT, true)
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -177,6 +189,10 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_OFFLINE, next.offlineOnly)
             .putBoolean(K_CLARIFY, next.clarifyFirst)
             .putString(K_FALLBACK_GROUP, next.fallbackGroupId)
+            .putBoolean(K_MASCOT3D, next.mascot3d)
+            .putBoolean(K_MASCOT_GYRO, next.mascotGyro)
+            .putBoolean(K_REDUCE_MOTION, next.reduceMotion)
+            .putBoolean(K_MASCOT_CHAT, next.mascotInChat)
             .apply()
         _settings.value = next
     }
@@ -225,5 +241,9 @@ class SettingsRepository(context: Context) {
         private const val K_OFFLINE = "offline_only"
         private const val K_CLARIFY = "clarify_first"
         private const val K_FALLBACK_GROUP = "fallback_group_id"
+        private const val K_MASCOT3D = "mascot_3d"
+        private const val K_MASCOT_GYRO = "mascot_gyro"
+        private const val K_REDUCE_MOTION = "reduce_motion"
+        private const val K_MASCOT_CHAT = "mascot_in_chat"
     }
 }

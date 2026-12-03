@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Versi ikon bertema (Android 13+): satu warna, visor sebagai lubang. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="3.54"
+        android:pathData="M54,27.66a5.3,5.3 0,1 1,-0.01 0z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="3.54"
+        android:strokeLineCap="round"
+        android:pathData="M59.3,32.96C59.3,41.45 54,41.81 54,48.17" />
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M42.33,47.46h23.34a17.33,17.33 0,0 1,0 34.65h-23.34a17.33,17.33 0,0 1,0 -34.65zM39.33,57.71h29.34a7.25,7.25 0,0 1,0 14.5h-29.34a7.25,7.25 0,0 1,0 -14.5z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2.48"
+        android:strokeLineCap="round"
+        android:pathData="M40.92,66.67Q44.46,62.07 47.99,66.67M59.3,66.67Q62.83,62.07 66.37,66.67" />
+</vector>

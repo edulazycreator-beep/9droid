@@ -123,4 +123,7 @@ dependencies {
     implementation(libs.gms.code.scanner)
     // Mode offline: model bahasa kecil berjalan di HP.
     implementation(libs.mediapipe.genai)
+    // Maskot 3D (Filament + glTF).
+    implementation(libs.filament.android)
+    implementation(libs.filament.gltfio)
 }
