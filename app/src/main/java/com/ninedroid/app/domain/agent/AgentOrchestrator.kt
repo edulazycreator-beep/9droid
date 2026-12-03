@@ -338,7 +338,7 @@ class AgentOrchestrator(
                         }
                     }
                 }
-            ) } catch (e: CancellationException) {
+            ) } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (offlineReady && (calls.isEmpty() || iteration == 1)) null else throw e
