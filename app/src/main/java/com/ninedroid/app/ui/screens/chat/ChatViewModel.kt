@@ -150,7 +150,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             Triple(sk, servers.any { it.id == com.ninedroid.app.domain.runner.RunnerConnector.SERVER_ID && it.enabled }, h)
         }
     ) { s, k, g, speaking, skv ->
-        Extras(s.showRouteBadge, k.isNotEmpty(), g.associate { it.id to it.name }, speaking, skv.first, s.vpsMode && skv.second, skv.third)
+        Extras(s.showRouteBadge, k.isNotEmpty(), g.associate { it.id to it.name }, speaking, skv.first, s.vpsMode && skv.second && !s.guestMode, skv.third)
     }
 
     private data class Extras(
@@ -192,9 +192,9 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             approval = st.approval,
             contextTokens = TokenEstimator.estimate(pending) + TokenEstimator.estimate(session?.summary),
             searchQuery = st.searchQuery,
-            filteredSessions = if (q.isEmpty()) sessions else sessions.filter {
+            filteredSessions = (if (q.isEmpty()) sessions else sessions.filter {
                 it.title.lowercase().contains(q) || st.searchHits?.contains(it.id) == true
-            },
+            }).let { l -> if (container.settingsRepository.current.guestMode) l.filter { it.id in guestSessions() } else l },
             speakingMessageId = extra.speakingId,
             routerGroups = extra.groupNames,
             notice = st.notice,
@@ -231,6 +231,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         manualAgent = false
         openSession(null)
     }
+
+    private val guestPrefs by lazy { container.appContext.getSharedPreferences("ninedroid_guest", android.content.Context.MODE_PRIVATE) }
+    private fun guestSessions(): Set<String> = guestPrefs.getStringSet("sessions", emptySet()).orEmpty()
+    private fun markGuestSession(id: String) = guestPrefs.edit().putStringSet("sessions", guestSessions() + id).apply()
 
     /** Agent dipilih manual untuk chat ini → pemilihan otomatis tidak dipakai. */
     private var manualAgent = false
@@ -826,6 +830,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             val session = local.value.sessionId?.let { chatRepo.getSession(it) }
                 ?: chatRepo.createSession(title, agent.id).also { s ->
                     local.update { it.copy(sessionId = s.id) }
+                    if (container.settingsRepository.current.guestMode) markGuestSession(s.id)
                     // Chat baru yang dimulai dari dalam folder langsung masuk folder itu.
                     pendingFolderId?.let { container.folderStore.move(s.id, it) }
                     pendingFolderId = null

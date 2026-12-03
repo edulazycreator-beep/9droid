@@ -155,7 +155,9 @@ class AgentOrchestrator(
             // Kanvas juga untuk sub-agent (mis. laporan Peneliti), tampil di jawaban agent induk.
             if (canvases != null && sessionId != null && profile.toolList().isNotEmpty()) add(CanvasTool.NAME)
         }
-        val resolved = tools.resolve((profile.toolList() + extras).distinct())
+        // Mode tamu: hanya tool aman (tanpa GitHub, VPS, telepon, HTTP bebas).
+        val guest = settings.current.guestMode
+        val resolved = tools.resolve((profile.toolList() + extras).distinct().let { l -> if (guest) l.filter { it in GUEST_TOOLS } else l })
         val toolSpecs = resolved.specs()
         val policy = ToolPolicy(profile.domainList(), profile.confirmRiskyTools, approver?.let { SerialApprover(it) })
         // Model sesuai tugas: obrolan/teks pendek → model ringan (agent, atau "Model ringan" global).
@@ -233,6 +235,7 @@ class AgentOrchestrator(
         var continuations = 0
         var todoNudged = false
         val budgetMicros = (settings.current.budgetPerReplyUsd * 1_000_000).toLong()
+            .let { if (settings.current.guestMode && (it == 0L || it > 50_000L)) 50_000L else it } // tamu: maks $0,05/jawaban
         var budgetLevel = 1L
         val guard = LoopGuard()
         val steer = coroutineContext[SteerInbox]
@@ -747,6 +750,9 @@ private val PARALLEL_SAFE = setOf(
     // Tool VPS yang hanya membaca.
     "runner__read_file", "runner__list_files", "runner__web_fetch", "runner__web_search", "runner__job_status", "runner__runner_info"
 )
+
+/** Tool yang boleh dipakai dalam mode tamu/anak. */
+private val GUEST_TOOLS = setOf("web_search", "web_fetch", "calculator", "ask_user", "canvas", "update_todos", "generate_image", "load_skill")
 
 /** Aturan kerja efisien (anti mutar-mutar) untuk semua agent yang memakai tool. */
 private const val EFFICIENT_WORK = """

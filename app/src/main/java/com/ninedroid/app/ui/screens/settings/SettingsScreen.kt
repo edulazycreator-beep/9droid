@@ -413,7 +413,11 @@ fun SettingsScreen(
             }
 
             SectionHeader("Data", Modifier.padding(top = 28.dp).then(anchor("Data")))
+            var showLog by remember { mutableStateOf(false) }
+            if (showLog) ActivityLogSheet(onDismiss = { showLog = false })
             Group {
+                ActionRow(NineIcons.History, "Log aktivitas agent", "Semua tindakan penting agent (HP & VPS)", false) { showLog = true }
+                Divider(inset = 68.dp)
                 ActionRow(NineIcons.Upload, "Ekspor ke .json", if (includeSecrets) "Termasuk API key" else "Tanpa API key", busy, onExport)
                 Divider(inset = 68.dp)
                 ActionRow(NineIcons.Download, "Impor dari .json", "Provider, group & agent", false, onImport)
@@ -570,8 +574,47 @@ private val SETTINGS_INDEX = listOf(
     Triple("Tema terang / gelap", "Suara & tampilan", true),
     Triple("Suara natural", "Suara & tampilan", true),
     Triple("Ekspor / impor data", "Data", true),
+    Triple("Log aktivitas agent", "Data", true),
     Triple("Hapus semua chat", "Data", true),
     Triple("Hapus log routing", "Data", true),
     Triple("Iterasi maksimum & timeout", "Lanjutan", true),
     Triple("Android Keystore", "Lanjutan", true)
 )
+
+
+/** Daftar tindakan penting agent: bisa dicari & diekspor. */
+@Composable
+private fun ActivityLogSheet(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var query by remember { mutableStateOf("") }
+    val all = remember { com.ninedroid.app.system.ActivityLog.read(1000) }
+    val fmt = remember { java.text.SimpleDateFormat("d MMM HH.mm", java.util.Locale("id", "ID")) }
+    val shown = all.filter { query.isBlank() || it.tool.contains(query, true) || it.summary.contains(query, true) }
+    com.ninedroid.app.ui.components.Sheet(
+        title = "Log aktivitas agent",
+        subtitle = "${all.size} tindakan tercatat · commit, tulis file, perintah VPS, push, dll.",
+        onDismiss = onDismiss
+    ) {
+        SoftTextField(value = query, onValueChange = { query = it }, label = "Cari (tool atau isi)")
+        com.ninedroid.app.ui.components.GhostButton("Ekspor / bagikan", icon = NineIcons.Share, color = NineColors.SecondaryText, onClick = {
+            val text = com.ninedroid.app.system.ActivityLog.exportText()
+            context.startActivity(
+                android.content.Intent.createChooser(
+                    android.content.Intent(android.content.Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(android.content.Intent.EXTRA_TEXT, text) },
+                    "Ekspor log aktivitas"
+                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        })
+        if (shown.isEmpty()) Text("Belum ada tindakan tercatat.", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+        shown.take(300).forEach { e ->
+            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                Text(
+                    "${if (e.ok) "✅" else "❌"} ${e.tool} · ${e.source}",
+                    style = MaterialTheme.typography.labelLarge, color = NineColors.PrimaryText
+                )
+                Text(e.summary, style = MaterialTheme.typography.bodySmall, color = NineColors.SecondaryText, maxLines = 3)
+                Text(fmt.format(java.util.Date(e.time)), style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText)
+            }
+        }
+    }
+}

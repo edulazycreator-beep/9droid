@@ -29,6 +29,15 @@ fun AgentBrainRows() {
     val groups by container.providerRepository.groups.collectAsState(initial = emptyList())
     var pick by remember { mutableStateOf(false) }
 
+    var guestDialog by remember { mutableStateOf(false) }
+    if (guestDialog) GuestPinDialog(enable = true, onDismiss = { guestDialog = false })
+    com.ninedroid.app.ui.components.ListRow(
+        title = "Mode tamu / anak",
+        subtitle = "Kunci 9droid ke Chat saja dengan tool aman & biaya kecil — untuk dipinjamkan. Keluar dengan PIN.",
+        onClick = { guestDialog = true },
+        horizontalPadding = 18.dp
+    )
+    Divider(inset = 18.dp)
     com.ninedroid.app.ui.components.SwitchRow(
         "Pilih agent otomatis",
         "Chat baru dengan Asisten dialihkan ke agent spesialis yang cocok (Android, Web, Gambar, Riset, Kode)",

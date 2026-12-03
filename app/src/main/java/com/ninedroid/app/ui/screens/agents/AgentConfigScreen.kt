@@ -138,6 +138,12 @@ fun AgentConfigScreen(
 ) {
     var editor by remember { mutableStateOf<AgentEditor?>(null) }
     var pickTemplate by remember { mutableStateOf(false) }
+    var catalog by remember { mutableStateOf(false) }
+    val uriHandler = LocalUriHandler.current
+    val appContainer = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container
+    val githubHeader by androidx.compose.runtime.produceState<String?>(null) {
+        value = runCatching { appContainer.gitHubApi.token() }.getOrNull()?.let { "Authorization: Bearer $it" }
+    }
     var showIntegrations by remember { mutableStateOf(false) }
 
     Box(
@@ -213,6 +219,7 @@ fun AgentConfigScreen(
 
             item {
                 SectionHeader("Server MCP", Modifier.padding(top = 28.dp)) {
+                    GhostButton("Katalog", onClick = { catalog = true }, icon = NineIcons.Sparkle, color = NineColors.SecondaryText)
                     GhostButton("Tambah", onClick = { editor = AgentEditor.Mcp(null) }, icon = NineIcons.Plus, color = NineColors.TertiaryText)
                 }
             }
@@ -252,6 +259,21 @@ fun AgentConfigScreen(
             }
         }
         SoftSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+    }
+
+    if (catalog) {
+        McpCatalog(
+            installed = state.mcpServers.map { it.url.trimEnd('/') }.toSet(),
+            onPick = { e ->
+                catalog = false
+                when (e.auth) {
+                    "oauth" -> actions.onLoginOAuth(null, e.name, e.url, "") { u -> runCatching { uriHandler.openUri(u) } }
+                    "github" -> actions.onSaveMcp(null, e.name, e.url, githubHeader ?: "")
+                    else -> actions.onSaveMcp(null, e.name, e.url, "")
+                }
+            },
+            onDismiss = { catalog = false }
+        )
     }
 
     if (pickTemplate) {
@@ -917,6 +939,48 @@ private fun CustomToolPreview() {
         CustomToolForm(
             existing = PreviewData.customTools.first(),
             onDismiss = {}, onSave = { _, _, _, _, _, _, _ -> }, onDelete = {}
+        )
+    }
+}
+
+
+private data class McpEntry(val emoji: String, val name: String, val desc: String, val url: String, val auth: String)
+
+/** Server MCP populer: sekali ketuk tersambung (login OAuth dibuka otomatis bila perlu). */
+private val MCP_CATALOG = listOf(
+    McpEntry("📚", "Context7", "Dokumentasi library & framework terbaru untuk coding", "https://mcp.context7.com/mcp", "none"),
+    McpEntry("🧭", "DeepWiki", "Tanya-jawab tentang repo GitHub publik mana pun", "https://mcp.deepwiki.com/mcp", "none"),
+    McpEntry("☁️", "Cloudflare Docs", "Dokumentasi Cloudflare (Tunnel, DNS, Workers)", "https://docs.mcp.cloudflare.com/mcp", "none"),
+    McpEntry("🐙", "GitHub", "Issue, PR, repo & Actions (memakai token GitHub di 9droid)", "https://api.githubcopilot.com/mcp/", "github"),
+    McpEntry("📝", "Notion", "Baca & tulis halaman/database Notion (login)", "https://mcp.notion.com/mcp", "oauth"),
+    McpEntry("📐", "Linear", "Kelola issue & proyek Linear (login)", "https://mcp.linear.app/mcp", "oauth"),
+    McpEntry("🐞", "Sentry", "Lihat error & crash aplikasi dari Sentry (login)", "https://mcp.sentry.dev/mcp", "oauth"),
+    McpEntry("🎨", "Canva", "Buat & ubah desain Canva (login)", "https://mcp.canva.com/mcp", "oauth"),
+    McpEntry("💳", "Stripe", "Pembayaran, pelanggan & tagihan Stripe (login)", "https://mcp.stripe.com", "oauth"),
+    McpEntry("🤗", "Hugging Face", "Cari model, dataset & Spaces (login)", "https://huggingface.co/mcp", "oauth")
+)
+
+@Composable
+private fun McpCatalog(installed: Set<String>, onPick: (McpEntry) -> Unit, onDismiss: () -> Unit) {
+    Sheet(title = "Katalog MCP", subtitle = "Sekali ketuk tersambung. Yang butuh login akan membuka halaman masuk.", onDismiss = onDismiss) {
+        MCP_CATALOG.forEach { e ->
+            val done = e.url.trimEnd('/') in installed
+            ListRow(
+                title = e.name,
+                subtitle = e.desc + if (done) " · sudah tersambung" else "",
+                leading = {
+                    Box(Modifier.size(40.dp).background(NineColors.Surface, Radius.Pill), contentAlignment = Alignment.Center) {
+                        Text(e.emoji, style = MaterialTheme.typography.titleMedium)
+                    }
+                },
+                trailing = { if (!done) Icon(NineIcons.Plus, null, tint = NineColors.FaintText, modifier = Modifier.size(16.dp)) },
+                onClick = { if (!done) onPick(e) },
+                horizontalPadding = 0.dp
+            )
+        }
+        Text(
+            "Google Drive & Gmail belum punya server MCP resmi yang bisa dipakai langsung; tambahkan server lain lewat Tambah.",
+            style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
         )
     }
 }

@@ -10,6 +10,7 @@ class NineDroidApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.ninedroid.app.system.ActivityLog.init(filesDir)
         container = AppContainer(this)
         container.start()
     }

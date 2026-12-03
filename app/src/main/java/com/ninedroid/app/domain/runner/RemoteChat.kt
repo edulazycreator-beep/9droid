@@ -170,6 +170,16 @@ class RemoteChat(
     suspend fun finalize(runId: String, run: JsonObject): Boolean = mutex.withLock {
         val sessionId = prefs.getString("r_$runId", null) ?: return false
         val status = run.str("status")
+        // Log aktivitas: langkah VPS yang mengubah sesuatu.
+        runCatching {
+            steps(run).filter { it.type == com.ninedroid.app.domain.agent.StepType.TOOL_CALL && it.title in com.ninedroid.app.system.ActivityLog.VPS_WRITE }
+                .forEach { st ->
+                    com.ninedroid.app.system.ActivityLog.record(
+                        "VPS", st.title, (st.input ?: "").replace(Regex("\\s+"), " ").take(300),
+                        st.status != com.ninedroid.app.domain.agent.StepStatus.ERROR, sessionId
+                    )
+                }
+        }
         val atts = mutableListOf<Attachment>()
         // Gambar hasil generate_image di VPS.
         for (im in run.objs("images")) {

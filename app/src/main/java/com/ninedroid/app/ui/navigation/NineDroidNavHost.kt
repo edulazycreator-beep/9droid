@@ -130,7 +130,12 @@ private fun MainShell() {
         else -> TopLevelTab.entries.firstOrNull { it.route == route } ?: TopLevelTab.CHAT
     }
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val showBar = !imeVisible && route != Routes.KEY_POOL
+    val guest = container.settingsRepository.settings.collectAsState().value.guestMode
+    // Mode tamu: hanya Chat (tanpa Proyek, Agent, Pengaturan).
+    val showBar = !imeVisible && route != Routes.KEY_POOL && !guest
+    LaunchedEffect(guest, route) {
+        if (guest && route != null && route != Routes.CHAT) navController.navigateTab(Routes.CHAT)
+    }
 
     // Konten dari share sheet / tile / widget / notifikasi.
     LaunchedEffect(inbox) {

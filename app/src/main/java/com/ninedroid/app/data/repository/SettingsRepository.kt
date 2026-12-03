@@ -64,7 +64,10 @@ data class AppSettings(
     val learnMode: Boolean = false,
     /** Suara natural (edge-tts di VPS) untuk membacakan jawaban. */
     val naturalVoice: Boolean = true,
-    val voiceName: String = "id-ID-GadisNeural"
+    val voiceName: String = "id-ID-GadisNeural",
+    /** Mode tamu/anak: hanya Chat, tool terbatas, tanpa GitHub/VPS, batas biaya kecil. Keluar dengan PIN. */
+    val guestMode: Boolean = false,
+    val guestPin: String = ""
 )
 
 class SettingsRepository(context: Context) {
@@ -114,7 +117,9 @@ class SettingsRepository(context: Context) {
         autoAgent = prefs.getBoolean(K_AUTO_AGENT, true),
         learnMode = prefs.getBoolean(K_LEARN, false),
         naturalVoice = prefs.getBoolean(K_NATURAL, true),
-        voiceName = prefs.getString(K_VOICE_NAME, "id-ID-GadisNeural") ?: "id-ID-GadisNeural"
+        voiceName = prefs.getString(K_VOICE_NAME, "id-ID-GadisNeural") ?: "id-ID-GadisNeural",
+        guestMode = prefs.getBoolean(K_GUEST, false),
+        guestPin = prefs.getString(K_GUEST_PIN, "") ?: ""
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -158,6 +163,8 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_LEARN, next.learnMode)
             .putBoolean(K_NATURAL, next.naturalVoice)
             .putString(K_VOICE_NAME, next.voiceName)
+            .putBoolean(K_GUEST, next.guestMode)
+            .putString(K_GUEST_PIN, next.guestPin)
             .apply()
         _settings.value = next
     }
@@ -201,5 +208,7 @@ class SettingsRepository(context: Context) {
         private const val K_LEARN = "learn_mode"
         private const val K_NATURAL = "natural_voice"
         private const val K_VOICE_NAME = "voice_name"
+        private const val K_GUEST = "guest_mode"
+        private const val K_GUEST_PIN = "guest_pin"
     }
 }

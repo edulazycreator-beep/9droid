@@ -128,7 +128,18 @@ class ResolvedTools(val tools: Map<String, AgentTool>) {
                 }
             }
             val depth = (coroutineContext[AgentRunContext]?.depth ?: 0) + 1
-            val out = withContext(AgentRunContext(policy.approver, depth)) { tool.execute(args) }
+            val out = try {
+                withContext(AgentRunContext(policy.approver, depth)) { tool.execute(args) }
+            } catch (e: Exception) {
+                if (risk.needsConfirm && e !is CancellationException) {
+                    com.ninedroid.app.system.ActivityLog.record("HP", tool.name, risk.summary.ifBlank { tool.displayName } + " — gagal: ${e.message}", false)
+                }
+                throw e
+            }
+            // Tindakan penting dicatat di Log aktivitas agent.
+            if (risk.needsConfirm) {
+                com.ninedroid.app.system.ActivityLog.record("HP", tool.name, risk.summary.ifBlank { tool.displayName }, true)
+            }
             ToolExecResult(ToolLimits.clip(out), false, System.currentTimeMillis() - started)
         } catch (e: CancellationException) {
             throw e

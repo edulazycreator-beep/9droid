@@ -492,7 +492,20 @@ private fun ChatTopBar(
                 }
             }
         }
-        if (showMore) IconCircleButton(NineIcons.More, "Opsi", onMore)
+        val guestRepo = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container.settingsRepository
+        if (guestRepo.settings.collectAsState().value.guestMode) {
+            var exitGuest by remember { mutableStateOf(false) }
+            if (exitGuest) com.ninedroid.app.ui.screens.settings.GuestPinDialog(enable = false, onDismiss = { exitGuest = false })
+            Text(
+                "Tamu",
+                style = MaterialTheme.typography.labelMedium,
+                color = NineColors.SecondaryText,
+                modifier = Modifier
+                    .background(NineColors.Surface, Radius.Pill)
+                    .pressable { exitGuest = true }
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            )
+        } else if (showMore) IconCircleButton(NineIcons.More, "Opsi", onMore)
         IconCircleButton(NineIcons.Plus, "Chat baru", onNewChat)
     }
 }
