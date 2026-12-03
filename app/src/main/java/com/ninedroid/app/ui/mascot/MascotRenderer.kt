@@ -10,6 +10,8 @@ import com.google.android.filament.Engine
 import com.google.android.filament.EntityManager
 import com.google.android.filament.Filament
 import com.google.android.filament.IndirectLight
+import com.google.android.filament.ToneMapper
+import com.google.android.filament.ColorGrading
 import com.google.android.filament.LightManager
 import com.google.android.filament.Renderer
 import com.google.android.filament.Scene
@@ -36,6 +38,38 @@ import kotlin.math.sin
  * lalu menganimasikan bagian-bagiannya: memantul, miring, antena bergoyang, LED berdenyut,
  * berkedip, ganti ekspresi, melompat, air mata, pipi merona.
  */
+/**
+ * Satu Engine Filament + material bersama untuk semua maskot di layar (splash, chat, panggilan),
+ * dengan hitungan pemakai — dibuat saat maskot pertama muncul, dihapus saat maskot terakhir hilang.
+ */
+private object SharedMascotEngine {
+    private var users = 0
+    private var engine: Engine? = null
+    private var materials: UbershaderProvider? = null
+    private var loader: AssetLoader? = null
+
+    fun acquire(): Triple<Engine, UbershaderProvider, AssetLoader> {
+        if (engine == null) {
+            val e = Engine.create()
+            val m = UbershaderProvider(e)
+            engine = e; materials = m; loader = AssetLoader(e, m, EntityManager.get())
+        }
+        users++
+        return Triple(engine!!, materials!!, loader!!)
+    }
+
+    fun release() {
+        users = (users - 1).coerceAtLeast(0)
+        if (users > 0) return
+        val e = engine ?: return
+        loader?.destroy()
+        materials?.destroyMaterials(); materials?.destroy()
+        e.flushAndWait()
+        e.destroy()
+        engine = null; materials = null; loader = null
+    }
+}
+
 class MascotRenderer(context: Context, textureView: TextureView) : Choreographer.FrameCallback {
 
     companion object {
@@ -45,7 +79,8 @@ class MascotRenderer(context: Context, textureView: TextureView) : Choreographer
         private const val EYE_Y = -0.0725f
     }
 
-    private val engine: Engine = Engine.create()
+    private val shared = SharedMascotEngine.acquire()
+    private val engine: Engine = shared.first
     private val renderer: Renderer = engine.createRenderer()
     private val scene: Scene = engine.createScene()
     private val view: View = engine.createView()
@@ -53,8 +88,9 @@ class MascotRenderer(context: Context, textureView: TextureView) : Choreographer
     private val camera: Camera = engine.createCamera(cameraEntity)
     private val lights = IntArray(2) { EntityManager.get().create() }
     private val indirect: IndirectLight
-    private val materials = UbershaderProvider(engine)
-    private val assetLoader = AssetLoader(engine, materials, EntityManager.get())
+    private val assetLoader = shared.third
+    private val colorGrading: ColorGrading = ColorGrading.Builder().toneMapper(ToneMapper.Linear()).build(engine)
+    private var frameNo = 0L
     private val resourceLoader = ResourceLoader(engine)
     private val asset: FilamentAsset
     private val uiHelper = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK)
@@ -100,19 +136,21 @@ class MascotRenderer(context: Context, textureView: TextureView) : Choreographer
         view.scene = scene
         view.camera = camera
         view.blendMode = View.BlendMode.TRANSLUCENT
+        // Tanpa pemetaan nada ACES bawaan (membuat warna pudar/keabu-abuan): warna model tampil apa adanya.
+        view.colorGrading = colorGrading
         view.antiAliasing = View.AntiAliasing.FXAA
         view.multiSampleAntiAliasingOptions = view.multiSampleAntiAliasingOptions.apply { enabled = true; sampleCount = 4 }
         renderer.clearOptions = renderer.clearOptions.apply { clear = true; clearColor = floatArrayOf(0f, 0f, 0f, 0f) }
         camera.lookAt(0.0, 0.42, 6.6, 0.0, 0.36, 0.0, 0.0, 1.0, 0.0)
 
         LightManager.Builder(LightManager.Type.DIRECTIONAL)
-            .color(1f, 0.97f, 0.94f).intensity(105_000f).direction(0.35f, -0.55f, -1f).castShadows(false)
+            .color(1f, 0.97f, 0.94f).intensity(70_000f).direction(0.35f, -0.55f, -1f).castShadows(false)
             .build(engine, lights[0])
         LightManager.Builder(LightManager.Type.DIRECTIONAL)
-            .color(0.85f, 0.9f, 1f).intensity(38_000f).direction(-0.8f, 0.1f, -0.5f).castShadows(false)
+            .color(0.85f, 0.9f, 1f).intensity(25_000f).direction(-0.8f, 0.1f, -0.5f).castShadows(false)
             .build(engine, lights[1])
         lights.forEach { scene.addEntity(it) }
-        indirect = IndirectLight.Builder().irradiance(1, floatArrayOf(1f, 1f, 1f)).intensity(28_000f).build(engine)
+        indirect = IndirectLight.Builder().irradiance(1, floatArrayOf(1f, 1f, 1f)).intensity(20_000f).build(engine)
         scene.indirectLight = indirect
 
         val bytes = context.assets.open("mascot/droid.glb").use { it.readBytes() }
@@ -187,6 +225,11 @@ class MascotRenderer(context: Context, textureView: TextureView) : Choreographer
     override fun doFrame(frameTimeNanos: Long) {
         if (!running || destroyed) return
         choreographer.postFrameCallback(this)
+        // Hemat baterai: saat maskot diam, gambar ±30 fps (±15 fps bila gerak dikurangi).
+        frameNo++
+        val busy = talking || listening || override != null || jumpsLeft > 0 || shake > 0.01f ||
+            abs(vLift) > 0.02f || abs(vSquash) > 0.02f || abs(vAntenna) > 0.02f
+        if (!busy && frameNo % (if (reduceMotion) 4 else 2) != 0L) return
         val dt = if (lastNanos == 0L) 1f / 60 else min((frameTimeNanos - lastNanos) / 1e9f, 0.05f)
         lastNanos = frameTimeNanos
         update(if (reduceMotion) 0f else dt)
@@ -312,17 +355,16 @@ class MascotRenderer(context: Context, textureView: TextureView) : Choreographer
         swapChain?.let { engine.destroySwapChain(it) }
         swapChain = null
         resourceLoader.destroy()
+        scene.removeEntities(asset.entities)
         assetLoader.destroyAsset(asset)
-        materials.destroyMaterials()
-        materials.destroy()
-        assetLoader.destroy()
         lights.forEach { engine.destroyEntity(it); EntityManager.get().destroy(it) }
         engine.destroyIndirectLight(indirect)
         engine.destroyRenderer(renderer)
         engine.destroyView(view)
+        engine.destroyColorGrading(colorGrading)
         engine.destroyScene(scene)
         engine.destroyCameraComponent(cameraEntity)
         EntityManager.get().destroy(cameraEntity)
-        engine.destroy()
+        SharedMascotEngine.release()
     }
 }

@@ -85,7 +85,13 @@ data class AppSettings(
     /** Mode panggilan: pengguna bisa memotong saat 9droid bicara. */
     val bargeIn: Boolean = true,
     /** Kamus kata khusus untuk pengenal suara (nama proyek, merek, istilah). */
-    val sttVocab: String = ""
+    val sttVocab: String = "",
+    /** Intro maskot saat aplikasi dibuka (maksimal sekali sehari). */
+    val mascotIntro: Boolean = true,
+    /** Utamakan penyedia/API key yang paling cepat menjawab (diukur otomatis). */
+    val preferFast: Boolean = false,
+    /** Pertanyaan ringan dijawab lewat jalur cepat: tanpa tool & konteks berat. */
+    val fastPath: Boolean = true
 )
 
 class SettingsRepository(context: Context) {
@@ -146,7 +152,10 @@ class SettingsRepository(context: Context) {
         reduceMotion = prefs.getBoolean(K_REDUCE_MOTION, false),
         mascotInChat = prefs.getBoolean(K_MASCOT_CHAT, true),
         bargeIn = prefs.getBoolean(K_BARGE_IN, true),
-        sttVocab = prefs.getString(K_STT_VOCAB, "") ?: ""
+        sttVocab = prefs.getString(K_STT_VOCAB, "") ?: "",
+        mascotIntro = prefs.getBoolean(K_MASCOT_INTRO, true),
+        preferFast = prefs.getBoolean(K_PREFER_FAST, false),
+        fastPath = prefs.getBoolean(K_FAST_PATH, true)
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -201,6 +210,9 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_MASCOT_CHAT, next.mascotInChat)
             .putBoolean(K_BARGE_IN, next.bargeIn)
             .putString(K_STT_VOCAB, next.sttVocab)
+            .putBoolean(K_MASCOT_INTRO, next.mascotIntro)
+            .putBoolean(K_PREFER_FAST, next.preferFast)
+            .putBoolean(K_FAST_PATH, next.fastPath)
             .apply()
         _settings.value = next
     }
@@ -255,5 +267,8 @@ class SettingsRepository(context: Context) {
         private const val K_MASCOT_CHAT = "mascot_in_chat"
         private const val K_BARGE_IN = "barge_in"
         private const val K_STT_VOCAB = "stt_vocab"
+        private const val K_MASCOT_INTRO = "mascot_intro"
+        private const val K_PREFER_FAST = "prefer_fast"
+        private const val K_FAST_PATH = "fast_path"
     }
 }

@@ -135,6 +135,7 @@ fun VoiceProfileRows() {
                 "kloning suara ${if (st.bool("clone")) "✓" else "menyiapkan…"} · jalankan 9runner update bila belum",
             style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
         )
+        var playing by remember { mutableStateOf<String?>(null) }
         val profiles = st?.objs("profiles").orEmpty()
         val options = listOf("id-ID-GadisNeural" to "Gadis (wanita)", "id-ID-ArdiNeural" to "Ardi (pria)") +
             profiles.map { "clone:${it.str("name")}" to "🎙 ${it.str("label")} (${it.str("seconds")?.substringBefore('.')} dtk)" }
@@ -143,6 +144,27 @@ fun VoiceProfileRows() {
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(if (s.voiceName == id) "●" else "○", color = if (s.voiceName == id) NineColors.PrimaryText else NineColors.FaintText)
                 Text("  $label", style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText, modifier = Modifier.weight(1f))
+                // Dengar contoh: uji suara (termasuk hasil kloning) sebelum dipakai di panggilan.
+                GhostButton(if (playing == id) "…" else "Dengar", icon = NineIcons.Speaker, color = NineColors.TertiaryText, onClick = {
+                    if (playing != null) return@GhostButton
+                    playing = id
+                    scope.launch {
+                        val audio = runCatching {
+                            c.runnerApi.ttsAudio("Halo! Ini contoh suara 9droid. Apakah terdengar jelas dan natural?", id)
+                        }.getOrNull()
+                        if (audio == null) { msg = "Gagal membuat contoh suara — cek status di atas."; playing = null; return@launch }
+                        val f = java.io.File(context.cacheDir, "voice-test." + if (audio.second.contains("wav")) "wav" else "mp3")
+                        f.writeBytes(audio.first)
+                        runCatching {
+                            android.media.MediaPlayer().apply {
+                                setDataSource(f.absolutePath)
+                                setOnCompletionListener { it.release(); playing = null }
+                                setOnErrorListener { mp, _, _ -> mp.release(); playing = null; true }
+                                prepare(); start()
+                            }
+                        }.onFailure { playing = null; msg = "Tidak bisa memutar contoh: ${it.message}" }
+                    }
+                })
                 if (id.startsWith("clone:")) GhostButton("Hapus", icon = NineIcons.Trash, color = NineColors.TertiaryText, onClick = {
                     scope.launch {
                         runCatching { c.runnerApi.rpc("DELETE", "/api/voice/profiles/${id.removePrefix("clone:")}") }

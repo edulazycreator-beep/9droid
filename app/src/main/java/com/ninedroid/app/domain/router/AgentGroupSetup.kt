@@ -73,10 +73,14 @@ class AgentGroupSetup(
 
     companion object {
         private val LIGHT = Regex("(?<![a-z])mini|nano|flash|haiku|lite|small|tiny|instant|turbo|(^|[^0-9])([1-9]|1[0-4])(\\.\\d)?b\\b|gemma|phi-")
-        private val HEAVY = Regex("opus|sonnet|claude-(3-7|4|5)|gpt-5(?!.*(mini|nano))|gpt-4\\.1(?!-mini|-nano)|\\bo[134](-pro)?\\b|gemini-(2\\.5|3)[^ ]*pro|" +
+        private val HEAVY = Regex("opus|sonnet|claude-(3-7|4|5)|gpt-5(?!.*(mini|nano))|gpt-4\\.1(?!-mini|-nano)|\\bo[134](-pro)?\\b|gemini-(2\\.5|[3-9]|[1-9]\\d)[^ ]*pro|" +
             "deepseek-(r1|reasoner|v3)|qwen3?-?(coder|max|235b)|kimi-k2|glm-4\\.[5-9]|grok-[34](?!.*mini)|devstral|codestral|mistral-large|llama-?4.*maverick|405b")
 
+        /** Gemini Flash generasi 3 ke atas (bukan lite) sudah setara model umum yang kuat — bukan model ringan. */
+        private val MODERN_FLASH = Regex("gemini-([3-9]|[1-9]\\d)(\\.\\d+)?-flash(?!-lite|-8b)")
+
         fun tierOf(model: String): Tier = when {
+            MODERN_FLASH.containsMatchIn(model) -> Tier.GENERAL
             HEAVY.containsMatchIn(model) && !LIGHT.containsMatchIn(model) -> Tier.HEAVY
             LIGHT.containsMatchIn(model) -> Tier.LIGHT
             else -> Tier.GENERAL

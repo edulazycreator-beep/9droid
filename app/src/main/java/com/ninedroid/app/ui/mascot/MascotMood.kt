@@ -30,7 +30,8 @@ enum class MascotMood(val eyes: String, val label: String) {
                 s.active -> {
                     val running = s.steps.lastOrNull { it.status == StepStatus.RUNNING }
                     when {
-                        s.steps.any { it.title.contains("Pengaman putaran", true) || it.title.contains("berputar", true) } -> DIZZY
+                        // Pusing hanya sesaat setelah pengaman putaran aktif (langkah terbaru), bukan sepanjang tugas.
+                        s.steps.takeLast(2).any { it.title.contains("Pengaman putaran", true) } -> DIZZY
                         running?.type == StepType.TOOL_CALL -> WORKING
                         else -> THINKING
                     }

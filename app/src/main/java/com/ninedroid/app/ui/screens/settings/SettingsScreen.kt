@@ -255,6 +255,8 @@ fun SettingsScreen(
                         }
                     )
                 }
+                Divider(inset = 18.dp)
+                SpeedRows()
             }
 
             SectionHeader("Integrasi", Modifier.padding(top = 28.dp).then(anchor("Integrasi")))

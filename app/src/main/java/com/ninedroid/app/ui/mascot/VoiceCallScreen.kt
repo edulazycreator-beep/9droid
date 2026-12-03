@@ -1,6 +1,10 @@
 package com.ninedroid.app.ui.mascot
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -44,11 +48,14 @@ import com.ninedroid.app.ui.theme.NineIcons
  * Layar panggilan suara dengan maskot 3D besar: dengar → kenali → agent menjawab → dibacakan per kalimat,
  * bisa dipotong kapan saja, lalu mendengar lagi tanpa disentuh.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VoiceCallScreen(
     state: ChatUiState,
     onSend: (text: String, interrupt: Boolean) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onAnswer: (String?) -> Unit = {},
+    onApproval: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val c = (context.applicationContext as NineDroidApplication).container
@@ -60,9 +67,16 @@ fun VoiceCallScreen(
             naturalVoice = { c.settingsRepository.current.naturalVoice },
             bargeIn = { c.settingsRepository.current.bargeIn },
             vocab = { c.settingsRepository.current.sttVocab.split(',').map { it.trim() }.filter { it.isNotEmpty() } },
-            onUserText = onSend
+            onUserText = onSend,
+            onAnswer = { onAnswer(it) },
+            onApproval = onApproval
         )
     }
+    // Pertanyaan & permintaan izin agent dibacakan; jawabannya lewat suara (atau tombol di bawah).
+    val pendingQ = state.question?.question
+    val pendingA = state.approval?.request
+    LaunchedEffect(pendingQ) { if (pendingQ != null) call.askQuestion(pendingQ.question, pendingQ.options) else if (pendingA == null) call.clearAsk() }
+    LaunchedEffect(pendingA) { if (pendingA != null) call.askApproval(pendingA.summary) else if (pendingQ == null) call.clearAsk() }
     DisposableEffect(Unit) {
         c.tts.stop()
         call.start()
@@ -135,6 +149,29 @@ fun VoiceCallScreen(
                 cs.sentence, style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText,
                 textAlign = TextAlign.Center, maxLines = 4, modifier = Modifier.padding(top = 8.dp)
             )
+            if (pendingQ != null) {
+                Text(pendingQ.question, style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText,
+                    textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp))
+                FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pendingQ.options.take(6).forEachIndexed { i, o ->
+                        Text("${i + 1}. $o", style = MaterialTheme.typography.labelMedium, color = NineColors.PrimaryText,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(NineColors.Elevated)
+                                .clickable { call.clearAsk(); onAnswer(o) }.padding(horizontal = 12.dp, vertical = 7.dp))
+                    }
+                }
+            }
+            if (pendingA != null) {
+                Text("Izin: ${pendingA.summary}", style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText,
+                    textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp))
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf("Boleh" to true, "Jangan" to false).forEach { (label, ok) ->
+                        Text(label, style = MaterialTheme.typography.labelLarge, color = NineColors.PrimaryText,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(NineColors.Elevated)
+                                .clickable { call.clearAsk(); onApproval(ok) }.padding(horizontal = 18.dp, vertical = 8.dp))
+                    }
+                }
+            }
             cs.error?.takeIf { cs.phase != VoiceCall.Phase.ERROR }?.let {
                 Text(it, style = MaterialTheme.typography.labelSmall, color = NineColors.StatusError, textAlign = TextAlign.Center)
             }

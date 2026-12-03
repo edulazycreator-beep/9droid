@@ -2,6 +2,7 @@ package com.ninedroid.app.ui.mascot
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
@@ -32,7 +33,7 @@ import kotlinx.coroutines.delay
 
 /** Maskot kecil di pojok chat: ekspresinya mengikuti kerja agent. */
 @Composable
-fun ChatMascot(state: ChatUiState, modifier: Modifier = Modifier) {
+fun ChatMascot(state: ChatUiState, modifier: Modifier = Modifier, hidden: Boolean = false) {
     val c = (LocalContext.current.applicationContext as NineDroidApplication).container
     val s by c.settingsRepository.settings.collectAsState()
     if (!s.mascotInChat || (state.messages.isEmpty() && !state.streaming.active)) return
@@ -46,7 +47,8 @@ fun ChatMascot(state: ChatUiState, modifier: Modifier = Modifier) {
         }
     }
     val mood = MascotMood.from(state, offline = s.offlineOnly && c.offlineLlm.ready, justFinished = justFinished)
-    Column(modifier.padding(end = 10.dp, bottom = 6.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    val alpha by androidx.compose.animation.core.animateFloatAsState(if (hidden) 0f else 1f, tween(200), label = "mascotHide")
+    Column(modifier.padding(end = 10.dp, bottom = 6.dp).graphicsLayer { this.alpha = alpha }, horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         AnimatedVisibility(mood != MascotMood.HAPPY, enter = scaleIn(tween(160)), exit = fadeOut()) {
             Text(
                 when (mood) {
@@ -73,8 +75,16 @@ fun ChatMascot(state: ChatUiState, modifier: Modifier = Modifier) {
 @Composable
 fun MascotIntro() {
     val c = (LocalContext.current.applicationContext as NineDroidApplication).container
+    val context = LocalContext.current
     val s = remember { c.settingsRepository.current }
-    var show by remember { mutableStateOf(!s.reduceMotion) }
+    // Sekali sehari saja (bukan tiap aplikasi dibuka), dan bisa dimatikan di Pengaturan → Maskot.
+    var show by remember {
+        val prefs = context.getSharedPreferences("mascot", android.content.Context.MODE_PRIVATE)
+        val today = java.time.LocalDate.now().toString()
+        val ok = s.mascotIntro && !s.reduceMotion && prefs.getString("intro_day", "") != today
+        if (ok) prefs.edit().putString("intro_day", today).apply()
+        mutableStateOf(ok)
+    }
     var mood by remember { mutableStateOf(MascotMood.SLEEP) }
     LaunchedEffect(Unit) {
         if (!show) return@LaunchedEffect

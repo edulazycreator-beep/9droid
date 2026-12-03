@@ -52,6 +52,28 @@ object TaskClassifier {
     }
 }
 
+/**
+ * Jalur cepat: sapaan, ucapan terima kasih, dan pertanyaan pengetahuan ringan ("apa itu…", "kenapa…") dijawab
+ * langsung tanpa tool & konteks berat — jauh lebih cepat. Sengaja konservatif: apa pun yang bisa butuh tool,
+ * data terbaru, atau melanjutkan pekerjaan TIDAK lewat jalur cepat.
+ */
+object FastPath {
+    private val greet = Regex("(?i)^\\s*(hai|halo|hallo|hi|hello|hey|assalamu'?alaikum|selamat (pagi|siang|sore|malam)|pagi|terima ?kasih|makasih|thanks|thank you|thx)\\b")
+    private val explain = Regex("(?i)^\\s*(apa (itu|arti|artinya|maksud|bedanya|perbedaan)|arti(nya)? |jelaskan|kenapa|mengapa|bagaimana cara kerja|gimana cara kerja|apa yang dimaksud|definisi)\\b")
+    private val action = Regex("(?i)\\b(buat|bikin|buatkan|tulis|tuliskan|ubah|ganti|edit|hapus|perbaiki|jalankan|install|pasang|deploy|build|cari|carikan|search|cek|periksa|lihat|buka|kirim|unduh|download|upload|commit|push|jadwal\\w*|ingat|simpan|file|folder|repo|github|vps|website|aplikasi|app|apk|gambar|foto|kode|code|script|terbaru|hari ini|sekarang|saat ini|berita|harga|cuaca|kurs|lanjut\\w*|teruskan|gagal|error|ini|itu tadi|tadi|di atas)\\b")
+
+    fun isSimple(input: String, hasAttachments: Boolean, lastAssistant: String? = null): Boolean {
+        if (hasAttachments) return false
+        // Abaikan arahan mode yang ditempel otomatis (mis. [MODE PANGGILAN SUARA]) — yang dinilai ucapan pengguna saja.
+        val t = input.substringBefore("\n\n[").trim()
+        if (t.isEmpty() || t.length > 160 || t.lines().size > 2 || t.contains("```") || t.contains("://")) return false
+        // Agent baru saja bertanya → jawaban pengguna melanjutkan pekerjaan, bukan obrolan ringan.
+        if (lastAssistant?.trimEnd()?.endsWith("?") == true) return false
+        if (greet.containsMatchIn(t) && t.length <= 40) return true
+        return explain.containsMatchIn(t) && !action.containsMatchIn(t) && TaskClassifier.isLight(t, false)
+    }
+}
+
 /** Meringkas pesan-pesan lama agar konteks tetap ringkas. */
 class ConversationSummarizer(private val router: ApiRouterEngine) {
 

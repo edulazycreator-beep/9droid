@@ -108,6 +108,11 @@ class RemoteChat(
             "auto_rounds" to s.autoContinueRounds,
             "budget_usd" to s.budgetPerReplyUsd,
             "deep_think" to deepThink,
+            // Jalur cepat (pertanyaan ringan tanpa tool) & utamakan penyedia tercepat.
+            "fast" to (!deepThink && !resume && s.fastPath && com.ninedroid.app.domain.agent.FastPath.isSimple(
+                input, false, history.lastOrNull { it.role == MessageRole.ASSISTANT && !it.isError }?.content
+            )),
+            "prefer_fast" to s.preferFast,
             "memory_enabled" to s.memoryEnabled,
             "skills" to skills.all().map { mapOf("name" to it.name, "instructions" to it.instructions) },
             "mcp_servers" to withContext(Dispatchers.IO) { runCatching { mcpServersFor(agent) }.getOrDefault(emptyList()) },

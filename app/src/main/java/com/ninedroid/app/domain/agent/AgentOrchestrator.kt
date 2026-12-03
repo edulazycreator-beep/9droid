@@ -177,15 +177,20 @@ class AgentOrchestrator(
         // Mode tamu: hanya tool aman (tanpa GitHub, VPS, telepon, HTTP bebas).
         val guest = settings.current.guestMode
         val resolved = tools.resolve((profile.toolList() + extras).distinct().let { l -> if (guest) l.filter { it in GUEST_TOOLS } else l })
-        val toolSpecs = resolved.specs()
+        val allToolSpecs = resolved.specs()
         val policy = ToolPolicy(profile.domainList(), profile.confirmRiskyTools, approver?.let { SerialApprover(it) })
         // Model sesuai tugas: obrolan/teks pendek → model ringan (agent, atau "Model ringan" global).
         val lightGroup = profile.lightRouterGroupId ?: settings.current.utilityGroupId
         val useLight = topLevel && lightGroup != null && lightGroup != profile.routerGroupId &&
             TaskClassifier.isLight(userInput, userAttachments.isNotEmpty())
         val groupId = if (useLight) lightGroup else profile.routerGroupId
+        // Jalur cepat: pertanyaan ringan dijawab tanpa tool & instruksi kerja yang panjang.
+        val fast = topLevel && !deepThink && settings.current.fastPath && FastPath.isSimple(
+            userInput, userAttachments.isNotEmpty(), history.lastOrNull { it.role == MessageRole.ASSISTANT && !it.isError }?.content
+        )
+        val toolSpecs = if (fast) emptyList() else allToolSpecs
         // Berpikir dalam otomatis hanya untuk tugas besar (buat aplikasi, debug, dsb.); pertanyaan biasa dijawab cepat.
-        val effectiveDeep = deepThink || (topLevel && !useLight && TaskClassifier.isHeavy(userInput))
+        val effectiveDeep = !fast && (deepThink || (topLevel && !useLight && TaskClassifier.isHeavy(userInput)))
         // Pekerjaan latar (ringkasan) memakai model ringan bila ada, dengan grup agent sebagai cadangan.
         val utilityGroups = listOfNotNull(profile.lightRouterGroupId, settings.current.utilityGroupId, groupId).distinct()
             .ifEmpty { listOf<String?>(null) }
@@ -196,7 +201,8 @@ class AgentOrchestrator(
             "\n\nDokumen pengetahuan milikmu: " + knowledgeDocs.joinToString { "\"${it.name}\" (${it.pages} hal.)" } +
                 ". Untuk pertanyaan yang berkaitan, cari dulu dengan search_knowledge dan kutip sumbernya [nama, hal. N]."
         messages += LlmMessage.System(
-            buildSystemPrompt(profile, resolved.tools.keys.toList(), summary) + knowledgeNote +
+            if (fast) buildSystemPrompt(profile, emptyList(), summary) + claudeLikeNotes(emptySet(), false, sessionId, false) + timeNote()
+            else buildSystemPrompt(profile, resolved.tools.keys.toList(), summary) + knowledgeNote +
                 claudeLikeNotes(resolved.tools.keys, useMemory, sessionId, effectiveDeep) + timeNote()
         )
         val recent = history
@@ -217,7 +223,9 @@ class AgentOrchestrator(
                 MessageRole.SYSTEM -> Unit
             }
         }
-        messages += userMessage(userInput, userAttachments, includeBinary = true)
+        // Jam ditempel di pesan terakhir (bukan di instruksi sistem) supaya awalan prompt sama sepanjang hari → cache penyedia kena.
+        val clock = if (topLevel) "\n\n[Jam perangkat: " + SimpleDateFormat("HH.mm", Locale("id", "ID")).format(Date()) + "]" else ""
+        messages += userMessage(userInput + clock, userAttachments, includeBinary = true)
         val baseCount = messages.size
         // Sub-agent memakai wadah milik agent induk agar gambar tetap sampai ke pengguna.
         val inherited = coroutineContext[RunArtifacts]
@@ -237,6 +245,10 @@ class AgentOrchestrator(
         }
 
         val steps = mutableListOf<AgentStep>()
+        if (fast) {
+            steps += AgentStep(type = StepType.ROUTING, title = "⚡ Jalur cepat", output = "Pertanyaan ringan — dijawab langsung tanpa tool.", iteration = 0)
+            listener.onStepsChanged(steps.toList())
+        }
         var lastRoute: RouteInfo? = null
         var promptTokens = 0
         var completionTokens = 0
@@ -561,7 +573,7 @@ class AgentOrchestrator(
             // Deteksi putaran & batas percobaan: tool/error yang sama berulang → paksa ganti pendekatan.
             guard.record(calls, results)?.let { nudge ->
                 steps += AgentStep(
-                    type = StepType.ROUTING, title = "⚠️ Agent tersendat — diminta ganti pendekatan",
+                    type = StepType.ROUTING, title = "🌀 Pengaman putaran — agent tersendat, diminta ganti pendekatan",
                     output = nudge.reason, status = StepStatus.ERROR, iteration = iteration
                 )
                 listener.onStepsChanged(steps.toList())
@@ -715,9 +727,9 @@ class AgentOrchestrator(
             claudeLikeNotes(names, useMemory, sessionId, deepThink) + timeNote()
     }
 
-    /** Waktu di AKHIR prompt: awalan prompt tetap sama antar-permintaan sehingga bisa di-cache penyedia. */
+    /** Tanggal saja (berubah sekali sehari) supaya instruksi sistem stabil & bisa di-cache penyedia; jam ada di pesan terakhir. */
     private fun timeNote(): String =
-        "\n\nWaktu perangkat saat ini: " + SimpleDateFormat("EEEE, dd MMMM yyyy HH:mm", Locale("id", "ID")).format(Date()) + "."
+        "\n\nTanggal hari ini (perangkat): " + SimpleDateFormat("EEEE, dd MMMM yyyy", Locale("id", "ID")).format(Date()) + "."
 
     /** Gaya jawaban, mode berpikir, ingatan, skill, dan kanvas di chat ini. */
     private fun claudeLikeNotes(enabled: Set<String>, useMemory: Boolean, sessionId: String?, deepThink: Boolean): String = buildString {

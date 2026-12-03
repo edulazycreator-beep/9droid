@@ -72,7 +72,9 @@ class ApiRouterEngine(
     /** Dibaca tiap request: izinkan fallback lintas provider. */
     private val crossProviderFallback: () -> Boolean = { false },
     /** Grup cadangan (mis. "Umum"): dipinjam bila semua key di grup agent gagal/habis. */
-    private val fallbackGroupId: () -> String? = { null }
+    private val fallbackGroupId: () -> String? = { null },
+    /** "Utamakan yang tercepat": semua grup diurutkan menurut latensi terukur. */
+    private val preferFast: () -> Boolean = { false }
 ) {
     private val roundRobin = ConcurrentHashMap<String, AtomicInteger>()
 
@@ -121,7 +123,7 @@ class ApiRouterEngine(
         }
         val errored = usable.filter { it.status == KeyStatus.ERROR }
 
-        val strategy = group?.strategy ?: RoutingStrategy.PRIORITY
+        val strategy = if (preferFast()) RoutingStrategy.FASTEST else group?.strategy ?: RoutingStrategy.PRIORITY
         val ordered = when (strategy) {
             RoutingStrategy.PRIORITY -> healthy
             RoutingStrategy.ROUND_ROBIN -> {

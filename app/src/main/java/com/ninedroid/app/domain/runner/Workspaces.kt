@@ -32,7 +32,13 @@ object Workspaces {
         folderOf?.invoke(sessionId)?.let { (id, name) ->
             // Nama dikunci saat pertama dipakai, jadi ganti nama folder tidak memindahkan file.
             val key = "f_$id"
-            return p?.getString(key, null) ?: ("proj-" + slug(name)).also { p?.edit()?.putString(key, it)?.apply() }
+            p?.getString(key, null)?.let { return it }
+            // Dua folder bernama mirip ("Kasir" & "kasir!") tidak boleh berbagi workspace: beri akhiran -2, -3, …
+            val taken = p?.all?.filterKeys { it.startsWith("f_") }?.values?.filterIsInstance<String>()?.toSet().orEmpty()
+            val base = "proj-" + slug(name)
+            val ws = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base-$it" }.first { it !in taken }
+            p?.edit()?.putString(key, ws)?.apply()
+            return ws
         }
         repoOf?.invoke(sessionId)?.let { repo -> return "proj-" + slug(repo.substringAfter('/')) }
         return legacy(sessionId)

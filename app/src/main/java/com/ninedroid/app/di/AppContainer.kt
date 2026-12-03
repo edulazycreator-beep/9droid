@@ -150,7 +150,8 @@ class AppContainer(context: Context) {
             logs = routingLogRepository,
             cooldown = cooldownTracker,
             crossProviderFallback = { settingsRepository.current.crossProviderFallback },
-            fallbackGroupId = { settingsRepository.current.fallbackGroupId }
+            fallbackGroupId = { settingsRepository.current.fallbackGroupId },
+            preferFast = { settingsRepository.current.preferFast }
         ).also { it.alertSink = keyNotifier }
     }
 

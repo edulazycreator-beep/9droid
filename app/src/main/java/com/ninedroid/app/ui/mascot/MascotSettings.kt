@@ -71,6 +71,12 @@ fun MascotSettingsRows() {
     )
     Divider(inset = 18.dp)
     SwitchRow(
+        "Intro saat membuka aplikasi",
+        "Maskot menyapa sebentar saat aplikasi dibuka — maksimal sekali sehari.",
+        s.mascotIntro, { v -> repo.update { it.copy(mascotIntro = v) } }, horizontalPadding = 18.dp
+    )
+    Divider(inset = 18.dp)
+    SwitchRow(
         "Kurangi animasi",
         "Maskot diam (tanpa memantul & melompat) dan intro pembuka dilewati.",
         s.reduceMotion, { v -> repo.update { it.copy(reduceMotion = v) } }, horizontalPadding = 18.dp

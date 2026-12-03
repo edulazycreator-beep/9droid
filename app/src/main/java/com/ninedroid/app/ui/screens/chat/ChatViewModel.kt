@@ -27,6 +27,7 @@ import com.ninedroid.app.domain.attachments.AttachmentKind
 import com.ninedroid.app.domain.attachments.AttachmentJson
 import com.ninedroid.app.domain.router.RouteInfo
 import com.ninedroid.app.domain.runner.bool
+import com.ninedroid.app.domain.runner.rpc
 import com.ninedroid.app.domain.runner.arr
 import com.ninedroid.app.domain.runner.obj
 import com.ninedroid.app.domain.runner.str
@@ -530,7 +531,8 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
         if (voiceCall) text += "\n\n[MODE PANGGILAN SUARA] Jawabanmu dibacakan dengan suara. Gaya lisan yang hangat, singkat (1–4 kalimat " +
             "kecuali diminta detail), tanpa tabel/daftar panjang/markdown; kode atau hasil panjang tetap boleh ditulis tapi sebutkan " +
             "\"detailnya ada di chat\". Awali kalimat yang bermuatan emosi dengan SATU tanda: [senang] [semangat] [sedih] [serius] " +
-            "[bingung] [malu] [tenang] — tanda tidak dibacakan. Bila perlu bertanya, tanyakan langsung dalam kalimat (jangan pakai ask_user)."
+            "[bingung] [malu] [tenang] — tanda tidak dibacakan. Bila perlu bertanya, tetap pakai ask_user (pertanyaan & pilihannya " +
+            "dibacakan dan pengguna menjawab dengan suara): SATU pertanyaan per ronde, maksimal 4 pilihan pendek yang mudah diucapkan."
         if (!local.value.planFirst) return text
         local.update { it.copy(planFirst = false) } // sekali pakai
         return text + "\n\n[MODE RENCANA] Jangan jalankan tool yang MENGUBAH apa pun dulu (membaca, mencari, dan melihat file boleh). " +
@@ -821,6 +823,38 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             while (container.vpsTasks.hasPending()) {
                 delay(10_000)
                 runCatching { container.vpsTasks.sync() }
+            }
+        }
+    }
+
+    private var lastWarm = 0L
+
+    /**
+     * Pengguna mulai mengetik: buka koneksi (TCP+TLS) ke penyedia model lebih dulu — di VPS (dan siapkan container
+     * workspace) atau langsung dari HP — supaya saat pesan dikirim, kata pertama datang lebih cepat.
+     */
+    fun warmUp() {
+        val now = System.currentTimeMillis()
+        if (now - lastWarm < 45_000) return
+        lastWarm = now
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val agent = state.value.selectedAgent ?: agentRepo.getDefault() ?: return@runCatching
+                val eps = container.vpsTasks.endpoints(agent.routerGroupId, max = 3)
+                val sid = state.value.currentSession?.id
+                if (state.value.vpsActive && container.runnerApi.isConnected()) {
+                    container.runnerApi.rpc("POST", "/api/warm", mapOf(
+                        "endpoints" to eps.map { mapOf("base_url" to it["base_url"]) },
+                        "workspace" to sid?.let { com.ninedroid.app.domain.runner.Workspaces.forSession(it) }
+                    ))
+                } else {
+                    // Mode HP: koneksi yang dibuka di sini dipakai ulang oleh klien model (pool OkHttp yang sama).
+                    eps.mapNotNull { it["base_url"] as? String }.distinct().take(2).forEach { url ->
+                        runCatching {
+                            container.okHttpClient.newCall(okhttp3.Request.Builder().url(url).head().build()).execute().close()
+                        }
+                    }
+                }
             }
         }
     }

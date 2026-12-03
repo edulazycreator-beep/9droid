@@ -186,6 +186,8 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
     val state by viewModel.state.collectAsState()
     val inbox by container.sharedInbox.payload.collectAsState()
     var input by rememberSaveable { mutableStateOf("") }
+    // Mulai mengetik → panaskan koneksi ke model (jawaban pertama lebih cepat).
+    LaunchedEffect(input.isNotEmpty()) { if (input.isNotEmpty()) viewModel.warmUp() }
     var exportTarget by remember { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
 
@@ -383,7 +385,9 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
         com.ninedroid.app.ui.mascot.VoiceCallScreen(
             state = state,
             onSend = { text, interrupt -> viewModel.sendVoice(text, interrupt) },
-            onClose = { callOpen = false }
+            onClose = { callOpen = false },
+            onAnswer = { viewModel.answerQuestion(it) },
+            onApproval = { ok -> viewModel.respondApproval(if (ok) ApprovalChoice.ALLOW_ONCE else ApprovalChoice.DENY) }
         )
     }
 }
@@ -422,8 +426,10 @@ fun ChatScreen(
                 showMore = state.currentSession != null || state.vpsActive
             )
             Box(Modifier.weight(1f)) {
-                MessageList(state = state, actions = actions)
-                com.ninedroid.app.ui.mascot.ChatMascot(state, Modifier.align(Alignment.BottomEnd))
+                // Maskot memudar saat pesan digulir supaya tidak menutupi isi chat.
+                var scrolling by remember { mutableStateOf(false) }
+                MessageList(state = state, actions = actions, onScrolling = { scrolling = it })
+                com.ninedroid.app.ui.mascot.ChatMascot(state, Modifier.align(Alignment.BottomEnd), hidden = scrolling)
             }
             Composer(value = input, state = state, actions = actions)
         }
@@ -885,8 +891,11 @@ private fun DiffPreview(diff: String) {
 // ---------------------------------------------------------------------
 
 @Composable
-private fun MessageList(state: ChatUiState, actions: ChatActions) {
+private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (Boolean) -> Unit = {}) {
     val listState = rememberLazyListState()
+    val mascotOn = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication)
+        .container.settingsRepository.settings.collectAsState().value.mascotInChat
+    LaunchedEffect(listState.isScrollInProgress) { onScrolling(listState.isScrollInProgress) }
     val streaming = state.streaming
     val itemCount = state.messages.size + if (streaming.active) 1 else 0
 
@@ -903,7 +912,7 @@ private fun MessageList(state: ChatUiState, actions: ChatActions) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = NineSpacing.ScreenH, end = NineSpacing.ScreenH, top = 12.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = NineSpacing.ScreenH, end = NineSpacing.ScreenH, top = 12.dp, bottom = if (mascotOn) 104.dp else 24.dp),
         verticalArrangement = Arrangement.spacedBy(28.dp)
     ) {
         item(key = "summary-note") {

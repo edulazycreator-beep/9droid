@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
@@ -88,8 +89,20 @@ class VoiceCall(
     private val naturalVoice: () -> Boolean,
     private val bargeIn: () -> Boolean,
     private val vocab: () -> List<String>,
-    private val onUserText: (String, Boolean) -> Unit
+    private val onUserText: (String, Boolean) -> Unit,
+    private val onAnswer: (String) -> Unit = {},
+    private val onApproval: (Boolean) -> Unit = {}
 ) {
+    /** Agent sedang menunggu jawaban (pertanyaan atau izin) — ucapan berikutnya menjadi jawabannya. */
+    private sealed class Ask {
+        data class Question(val options: List<String>) : Ask()
+        data object Approval : Ask()
+    }
+    private var ask: Ask? = null
+    private var askedKey: String? = null
+    /** Ucapan saat agent masih bekerja: dikirim setelah selesai (kecuali berisi perintah berhenti). */
+    private var queued: String? = null
+    private var sttPoll: Job? = null
     enum class Phase { STARTING, LISTENING, HEARING, TRANSCRIBING, WAITING, SPEAKING, MUTED, ERROR, ENDED }
 
     data class State(
@@ -113,8 +126,10 @@ class VoiceCall(
     private var recognizer: SpeechRecognizer? = null
     private var muted = false
 
-    // Antrean bicara
-    private val queue = Channel<Pair<String, String?>>(Channel.UNLIMITED)
+    // Antrean bicara: audio tiap kalimat mulai diambil saat kalimat masuk antrean (prefetch), diputar berurutan.
+    private class Item(val text: String, val tag: String?, val audio: kotlinx.coroutines.Deferred<Pair<ByteArray, String>?>)
+    private val queue = Channel<Item>(Channel.UNLIMITED)
+    private val fetchLimit = kotlinx.coroutines.sync.Semaphore(3)
     private var speakJob: Job? = null
     private var player: MediaPlayer? = null
     private var visualizer: Visualizer? = null
@@ -130,10 +145,32 @@ class VoiceCall(
 
     fun start() {
         scope.launch {
-            vpsStt = runCatching { api.isConnected() && api.rpc("GET", "/api/voice")["stt"]?.jsonPrimitive?.content == "true" }.getOrDefault(false)
-            _state.update { it.copy(engine = if (vpsStt) "Whisper (VPS)" else "Pengenal suara HP") }
+            val st = runCatching { if (api.isConnected()) api.rpc("GET", "/api/voice") else null }.getOrNull()
+            val has = st?.get("stt")?.jsonPrimitive?.content == "true"
+            val loaded = st?.get("stt_loaded")?.jsonPrimitive?.content == "true"
+            vpsStt = has && loaded
+            if (has && !loaded) waitForWhisper()
+            _state.update { it.copy(engine = if (vpsStt) "Whisper (VPS)" else if (has) "Pengenal suara HP (Whisper sedang dimuat…)" else "Pengenal suara HP") }
             startSpeaker()
             listen()
+        }
+    }
+
+    /** Whisper di VPS masih dimuat: pakai pengenal HP dulu, pindah otomatis begitu siap. */
+    private fun waitForWhisper() {
+        if (sttPoll?.isActive == true) return
+        sttPoll = scope.launch {
+            while (isActive) {
+                delay(20_000)
+                val ok = runCatching { api.rpc("GET", "/api/voice")["stt_loaded"]?.jsonPrimitive?.content == "true" }.getOrDefault(false)
+                if (ok) {
+                    vpsStt = true
+                    recognizer?.cancel()
+                    _state.update { it.copy(engine = "Whisper (VPS)") }
+                    listen()
+                    break
+                }
+            }
         }
     }
 
@@ -157,9 +194,10 @@ class VoiceCall(
     // ------------------------------------------------------------------ Mendengar
     private fun listen() {
         if (muted || _state.value.phase == Phase.ENDED) return
-        if (!speaking && agentDone) _state.update { it.copy(phase = Phase.LISTENING, error = null) }
+        val canTalk = agentDone || ask != null
+        if (!speaking && canTalk) _state.update { it.copy(phase = Phase.LISTENING, error = null) }
         if (vpsStt) { if (recordJob?.isActive != true) recordJob = scope.launch(Dispatchers.IO) { recordLoop() } }
-        else if (!speaking && agentDone) listenWithRecognizer()
+        else if (!speaking && canTalk) listenWithRecognizer()
     }
 
     @SuppressLint("MissingPermission")
@@ -184,7 +222,7 @@ class VoiceCall(
         var loud = 0
         var quiet = 0
         try {
-            while (scope.isActive && _state.value.phase != Phase.ENDED) {
+            while (scope.isActive && vpsStt && _state.value.phase != Phase.ENDED) {
                 val n = rec.read(frame, 0, frame.size)
                 if (n <= 0) continue
                 var sum = 0.0
@@ -198,12 +236,14 @@ class VoiceCall(
                     pre.addLast(chunk); if (pre.size > 20) pre.removeFirst()
                     val talkingOver = speaking
                     if (talkingOver && !bargeIn()) { loud = 0; continue }
-                    val th = if (talkingOver) max(floor * 5f, 0.06f) else max(floor * 3f, 0.015f)
+                    // Saat 9droid bicara, ambang jauh lebih tinggi & lebih lama supaya suara speaker tidak dianggap ucapanmu.
+                    val th = if (talkingOver) max(floor * 6f, 0.08f) else max(floor * 3f, 0.015f)
                     loud = if (rms > th) loud + 1 else 0
-                    if (loud >= (if (talkingOver) 14 else 4)) {
+                    if (loud >= (if (talkingOver) 16 else 4)) {
                         inSpeech = true; quiet = 0
                         utter.clear(); utter.addAll(pre); pre.clear()
-                        if (talkingOver) withContext(Dispatchers.Main) { stopSpeaking() } // dipotong pengguna
+                        // Dipotong pengguna. Saat agent masih bekerja, suara baru dihentikan bila ucapannya berisi "stop/berhenti" (lihat deliver).
+                        if (talkingOver && (agentDone || ask != null)) withContext(Dispatchers.Main) { stopSpeaking() }
                         _state.update { it.copy(phase = Phase.HEARING) }
                     }
                 } else {
@@ -231,7 +271,15 @@ class VoiceCall(
                 mapOf("audio" to Base64.encodeToString(wav, Base64.NO_WRAP), "lang" to "id", "words" to vocab())
             ).str("text").orEmpty().trim()
         }.getOrElse { e ->
-            _state.update { it.copy(phase = Phase.LISTENING, error = "Gagal mengenali suara: ${e.message}") }
+            if (e.message.orEmpty().contains("dimuat", true)) {
+                // Whisper belum siap: pindah ke pengenal HP sampai siap.
+                vpsStt = false
+                withContext(Dispatchers.Main) {
+                    _state.update { it.copy(phase = Phase.LISTENING, engine = "Pengenal suara HP (Whisper sedang dimuat…)", error = "Ulangi ucapanmu — Whisper sedang dimuat") }
+                    waitForWhisper()
+                    if (!speaking) listenWithRecognizer()
+                }
+            } else _state.update { it.copy(phase = Phase.LISTENING, error = "Gagal mengenali suara: ${e.message}") }
             return
         }
         if (text.length < 2) { _state.update { it.copy(phase = Phase.LISTENING) }; return }
@@ -239,10 +287,72 @@ class VoiceCall(
     }
 
     private fun deliver(text: String) {
-        val interrupted = !agentDone
-        _state.update { it.copy(phase = Phase.WAITING, userText = text, sentence = "") }
+        _state.update { it.copy(userText = text) }
+        when (val a = ask) {
+            is Ask.Question -> { ask = null; onAnswer(matchOption(text, a.options)); _state.update { it.copy(phase = Phase.WAITING) }; return }
+            Ask.Approval -> {
+                when {
+                    YES_RX.containsMatchIn(text) -> { ask = null; onApproval(true) }
+                    NO_RX.containsMatchIn(text) -> { ask = null; onApproval(false) }
+                    else -> { say("[bingung] Jawab ya atau tidak, ya."); return }
+                }
+                _state.update { it.copy(phase = Phase.WAITING) }
+                return
+            }
+            null -> Unit
+        }
+        if (!agentDone) {
+            // Agent masih bekerja: hanya perintah berhenti yang memotong; ucapan lain dikirim setelah selesai.
+            if (!STOP_RX.containsMatchIn(text)) {
+                queued = listOfNotNull(queued, text).joinToString(" ")
+                _state.update { it.copy(phase = if (speaking) Phase.SPEAKING else Phase.WAITING, error = "Dicatat — dikirim setelah 9droid selesai (ucapkan \"stop\" untuk menghentikan)") }
+                return
+            }
+        }
+        send(text, interrupt = !agentDone)
+    }
+
+    private fun send(text: String, interrupt: Boolean) {
+        if (interrupt) stopSpeaking()
+        _state.update { it.copy(phase = Phase.WAITING, userText = text, sentence = "", error = null) }
         fullText = ""; spoken = 0; agentDone = false
-        onUserText(text, interrupted)
+        onUserText(text, interrupt)
+    }
+
+    /** Agent bertanya (ask_user): dibacakan, ucapan berikutnya menjadi jawabannya. */
+    fun askQuestion(question: String, options: List<String>) {
+        val key = "q:$question"
+        if (askedKey == key) return
+        askedKey = key
+        ask = Ask.Question(options)
+        val opts = options.take(6).mapIndexed { i, o -> "${NUMBERS.getOrElse(i) { "${i + 1}" }}, $o" }.joinToString(". ")
+        say("[bingung] $question" + if (opts.isNotEmpty()) ". Pilihannya: $opts." else "")
+    }
+
+    /** Agent butuh izin: dibacakan, jawab "ya/boleh" atau "tidak/jangan". */
+    fun askApproval(summary: String) {
+        val key = "a:$summary"
+        if (askedKey == key) return
+        askedKey = key
+        ask = Ask.Approval
+        say("[serius] Saya perlu izin: $summary. Boleh?")
+    }
+
+    /** Pertanyaan/izin sudah dijawab dari layar. */
+    fun clearAsk() { ask = null }
+
+    private fun say(text: String) {
+        enqueue(text)
+        listen()
+    }
+
+    private fun matchOption(text: String, options: List<String>): String {
+        if (options.isEmpty()) return text
+        val t = text.lowercase()
+        NUMBERS.forEachIndexed { i, w ->
+            if (i < options.size && Regex("\\b($w|${i + 1}|${ORDINALS[i]})\\b").containsMatchIn(t)) return options[i]
+        }
+        return options.firstOrNull { o -> o.lowercase().split(Regex("\\W+")).filter { it.length > 3 }.any { it in t } } ?: text
     }
 
     private fun listenWithRecognizer() {
@@ -282,10 +392,11 @@ class VoiceCall(
     fun onAgentText(text: String, done: Boolean) {
         if (_state.value.phase == Phase.ENDED) return
         if (agentDone && !done) return
-        if (done && !text.startsWith(fullText.take(spoken))) {
-            // Jawaban final berbeda dari aliran: lanjutkan dari posisi setara.
-            spoken = min(spoken, text.length)
-        }
+        // Teks agent bisa MEMENDEK atau berganti (narasi sebelum tool dipindah jadi "Pemikiran", atau jawaban final berbeda):
+        // lanjutkan dari awalan yang sama, jangan pernah melewati panjang teks.
+        val prev = fullText.take(spoken)
+        if (!text.startsWith(prev)) spoken = text.commonPrefixWith(prev).length
+        spoken = spoken.coerceIn(0, text.length)
         fullText = text
         var start = spoken
         while (true) {
@@ -315,20 +426,28 @@ class VoiceCall(
         val text = TtsController.plain(VoiceTags.strip(raw)).replace(Regex("\\s+"), " ").trim()
         if (text.length < 2 || text.all { !it.isLetterOrDigit() }) return
         pendingSentences++
-        queue.trySend(text to tag)
+        queue.trySend(Item(text, tag, prefetch(text, tag)))
+    }
+
+    private fun prefetch(text: String, tag: String?) = scope.async(Dispatchers.IO) {
+        fetchLimit.acquire()
+        try { fetchAudio(text, tag) } finally { fetchLimit.release() }
     }
 
     private fun startSpeaker() {
         speakJob = scope.launch {
-            for ((text, tag) in queue) {
-                val audio = fetchAudio(text, tag)
+            for (item in queue) {
+                val text = item.text
+                val tag = item.tag
+                val audio = runCatching { item.audio.await() }.getOrNull()
+                if (!isActive) break
                 speaking = true
                 _state.update { it.copy(phase = Phase.SPEAKING, sentence = text, mood = VoiceTags.mood(tag)) }
                 if (audio != null) playAudio(audio) else speakLocal(text, tag)
                 pendingSentences = max(0, pendingSentences - 1)
                 if (pendingSentences == 0) {
                     speaking = false; level = 0f
-                    if (agentDone) afterSpeaking() else _state.update { it.copy(phase = Phase.WAITING) }
+                    if (agentDone || ask != null) afterSpeaking() else _state.update { it.copy(phase = Phase.WAITING) }
                 }
             }
         }
@@ -336,7 +455,8 @@ class VoiceCall(
 
     private fun afterSpeaking() {
         if (_state.value.phase == Phase.ENDED) return
-        _state.update { it.copy(phase = if (muted) Phase.MUTED else Phase.LISTENING, mood = null) }
+        if (agentDone && ask == null) queued?.let { q -> queued = null; send(q, interrupt = false); return }
+        _state.update { it.copy(phase = if (muted) Phase.MUTED else if (agentDone || ask != null) Phase.LISTENING else Phase.WAITING, mood = null) }
         listen()
     }
 
@@ -429,7 +549,7 @@ class VoiceCall(
 
     /** Hentikan suara 9droid (tombol "Potong" atau pengguna mulai bicara). */
     fun stopSpeaking() {
-        while (queue.tryReceive().isSuccess) Unit
+        while (true) { val it = queue.tryReceive().getOrNull() ?: break; it.audio.cancel() }
         pendingSentences = 0
         runCatching { player?.stop() }
         player?.let { p -> runCatching { p.release() } }; player = null
@@ -440,6 +560,12 @@ class VoiceCall(
     }
 
     companion object {
+        private val NUMBERS = listOf("satu", "dua", "tiga", "empat", "lima", "enam")
+        private val ORDINALS = listOf("pertama", "kedua", "ketiga", "keempat", "kelima", "keenam")
+        private val YES_RX = Regex("(?i)\\b(ya|iya|iyah|boleh|oke|ok|okay|lanjut|silakan|setuju|gas|yes|bisa)\\b")
+        private val NO_RX = Regex("(?i)\\b(tidak|nggak|gak|enggak|jangan|batal|tolak|no|stop)\\b")
+        private val STOP_RX = Regex("(?i)\\b(stop|berhenti|batal|batalkan|tunggu|hentikan|cukup)\\b")
+
         fun wavBytes(pcm: List<ShortArray>, sr: Int): ByteArray {
             val samples = pcm.sumOf { it.size }
             val data = ByteBuffer.allocate(samples * 2).order(ByteOrder.LITTLE_ENDIAN)
