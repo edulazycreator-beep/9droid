@@ -778,6 +778,9 @@ def restore_snapshot(ws: str, sid: str = "latest") -> str:
         raise ValueError("Snapshot tidak ditemukan. Ada: " + ", ".join(x["id"] for x in snaps[:10]))
     base = ws_path(ws)
     safety = make_snapshot(ws, f"Otomatis sebelum mengembalikan ke {pick['id']}")
+    if safety is None and any(f.is_file() for f in _walk(base, 6)):
+        raise ValueError("Dibatalkan supaya file tidak hilang: workspace terlalu besar (>150 MB) untuk dicadangkan dulu. "
+                         "Salin file tertentu dari snapshot dengan action=import, atau kecilkan workspace.")
     with tarfile.open(SNAP_DIR / ws / f"{pick['id']}.tar.gz") as tar:
         members = [m for m in tar.getmembers() if not m.name.startswith("/") and ".." not in Path(m.name).parts]
         keep = {str(Path(m.name)) for m in members}
@@ -792,7 +795,8 @@ def restore_snapshot(ws: str, sid: str = "latest") -> str:
         if f.is_file() and rel not in keep:
             f.unlink(missing_ok=True)
             removed += 1
-    return (f"Workspace '{ws}' dikembalikan ke snapshot {pick['id']} ({pick['label'] or 'tanpa label'}); {removed} file baru dihapus."
+    when = time.strftime("%d %b %H.%M", time.localtime((SNAP_DIR / ws / f"{pick['id']}.tar.gz").stat().st_mtime))
+    return (f"Workspace '{ws}' dikembalikan ke snapshot {pick['id']} ({when}, {pick['label'] or 'tanpa label'}); {removed} file baru dihapus."
             + (f" Keadaan sebelum restore disimpan sebagai snapshot {safety}." if safety else ""))
 
 
@@ -998,6 +1002,10 @@ def fix_tool_pairs(msgs: list) -> list:
         elif m.get("role") == "tool" and (len(out) < 2 or out[-2].get("role") not in ("assistant", "tool")):
             out.pop()
     return out
+
+
+READONLY_SHELL = re.compile(r"^\s*(ls|cat|head|tail|grep|rg|find|tree|pwd|wc|du|df|which|file|stat|echo [^>]*|"
+                            r"git (status|log|diff|show|branch|remote)|node -v|python3? --version|java -version)\b[^>|;&]*$")
 
 
 RESUME_RX = re.compile(r"(?i)\s*(lanjut|lanjutkan|teruskan|lanjutin|continue|resume)\b[\s.!]*(dari (checkpoint|tadi|sebelumnya))?[\s.!]*")
@@ -1577,6 +1585,22 @@ def tool_web_search(a):
     return "\n".join(hits) or "Tidak ada hasil."
 
 
+_WEB_CACHE: dict = {}
+
+
+def _web_cached(kind: str, a: dict, fn):
+    key = kind + json.dumps(a, sort_keys=True, ensure_ascii=False)
+    hit = _WEB_CACHE.get(key)
+    if hit and time.time() - hit[0] < 3600:
+        return hit[1] + "\n(dari cache ≤1 jam)"
+    out = fn(a)
+    if len(_WEB_CACHE) > 300:
+        for k in sorted(_WEB_CACHE, key=lambda k: _WEB_CACHE[k][0])[:100]:
+            _WEB_CACHE.pop(k, None)
+    _WEB_CACHE[key] = (time.time(), out)
+    return out
+
+
 def tool_web_fetch(a):
     url = str(a.get("url") or "")
     if not re.match(r"^https?://", url):
@@ -1599,6 +1623,7 @@ VPS_AGENT_NOTE = """
 
 [Mode tugas latar di VPS]
 Kamu berjalan di VPS milik pengguna tanpa pengguna yang menunggu: JANGAN bertanya, ambil asumsi paling wajar dan sebutkan.
+Aturan ini mengalahkan instruksi "tanya dulu / pahami dulu" di atas — jangan pernah mengakhiri tugas hanya dengan pertanyaan.
 Kerjakan sampai selesai memakai tool yang ada (shell, file, build_android, browse, service, database, web_search, web_fetch).
 Workspace default: {ws}. File unggahan pengguna ada di /uploads.
 Akhiri dengan laporan ringkas dalam bahasa pengguna: apa yang dikerjakan, hasil, dan link (file_link/preview/APK)."""
@@ -1646,15 +1671,17 @@ def call_llm(endpoints: list, messages: list, tools: list, temperature: float = 
                 if on_text is not None:
                     data = stream_llm(ep, body, headers, url, on_text, cancel)
                 else:
-                    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
-                    with urllib.request.urlopen(req, timeout=300) as r:
+                    t0 = time.time()
+                    with pooled_request(url, json.dumps(body).encode(), headers, timeout=300) as r:
                         data = json.loads(r.read().decode())
+                        speed_record(ep, (time.time() - t0) * 1000, r.connect_ms)
                 if data.get("choices"):
                     return data
                 last = f"respons tanpa choices: {str(data)[:300]}"
             except urllib.error.HTTPError as e:
                 raw = e.read().decode(errors='replace')
                 last = f"HTTP {e.code}: {friendly_http(e.code, raw)}"
+                speed_record(ep, ok=False)
                 if e.code in (400, 401, 403, 404):
                     break  # coba endpoint berikutnya
             except FirstByteTimeout as e:
@@ -1665,6 +1692,189 @@ def call_llm(endpoints: list, messages: list, tools: list, temperature: float = 
             if pause:
                 time.sleep(pause)
     raise RuntimeError(f"Semua model gagal — {last}")
+
+
+# ---------------------------------------------------------------------------
+# Koneksi tetap ke penyedia model (tanpa jabat tangan TLS tiap langkah) + statistik kecepatan
+# ---------------------------------------------------------------------------
+import http.client
+import io
+import ssl
+
+_POOL: dict = {}
+_POOL_LOCK = threading.Lock()
+_SSL_CTX = ssl.create_default_context()
+SPEED_FILE = DATA / "speed.json"
+SPEED: dict = {}
+_speed_saved = 0.0
+_STALE = (http.client.RemoteDisconnected, http.client.CannotSendRequest, http.client.BadStatusLine,
+          ConnectionResetError, BrokenPipeError, ConnectionAbortedError)
+
+
+def _pool_key(url: str):
+    u = urllib.parse.urlsplit(url)
+    tls = u.scheme == "https"
+    return (u.hostname, u.port or (443 if tls else 80), tls), (u.path or "/") + ("?" + u.query if u.query else "")
+
+
+def _conn_take(key, timeout):
+    with _POOL_LOCK:
+        idle = _POOL.get(key) or []
+        while idle:
+            c, t = idle.pop()
+            if time.time() - t < 45 and c.sock is not None:
+                return c, True
+            try:
+                c.close()
+            except Exception:
+                pass
+    host, port, tls = key
+    c = http.client.HTTPSConnection(host, port, timeout=timeout, context=_SSL_CTX) if tls \
+        else http.client.HTTPConnection(host, port, timeout=timeout)
+    return c, False
+
+
+def _conn_give(key, c):
+    with _POOL_LOCK:
+        idle = _POOL.setdefault(key, [])
+        if len(idle) < 4 and c.sock is not None:
+            idle.append((c, time.time()))
+            return
+    try:
+        c.close()
+    except Exception:
+        pass
+
+
+class PooledResponse:
+    """Respons HTTP yang mengembalikan koneksinya ke pool setelah selesai dibaca."""
+
+    def __init__(self, key, conn, resp, connect_ms):
+        self.key, self.conn, self.r, self.connect_ms = key, conn, resp, connect_ms
+        self.headers = resp.headers
+        self.status = resp.status
+
+    def __iter__(self):
+        return iter(self.r)
+
+    def read(self, *a):
+        return self.r.read(*a)
+
+    def settimeout(self, t):
+        try:
+            self.conn.sock.settimeout(t)
+        except Exception:
+            pass
+
+    def close(self):
+        try:
+            if not self.r.isclosed():
+                self.r.read()  # habiskan sisa (penutup chunk) supaya koneksi bisa dipakai ulang
+        except Exception:
+            self.conn.close()
+            return
+        if self.r.will_close:
+            self.conn.close()
+        else:
+            _conn_give(self.key, self.conn)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        if exc[0] is not None:
+            self.conn.close()
+        else:
+            self.close()
+
+
+def pooled_request(url: str, body: bytes, headers: dict, timeout: float = 25, method: str = "POST") -> PooledResponse:
+    """POST lewat koneksi yang dipakai ulang. Error HTTP dinaikkan sebagai urllib.error.HTTPError."""
+    key, path = _pool_key(url)
+    last = None
+    for attempt in (0, 1):
+        c, reused = _conn_take(key, timeout)
+        t0 = time.time()
+        try:
+            if c.sock is None:
+                c.connect()
+            connect_ms = 0 if reused else int((time.time() - t0) * 1000)
+            c.sock.settimeout(timeout)
+            c.request(method, path, body=body, headers=headers)
+            r = c.getresponse()
+        except _STALE as e:
+            c.close()
+            last = e
+            if reused and attempt == 0:
+                continue  # koneksi lama sudah ditutup server — buka yang baru
+            raise
+        except BaseException:
+            c.close()
+            raise
+        pr = PooledResponse(key, c, r, connect_ms)
+        if r.status >= 400:
+            data = r.read()
+            pr.close()
+            raise urllib.error.HTTPError(url, r.status, r.reason, r.headers, io.BytesIO(data))
+        return pr
+    raise last or RuntimeError("koneksi gagal")
+
+
+def warm_connection(url: str) -> int:
+    """Buka koneksi (TCP+TLS) lebih dulu dan simpan di pool. Mengembalikan lama connect (ms), -1 bila gagal."""
+    key, _ = _pool_key(url)
+    with _POOL_LOCK:
+        if any(time.time() - t < 40 for _, t in _POOL.get(key) or []):
+            return 0
+    c, _ = _conn_take(key, 10)
+    t0 = time.time()
+    try:
+        if c.sock is None:
+            c.connect()
+        ms = int((time.time() - t0) * 1000)
+        _conn_give(key, c)
+        return ms
+    except Exception:
+        c.close()
+        return -1
+
+
+def _ep_key(ep: dict) -> str:
+    return f"{str(ep.get('base_url', '')).rstrip('/')}|{ep.get('model', '')}|{str(ep.get('api_key', ''))[-4:]}"
+
+
+def speed_record(ep: dict, ttft_ms: float = None, connect_ms: float = None, ok: bool = True):
+    global _speed_saved
+    with _POOL_LOCK:
+        if not SPEED and SPEED_FILE.exists():
+            SPEED.update(load_json(SPEED_FILE, {}))
+        st = SPEED.setdefault(_ep_key(ep), {"ttft": None, "connect": None, "n": 0, "fail": 0})
+        st["model"] = ep.get("model")
+        st["host"] = urllib.parse.urlsplit(str(ep.get("base_url", ""))).hostname
+        if ttft_ms is not None:
+            st["ttft"] = ttft_ms if st["ttft"] is None else round(st["ttft"] * 0.7 + ttft_ms * 0.3)
+        if connect_ms:
+            st["connect"] = connect_ms if st["connect"] is None else round(st["connect"] * 0.7 + connect_ms * 0.3)
+        st["n"] += 1
+        if not ok:
+            st["fail"] += 1
+        st["t"] = time.time()
+        if time.time() - _speed_saved > 30:
+            _speed_saved = time.time()
+            save_json(SPEED_FILE, SPEED)
+
+
+def order_fastest(eps: list) -> list:
+    """Urutkan endpoint menurut waktu sampai kata pertama (TTFT). Yang belum terukur memakai median."""
+    if not SPEED and SPEED_FILE.exists():
+        SPEED.update(load_json(SPEED_FILE, {}))
+    known = [SPEED[_ep_key(e)]["ttft"] for e in eps if (SPEED.get(_ep_key(e)) or {}).get("ttft")]
+    med = sorted(known)[len(known) // 2] if known else 0
+    def score(e):
+        st = SPEED.get(_ep_key(e)) or {}
+        base = st.get("ttft") or med
+        return base * (1 + min(st.get("fail", 0), 5) * 0.3)
+    return sorted(eps, key=score)
 
 
 class FirstByteTimeout(Exception):
@@ -1726,7 +1936,7 @@ def run_agent_task(t, endpoints=None, system=None):
                     args = {}
                 if "workspace" not in args and name not in ("web_search", "web_fetch", "job_status", "database"):
                     args["workspace"] = t["workspace"]
-                handler = HANDLERS.get(name) or {"web_search": tool_web_search, "web_fetch": tool_web_fetch}.get(name)
+                handler = HANDLERS.get(name) or {"web_search": lambda a: _web_cached("s", a, tool_web_search), "web_fetch": lambda a: _web_cached("f", a, tool_web_fetch)}.get(name)
                 try:
                     out = handler(args) if handler else f"Tool tidak dikenal: {name}"
                     if isinstance(out, dict):
@@ -1760,22 +1970,22 @@ def run_agent_task(t, endpoints=None, system=None):
 def stream_llm(ep: dict, body: dict, headers: dict, url: str, on_text, cancel) -> dict:
     """Panggil chat/completions dengan stream=true; rakit kembali menjadi respons gaya non-stream."""
     b = dict(body, stream=True)
-    req = urllib.request.Request(url, data=json.dumps(b).encode(), headers=dict(headers, Accept="text/event-stream"), method="POST")
     content, reasoning, finish, model, usage = [], [], None, None, None
     calls: dict = {}
-    # Cadangan cepat: penyedia yang belum menjawab dalam 25 detik dianggap lambat.
+    t0 = time.time()
+    first = [None]
+    # Cadangan cepat: penyedia yang belum menjawab dalam 25 detik dianggap lambat. Koneksi dipakai ulang (tanpa TLS baru).
     try:
-        r = urllib.request.urlopen(req, timeout=25)
+        r = pooled_request(url, json.dumps(b).encode(), dict(headers, Accept="text/event-stream"), timeout=25)
     except (TimeoutError, socket.timeout) as e:
+        speed_record(ep, ok=False)
         raise FirstByteTimeout(f"penyedia {ep.get('model')} lambat merespons (>25 dtk)") from e
-    try:
-        r.fp.raw._sock.settimeout(300)  # setelah mulai menjawab, beri waktu panjang antar-potongan
-    except Exception:
-        pass
+    r.settimeout(300)  # setelah mulai menjawab, beri waktu panjang antar-potongan
     with r:
         ctype = r.headers.get("Content-Type", "")
         if "event-stream" not in ctype:
             data = json.loads(r.read().decode())  # penyedia mengabaikan stream
+            speed_record(ep, (time.time() - t0) * 1000, r.connect_ms)
             if data.get("choices"):
                 return data
             raise RuntimeError(f"respons tanpa choices: {str(data)[:300]}")
@@ -1798,6 +2008,9 @@ def stream_llm(ep: dict, body: dict, headers: dict, url: str, on_text, cancel) -
             usage = chunk.get("usage") or usage
             for ch in chunk.get("choices") or []:
                 d = ch.get("delta") or {}
+                if first[0] is None and (d.get("content") or d.get("tool_calls") or d.get("reasoning_content") or d.get("reasoning")):
+                    first[0] = (time.time() - t0) * 1000
+                    speed_record(ep, first[0], r.connect_ms)
                 if d.get("content"):
                     content.append(d["content"])
                     on_text("".join(content))
@@ -2199,7 +2412,7 @@ def wait_user(run, kind: str, payload: dict, timeout: int = 1800):
 
 def engine_call(run, messages, tools, temperature, on_text=None):
     run_key_ctx["key"] = "9droid-" + str(run.get("session_id") or run.get("id") or "")[:40]
-    eps = run["endpoints"]
+    eps = order_fastest(run["endpoints"]) if run.get("prefer_fast") else run["endpoints"]
     try:
         data = call_llm(eps, messages, tools, temperature=temperature, deep=run.get("deep_think"),
                         cancel=lambda: run.get("_cancel"), on_text=on_text)
@@ -2303,14 +2516,14 @@ def exec_tool(run, agent, name, args, depth, parent_step):
             record_session_files(run, [str(f.get("path", "")) for f in ([fl] if isinstance(fl, dict) else fl) if isinstance(f, dict)])
         elif name == "workspace" and args.get("action") == "import" and args.get("path"):
             record_session_files(run, [str(args["path"])])
-        elif name == "shell":
+        elif name == "shell" and not READONLY_SHELL.match(str(args.get("command") or "")):
             run["_wrote"] = True
         if isinstance(out, dict):
             for im in out.get("images", [])[:2]:
                 run.setdefault("_vision", []).append(im)
             out = out.get("text", "")
         return out
-    simple = {"web_search": tool_web_search, "web_fetch": tool_web_fetch, "http_request": tool_http_request,
+    simple = {"web_search": lambda a: _web_cached("s", a, tool_web_search), "web_fetch": lambda a: _web_cached("f", a, tool_web_fetch), "http_request": tool_http_request,
               "calculator": tool_calculator, "android_scaffold": tool_android_scaffold}
     if name in simple:
         if name == "android_scaffold":
@@ -2474,9 +2687,18 @@ class LoopGuard:
 
 
 def agent_loop(run, agent, messages_tail, depth, parent_step):
-    system = agent["system"] + VPS_CHAT_NOTE + workspace_context(run)
+    # Instruksi sistem dibuat STABIL supaya cache prompt penyedia kena; konteks workspace (berubah tiap pesan)
+    # ditempel di pesan pengguna terakhir. Jalur cepat (pertanyaan ringan): tanpa tool & konteks.
+    fast = depth == 0 and run.get("fast")
+    system = agent["system"] if fast else agent["system"] + VPS_CHAT_NOTE
+    messages_tail = list(messages_tail)
+    if not fast and messages_tail and messages_tail[-1].get("role") == "user" and isinstance(messages_tail[-1].get("content"), str) \
+            and "[Konteks workspace" not in messages_tail[-1]["content"]:
+        ctx = workspace_context(run)
+        if ctx:
+            messages_tail[-1] = dict(messages_tail[-1], content=messages_tail[-1]["content"] + "\n\n[Konteks workspace — otomatis]" + ctx)
     messages = [{"role": "system", "content": system}] + messages_tail
-    tools = tools_for(agent, depth, run)
+    tools = [] if fast else tools_for(agent, depth, run)
     max_iter = int(agent.get("max_iterations") or 20) * (1 + int(run.get("auto_rounds") or 0))
     final = ""
     carry = ""
@@ -2580,6 +2802,7 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": smart_trim(o)})
                 reason = guard.record(c["function"]["name"], a, o, err)
                 if reason:
+                    new_step(run, "ROUTING", "🌀 Pengaman putaran", output=reason, iteration=it, parent=parent_step)
                     messages.append({"role": "user", "content": guard.nudge(reason)})
                     new_step(run, "ROUTING", "⚠️ Agent tersendat — diminta ganti pendekatan", output=reason, status="ERROR",
                              iteration=it, parent=parent_step)
@@ -2614,16 +2837,20 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                     messages.append({"role": "tool", "tool_call_id": c.get("id", ""),
                                      "content": "Argumen terpotong batas output — TIDAK dijalankan. Pecah jadi panggilan lebih kecil (satu file per panggilan)."})
                     continue
-            # Snapshot workspace sebelum perubahan pertama di run ini (bisa dikembalikan).
-            if name in ("write_files", "shell", "android_scaffold") and risk_of(name, args) != "none" and not run.get("_snapped"):
+            # Snapshot workspace (dibuat di latar sejak awal run) dipastikan selesai sebelum perubahan pertama.
+            if name in ("write_files", "shell", "android_scaffold") and risk_of(name, args) != "none" and not run.get("_snapped") \
+                    and not (name == "shell" and READONLY_SHELL.match(str(args.get("command") or ""))):
                 run["_snapped"] = True
-                try:
-                    sid_ = make_snapshot(run["workspace"], "Sebelum: " + re.sub(r"\s+", " ", run.get("input") or "")[:140])
-                    if sid_:
-                        new_step(run, "ROUTING", "📸 Snapshot workspace", output=f"Snapshot {sid_} — bisa dikembalikan dengan "
-                                 "\"kembalikan ke sebelum tadi\".", iteration=it, parent=parent_step)
-                except Exception:
-                    pass
+                th = run.get("_snap_thread")
+                if th is not None:
+                    th.join(timeout=60)
+                sid_ = run.get("_snap_id")
+                if sid_:
+                    new_step(run, "ROUTING", "📸 Snapshot workspace", output=f"Snapshot {sid_} — bisa dikembalikan dengan "
+                             "\"kembalikan ke sebelum tadi\".", iteration=it, parent=parent_step)
+                elif run.get("_snap_skipped"):
+                    new_step(run, "ROUTING", "📸 Snapshot dilewati", output="Workspace >150 MB — snapshot tidak dibuat untuk tugas ini.",
+                             iteration=it, parent=parent_step)
             step = new_step(run, "TOOL_CALL", name, input_=json.dumps(args, ensure_ascii=False, indent=1), status="RUNNING",
                             iteration=it, parent=parent_step) if name != "delegate_to_agent" else None
             if step is not None:
@@ -2659,6 +2886,7 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
             messages.append({"role": "tool", "tool_call_id": c.get("id", ""), "content": out})
             reason = guard.record(name, args, out, is_err)
             if reason:
+                new_step(run, "ROUTING", "🌀 Pengaman putaran", output=reason, iteration=it, parent=parent_step)
                 messages.append({"role": "user", "content": guard.nudge(reason)})
                 new_step(run, "ROUTING", "⚠️ Agent tersendat — diminta ganti pendekatan", output=reason, status="ERROR",
                          iteration=it, parent=parent_step)
@@ -2692,7 +2920,37 @@ def linkify_paths(text: str, ws: str) -> str:
     return re.sub(r"\[([^\]]+)\]\((sandbox:|file://|computer://)?(/(?:work|uploads)/[^)\s]+|[A-Za-z0-9_./-]+\.[A-Za-z0-9]{2,5})\)", repl, text)
 
 
+def _start_snapshot(run):
+    """Buat snapshot di latar sejak awal run (agent biasanya berpikir dulu beberapa detik)."""
+    if run.get("fast"):
+        return
+    def work():
+        try:
+            base = ws_path(run["workspace"])
+            if not any(base.iterdir()):
+                return
+            if _ws_size(base, SNAP_MAX_BYTES) > SNAP_MAX_BYTES:
+                run["_snap_skipped"] = True
+                return
+            run["_snap_id"] = make_snapshot(run["workspace"], "Sebelum: " + re.sub(r"\s+", " ", run.get("input") or "")[:140])
+        except Exception:
+            pass
+    th = threading.Thread(target=work, daemon=True)
+    run["_snap_thread"] = th
+    th.start()
+
+
+def _drop_unused_snapshot(run):
+    th = run.get("_snap_thread")
+    if th is not None:
+        th.join(timeout=60)
+    if run.get("_snap_id") and not run.get("_snapped"):
+        for ext in ("tar.gz", "txt"):
+            (SNAP_DIR / run["workspace"] / f"{run['_snap_id']}.{ext}").unlink(missing_ok=True)
+
+
 def chat_run_thread(run):
+    _start_snapshot(run)
     try:
         resume = run.pop("_resume", None)
         if resume:
@@ -2724,6 +2982,7 @@ def chat_run_thread(run):
             run["auto_resume"] = bool(re.search(r"(?i)semua model|timeout|timed out|connection|koneksi|reset|503|502|529|overload", str(e)))
             run["error"] = str(e) + " — progres disimpan; ketik 'lanjutkan' untuk meneruskan."
     update_notes(run)
+    _drop_unused_snapshot(run)
     run["finished"] = time.time()
     persist_run(run)
     if time.time() - run.get("_last_poll", 0) > 8:
@@ -2765,6 +3024,7 @@ def start_chat_run(data: dict) -> dict:
         "input": str(data.get("input") or ""), "endpoints": data["endpoints"], "image_endpoints": data.get("image_endpoints") or [],
         "workspace": ws_name(data.get("workspace") or "chat"), "approval_mode": data.get("approval_mode") or "auto",
         "auto_rounds": int(data.get("auto_rounds") or 0), "deep_think": bool(data.get("deep_think")),
+        "fast": bool(data.get("fast")), "prefer_fast": bool(data.get("prefer_fast")),
         "budget_usd": float(data.get("budget_usd") or 0), "cost_usd": 0.0,
         "skills": data.get("skills") or [], "memory_enabled": data.get("memory_enabled", True),
         "steps": [], "text": "", "pending": None, "usage": {"prompt": 0, "completion": 0}, "model": "",
@@ -3167,6 +3427,23 @@ def stt_available() -> bool:
         return False
 
 
+_stt_loading = threading.Event()
+
+
+def _stt_bg_load():
+    if _stt_loading.is_set() or _stt_model is not None:
+        return
+    _stt_loading.set()
+    def go():
+        try:
+            _stt()
+        except Exception as e:
+            print(f"Whisper gagal dimuat: {e}", flush=True)
+        finally:
+            _stt_loading.clear()
+    threading.Thread(target=go, daemon=True).start()
+
+
 def _stt():
     global _stt_model
     with _stt_lock:
@@ -3185,6 +3462,9 @@ def stt_vocab() -> list:
 def transcribe_audio(raw: bytes, lang: str = "id", extra: list | None = None) -> dict:
     if not stt_available():
         return {"error": "Pengenal suara VPS belum terpasang (jalankan: 9runner update)"}
+    if _stt_model is None:
+        _stt_bg_load()
+        return {"error": "Whisper sedang dimuat (pertama kali bisa beberapa menit) — sementara pakai pengenal suara HP.", "loading": True}
     words = ["9droid"] + stt_vocab() + [w for w in (extra or []) if isinstance(w, str)][:50]
     fd, tmp = tempfile.mkstemp(suffix=".wav")
     os.close(fd)
@@ -3250,6 +3530,26 @@ def save_voice_profile(label: str, raw: bytes, base: str) -> dict:
 
 
 def _edge_tts(text: str, voice: str, rate: str = "", pitch: str = "") -> bytes:
+    try:
+        import asyncio
+        import edge_tts
+        kw = {}
+        if re.fullmatch(r"[+-]\d{1,2}%", rate or ""):
+            kw["rate"] = rate
+        if re.fullmatch(r"[+-]\d{1,2}Hz", pitch or ""):
+            kw["pitch"] = pitch
+
+        async def go():
+            buf = bytearray()
+            async for ch in edge_tts.Communicate(text, voice, **kw).stream():
+                if ch.get("type") == "audio":
+                    buf.extend(ch["data"])
+            return bytes(buf)
+        audio = asyncio.run(go())
+        if audio:
+            return audio
+    except Exception:
+        pass  # cadangan: program edge-tts
     exe = shutil.which("edge-tts")
     if not exe:
         raise RuntimeError("edge-tts belum terpasang di VPS (jalankan: 9runner update)")
@@ -3300,7 +3600,7 @@ def tts_audio(text: str, voice: str, rate: str = "", pitch: str = ""):
 
 
 def voice_status() -> dict:
-    return {"stt": stt_available(), "stt_model": STT_MODEL, "stt_loaded": _stt_model is not None,
+    return {"stt": stt_available(), "stt_model": STT_MODEL, "stt_loaded": _stt_model is not None, "stt_loading": _stt_loading.is_set(),
             "clone": (OPENVOICE_DIR / "converter.onnx").exists(), "tts": bool(shutil.which("edge-tts")),
             "profiles": voice_profiles(), "vocab": stt_vocab()}
 
@@ -3331,10 +3631,72 @@ def warm_voice():
     except Exception as e:
         print(f"Model kloning suara gagal diunduh: {e}", flush=True)
     if stt_available():
+        _stt_bg_load()
+
+
+def _safe(fn):
+    try:
+        fn()
+    except Exception:
+        pass
+
+
+def speed_test(eps: list) -> list:
+    """Ukur tiap endpoint: lama buka koneksi baru (TCP+TLS) & waktu sampai kata pertama (permintaan mini)."""
+    out = []
+    def one(ep):
+        base = str(ep.get("base_url", "")).rstrip("/")
+        url = base if base.endswith("/chat/completions") else base + "/chat/completions"
+        key, _ = _pool_key(url)
+        res = {"model": ep.get("model"), "host": key[0]}
         try:
-            _stt()
+            c = http.client.HTTPSConnection(key[0], key[1], timeout=10, context=_SSL_CTX) if key[2] else http.client.HTTPConnection(key[0], key[1], timeout=10)
+            t0 = time.time(); c.connect(); res["connect_ms"] = int((time.time() - t0) * 1000); c.close()
+            headers = {"Content-Type": "application/json", "User-Agent": LLM_UA, "Authorization": f"Bearer {ep.get('api_key', '')}"}
+            if "anthropic.com" in base:
+                headers["x-api-key"] = ep.get("api_key", "")
+            headers.update(ep.get("headers") or {})
+            body = {"model": ep["model"], "messages": [{"role": "user", "content": "Balas satu kata: ok"}], "max_tokens": 5}
+            t0 = time.time()
+            got = []
+            stream_llm(ep, body, headers, url, lambda t: got.append(time.time()) if not got else None, None)
+            res["ttft_ms"] = int(((got[0] if got else time.time()) - t0) * 1000)
+            res["ok"] = True
         except Exception as e:
-            print(f"Whisper gagal dimuat: {e}", flush=True)
+            res["ok"] = False
+            res["error"] = str(e)[:160]
+        out.append(res)
+    ths = [threading.Thread(target=one, args=(e,)) for e in eps]
+    for t in ths:
+        t.start()
+    for t in ths:
+        t.join(timeout=40)
+    return out
+
+
+GRADLE_WARM_MARK = DATA / "cache" / "gradle" / ".9droid-warm"
+
+
+def warm_gradle():
+    """Sekali saja: bangun proyek contoh di latar supaya dependency Android umum (AGP, Kotlin, Compose) sudah di cache."""
+    if NO_DOCKER or GRADLE_WARM_MARK.exists():
+        return
+    try:
+        time.sleep(120)  # beri waktu runner menyala dulu
+        ws = "_gradle-warm"
+        shutil.rmtree(WS_DIR / ws, ignore_errors=True)
+        tool_android_scaffold({"workspace": ws, "path": "warm", "package_name": "com.ninedroid.warm", "app_name": "Warm"})
+        out = tool_build_android({"workspace": ws, "path": "warm", "variant": "debug"})
+        for _ in range(60):  # tunggu build selesai (maks ±30 menit)
+            if any(j.exit_code is None for j in JOBS.values() if getattr(j, "ws", "") == ws):
+                time.sleep(30)
+            else:
+                break
+        GRADLE_WARM_MARK.write_text(time.strftime("%Y-%m-%d") + "\n" + str(out)[:300])
+        subprocess.run(["docker", "rm", "-f", container_name(ws)], capture_output=True)
+        shutil.rmtree(WS_DIR / ws, ignore_errors=True)
+    except Exception as e:
+        print(f"Pemanasan Gradle gagal: {e}", flush=True)
 
 
 def _status_snapshot() -> dict:
@@ -3795,9 +4157,27 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
         if not raw:
             return 400, {"error": "audio kosong"}
         r = transcribe_audio(raw, str(data.get("lang") or "id"), data.get("words") if isinstance(data.get("words"), list) else None)
-        return (501 if "error" in r else 200), r
+        return (503 if r.get("loading") else 501 if "error" in r else 200), r
     if path == "/api/voice" and method == "GET":
         return 200, voice_status()
+    if path == "/api/voice/test" and method == "POST":
+        return tts_audio(str(data.get("text") or "Halo, ini contoh suara dari 9droid. Apakah terdengar seperti suaramu?"),
+                         str(data.get("voice") or "id-ID-GadisNeural"))
+    if path == "/api/warm" and method == "POST":
+        hosts = {str(e.get("base_url") or "").rstrip("/") for e in (data.get("endpoints") or []) if isinstance(e, dict)}
+        for h in list(hosts)[:6]:
+            if h.startswith("http"):
+                threading.Thread(target=warm_connection, args=(h + "/",), daemon=True).start()
+        ws = data.get("workspace")
+        if ws and not NO_DOCKER:
+            threading.Thread(target=lambda: _safe(lambda: ensure_container(ws_name(ws))), daemon=True).start()
+        return 200, {"ok": True}
+    if path == "/api/speed" and method == "GET":
+        if not SPEED and SPEED_FILE.exists():
+            SPEED.update(load_json(SPEED_FILE, {}))
+        return 200, {"endpoints": [dict(v, key=k.split("|")[0]) for k, v in SPEED.items()]}
+    if path == "/api/speed/test" and method == "POST":
+        return 200, {"results": speed_test([e for e in (data.get("endpoints") or []) if isinstance(e, dict)][:6])}
     if path == "/api/voice/vocab" and method in ("POST", "PUT"):
         words = [str(w).strip()[:40] for w in (data.get("words") or []) if str(w).strip()][:200]
         save_json(STT_VOCAB, words)
@@ -4174,6 +4554,7 @@ def main():
         threading.Thread(target=backup_loop, daemon=True).start()
         threading.Thread(target=weekly_loop, daemon=True).start()
         threading.Thread(target=warm_voice, daemon=True).start()
+        threading.Thread(target=warm_gradle, daemon=True).start()
     threading.Thread(target=scheduler_loop, daemon=True).start()
     for f in CHAT_DIR.glob("*.json"):
         r = load_run(f.stem)
