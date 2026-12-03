@@ -40,7 +40,8 @@ class VpsTasks(
 
     /** Endpoint model (format OpenAI-compatible) dari grup router agent, maks 3 untuk cadangan. */
     suspend fun endpoints(groupId: String?, max: Int = 3, kind: ApiRouterEngine.Kind = ApiRouterEngine.Kind.CHAT): List<Map<String, Any?>> =
-        router.orderedCandidates(groupId, kind).second.asSequence().mapNotNull { router.resolve(it) }.take(max).map { ep ->
+        (router.orderedCandidates(groupId, kind).second + fallbackCandidates(groupId, kind)).distinctBy { it.key.id }
+            .asSequence().mapNotNull { router.resolve(it) }.take(max).map { ep ->
             val base = when (ep.providerType) {
                 ProviderType.GEMINI -> ep.baseUrl.trimEnd('/') + "/openai"
                 else -> ep.baseUrl
@@ -51,6 +52,12 @@ class VpsTasks(
                 "price_in" to price.inputPerM, "price_out" to price.outputPerM
             )
         }.toList()
+
+    /** Key grup cadangan (Umum) ditaruh di belakang agar agent di VPS tidak macet bila grupnya gagal. */
+    private suspend fun fallbackCandidates(groupId: String?, kind: ApiRouterEngine.Kind) =
+        if (kind != ApiRouterEngine.Kind.CHAT || groupId == null) emptyList() else
+            (context.applicationContext as NineDroidApplication).container.settingsRepository.current.fallbackGroupId
+                ?.takeIf { it != groupId }?.let { router.orderedCandidates(it, kind).second.take(2) }.orEmpty()
 
     /** Kirim model & instruksi agent default ke VPS (dipakai jadwal kind=agent). */
     suspend fun pushDefaultConfig() {

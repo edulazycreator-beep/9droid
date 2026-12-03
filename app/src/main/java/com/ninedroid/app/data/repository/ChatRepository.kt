@@ -53,4 +53,6 @@ class ChatRepository(private val dao: ChatDao) {
     suspend fun setSummary(id: String, summary: String?, count: Int) = dao.setSummary(id, summary, count)
 
     fun newId(): String = UUID.randomUUID().toString()
+
+    suspend fun costByAgent(since: Long) = dao.costByAgent(since)
 }

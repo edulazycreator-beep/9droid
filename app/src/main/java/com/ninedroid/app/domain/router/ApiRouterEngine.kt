@@ -70,7 +70,9 @@ class ApiRouterEngine(
     private val logs: RoutingLogRepository,
     private val cooldown: CooldownTracker,
     /** Dibaca tiap request: izinkan fallback lintas provider. */
-    private val crossProviderFallback: () -> Boolean = { false }
+    private val crossProviderFallback: () -> Boolean = { false },
+    /** Grup cadangan (mis. "Umum"): dipinjam bila semua key di grup agent gagal/habis. */
+    private val fallbackGroupId: () -> String? = { null }
 ) {
     private val roundRobin = ConcurrentHashMap<String, AtomicInteger>()
 
@@ -176,8 +178,11 @@ class ApiRouterEngine(
      */
     suspend fun stream(groupId: String?, request: LlmRequest, listener: Listener): RoutedResult {
         val (group, groupCandidates) = orderedCandidates(groupId)
-        // Grup tanpa key chat (mis. hanya berisi model gambar): pakai key chat lain bila diizinkan.
-        val candidates = if (groupCandidates.isEmpty() && groupId != null && crossProviderFallback()) {
+        val fb = fallbackGroupId()?.takeIf { it != groupId && groupId != null }
+        // Grup kosong/semua cooldown: pinjam grup cadangan dulu, lalu (bila diizinkan) key chat lain.
+        val fbStart = if (groupCandidates.isEmpty() && fb != null) orderedCandidates(fb).second else emptyList()
+        if (fbStart.isNotEmpty()) logs.log(RoutingEvent.FALLBACK, "Grup agent tidak punya key siap → pakai grup cadangan", group?.id)
+        val candidates = if (fbStart.isNotEmpty()) fbStart else if (groupCandidates.isEmpty() && groupId != null && crossProviderFallback()) {
             orderedCandidates(null).second
         } else groupCandidates
         if (candidates.isEmpty()) {
@@ -205,11 +210,22 @@ class ApiRouterEngine(
         val queue = candidates.take(maxAttempts).toMutableList()
         var allCrossable = true
         var extended = false
+        var fbAdded = fbStart.isNotEmpty()
         var index = -1
         while (true) {
             index++
             if (index >= queue.size) {
-                if (!extended && allCrossable && failures.isNotEmpty() && crossProviderFallback()) {
+                // Semua key grup agent gagal → pinjam grup cadangan supaya agent tidak macet.
+                if (!fbAdded && fb != null && failures.isNotEmpty()) {
+                    fbAdded = true
+                    val tried = queue.map { it.key.id }.toSet()
+                    val extra = orderedCandidates(fb).second.filter { it.key.id !in tried && it.key.status != KeyStatus.ERROR }.take(3)
+                    if (extra.isNotEmpty()) {
+                        logs.log(RoutingEvent.FALLBACK, "Semua key grup agent gagal → pinjam grup cadangan: ${extra.joinToString { it.key.alias }}", group?.id)
+                        queue += extra
+                    }
+                }
+                if (index >= queue.size && !extended && allCrossable && failures.isNotEmpty() && crossProviderFallback()) {
                     extended = true
                     val triedKeys = queue.map { it.key.id }.toSet()
                     val triedProviders = queue.map { it.provider.id }.toSet()

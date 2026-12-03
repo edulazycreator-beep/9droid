@@ -149,7 +149,8 @@ class AppContainer(context: Context) {
             client = llmClient,
             logs = routingLogRepository,
             cooldown = cooldownTracker,
-            crossProviderFallback = { settingsRepository.current.crossProviderFallback }
+            crossProviderFallback = { settingsRepository.current.crossProviderFallback },
+            fallbackGroupId = { settingsRepository.current.fallbackGroupId }
         ).also { it.alertSink = keyNotifier }
     }
 

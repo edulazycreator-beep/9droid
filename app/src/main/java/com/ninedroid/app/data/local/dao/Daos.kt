@@ -204,6 +204,14 @@ interface ChatDao {
     @Query("SELECT COALESCE(SUM(costMicros), 0) FROM messages WHERE createdAt >= :since")
     suspend fun costSince(since: Long): Long
 
+    /** Biaya & jumlah balasan per agent (agent chat) sejak [since]. */
+    @Query(
+        "SELECT s.agentProfileId AS agentId, COALESCE(SUM(m.costMicros), 0) AS micros, COUNT(m.id) AS replies, " +
+            "COALESCE(SUM(m.promptTokens + m.completionTokens), 0) AS tokens FROM messages m " +
+            "JOIN chat_sessions s ON s.id = m.sessionId WHERE m.createdAt >= :since AND m.role = 'ASSISTANT' GROUP BY s.agentProfileId"
+    )
+    suspend fun costByAgent(since: Long): List<AgentCost>
+
     @Upsert
     suspend fun upsertSession(session: ChatSessionEntity)
 
@@ -297,3 +305,6 @@ interface McpServerDao {
     @Query("UPDATE mcp_servers SET toolsJson = :toolsJson, lastSyncAt = :now, lastError = :error WHERE id = :id")
     suspend fun updateSync(id: String, toolsJson: String, now: Long, error: String?)
 }
+
+/** Hasil agregasi biaya per agent. */
+data class AgentCost(val agentId: String?, val micros: Long, val replies: Int, val tokens: Long)

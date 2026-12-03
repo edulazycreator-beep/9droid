@@ -141,6 +141,7 @@ fun RouterDashboardScreen(
             }
             item { Hero(state) }
             item { Stats(state) }
+            item { AgentGroupsCard() }
             item {
                 Box(Modifier.padding(horizontal = NineSpacing.ScreenH, vertical = 24.dp)) {
                     if (state.rows.isEmpty()) {
