@@ -11,6 +11,8 @@ android {
     compileSdk = 35
 
     defaultConfig {
+        // Hanya prosesor HP (ARM); x86 hanya dipakai emulator → APK jauh lebih kecil.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         applicationId = "com.ninedroid.app"
         minSdk = 26
         targetSdk = 35
