@@ -131,7 +131,7 @@ fun VoiceProfileRows() {
         }
         Text(
             if (st == null) "Whisper (pengenal suara akurat) & kloning suara berjalan di VPS. Tanpa itu, mode panggilan memakai suara & pengenal bawaan HP."
-            else "Whisper ${if (st.bool("stt")) "✓ ${st.str("stt_model")}${if (st.bool("stt_loaded")) "" else " (memuat…)"}" else "belum terpasang"} · " +
+            else "Suara natural ${if (st.bool("tts")) "✓" else "✗ (edge-tts belum terpasang)"} · Whisper ${if (st.bool("stt")) "✓ ${st.str("stt_model")}${if (st.bool("stt_loaded")) "" else " (memuat…)"}" else "belum terpasang"} · " +
                 "kloning suara ${if (st.bool("clone")) "✓" else "menyiapkan…"} · jalankan 9runner update bila belum",
             style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
         )

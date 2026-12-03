@@ -49,7 +49,7 @@ pip3 install -q --break-system-packages --upgrade edge-tts >/dev/null 2>&1 || pi
 # Mode panggilan: pengenal suara Whisper & kloning suara (OpenVoice V2, ONNX di CPU).
 # Satu per satu + cadangan --ignore-installed (numpy bawaan Ubuntu sering menolak ditimpa); error dicatat di log.
 say "Memasang mesin suara (Whisper & kloning suara)…"
-for p in soundfile soxr onnxruntime faster-whisper; do
+for p in edge-tts soundfile soxr onnxruntime faster-whisper; do
   pip3 install -q --break-system-packages "$p" >>/var/log/9runner-voice.log 2>&1 \
     || pip3 install -q --break-system-packages --ignore-installed "$p" >>/var/log/9runner-voice.log 2>&1 \
     || echo "  ⚠️  Gagal memasang $p — lihat: tail -40 /var/log/9runner-voice.log"

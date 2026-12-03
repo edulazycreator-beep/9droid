@@ -340,10 +340,27 @@ class VoiceCall(
         listen()
     }
 
+    private var warnedFallback = false
+
     private suspend fun fetchAudio(text: String, tag: String?): Pair<ByteArray, String>? {
-        if (!naturalVoice() || !api.isConnected()) return null
+        if (!naturalVoice()) return null
+        if (!api.isConnected()) { warnFallback("VPS tidak tersambung"); return null }
         val (rate, pitch) = VoiceTags.prosody(tag)
-        return api.ttsAudio(text, voiceName(), rate, pitch)
+        val audio = api.ttsAudio(text, voiceName(), rate, pitch)
+        if (audio == null) {
+            // Coba suara natural biasa bila suara kloning gagal, baru terakhir suara HP.
+            if (voiceName().startsWith("clone:")) api.ttsAudio(text, "id-ID-ArdiNeural", rate, pitch)?.let {
+                warnFallback("suara kloning gagal, memakai Ardi"); return it
+            }
+            warnFallback("suara natural VPS gagal (cek edge-tts di VPS)")
+        }
+        return audio
+    }
+
+    private fun warnFallback(why: String) {
+        if (warnedFallback) return
+        warnedFallback = true
+        _state.update { it.copy(error = "Memakai suara HP: $why") }
     }
 
     private suspend fun playAudio(audio: Pair<ByteArray, String>) {
