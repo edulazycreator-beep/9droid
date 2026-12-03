@@ -3191,9 +3191,16 @@ def transcribe_audio(raw: bytes, lang: str = "id", extra: list | None = None) ->
     try:
         Path(tmp).write_bytes(raw)
         t0 = time.time()
+        # Baca audio sendiri (soundfile + soxr) — tidak bergantung pada PyAV yang sering berubah API.
+        import soundfile as sf
+        wav, sr = sf.read(tmp, dtype="float32", always_2d=True)
+        audio = wav.mean(axis=1)
+        if sr != 16000:
+            import soxr
+            audio = soxr.resample(audio, sr, 16000).astype("float32")
         model = _stt()
         with _stt_lock:
-            segs, info = model.transcribe(tmp, language=(lang or None), beam_size=1, vad_filter=True,
+            segs, info = model.transcribe(audio, language=(lang or None), beam_size=1, vad_filter=True,
                                           initial_prompt="Kosakata: " + ", ".join(dict.fromkeys(words)) + ".",
                                           condition_on_previous_text=False)
             text = " ".join(x.text.strip() for x in segs).strip()
