@@ -373,7 +373,7 @@ fun SettingsScreen(
                     )
                 }
                 Divider(inset = 18.dp)
-                MascotSettingsRows()
+                com.ninedroid.app.ui.mascot.MascotSettingsRows()
                 Divider(inset = 18.dp)
                 run {
                     val repo = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container.settingsRepository
