@@ -93,7 +93,7 @@ class RemoteChat(
             ),
             "agents" to visible.map {
                 mapOf(
-                    "name" to it.name, "emoji" to it.emoji, "system" to it.systemPrompt,
+                    "name" to it.name, "emoji" to it.emoji, "system" to it.systemPrompt + skills.playbookBlock(it.name),
                     "role" to it.systemPrompt.substringBefore('\n').take(140),
                     "max_iterations" to it.maxIterations, "temperature" to it.temperature
                 )

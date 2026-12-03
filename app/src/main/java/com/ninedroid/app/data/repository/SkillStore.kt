@@ -35,7 +35,8 @@ class SkillStore(context: Context) {
         var merged = list
         val edit = prefs.edit()
         var changed = false
-        for ((flag, added) in listOf(K_DESIGN to com.ninedroid.app.domain.design.DesignSkills.skills, K_V2 to SKILLS_V2, K_V3 to SKILLS_V3)) {
+        for ((flag, added) in listOf(K_DESIGN to com.ninedroid.app.domain.design.DesignSkills.skills, K_V2 to SKILLS_V2, K_V3 to SKILLS_V3,
+                K_DESIGN2 to com.ninedroid.app.domain.design.DesignSkills.extraSkills, K_V4 to AgentPlaybooks.skills)) {
             if (prefs.getBoolean(flag, false)) continue
             val have = merged.map { it.name.lowercase() }.toSet()
             merged = (merged + added.filter { it.name !in have }).sortedBy { it.name }
@@ -78,7 +79,14 @@ class SkillStore(context: Context) {
             "Permintaan pengguna: " + rest.ifBlank { "(tidak ada tambahan — jalankan skill dengan asumsi wajar, tanyakan bila benar-benar perlu)" }
     }
 
-    fun promptList(): String = all().joinToString("\n") { "- ${it.name}: ${it.description}" }
+    fun promptList(): String = all().filterNot { it.name.startsWith("agen-") }.joinToString("\n") { "- ${it.name}: ${it.description}" }
+
+    /** Skill standar kerja milik agent ini ("agen-<nama>"), dipasang otomatis ke instruksinya. */
+    fun forAgent(agentName: String): Skill? = find(AgentPlaybooks.skillName(agentName))
+
+    /** Blok instruksi standar kerja untuk ditempel ke system prompt agent (kosong bila tidak ada). */
+    fun playbookBlock(agentName: String): String =
+        forAgent(agentName)?.let { "\n\n[STANDAR KERJA — skill /${it.name}; ikuti urutannya]\n" + it.instructions.trim() }.orEmpty()
 
     companion object {
         private const val KEY = "skills"
@@ -87,6 +95,8 @@ class SkillStore(context: Context) {
         private const val K_DESIGN = "design_skills_v1"
         private const val K_V2 = "skills_v2"
         private const val K_V3 = "skills_v3"
+        private const val K_DESIGN2 = "design_skills_v2"
+        private const val K_V4 = "skills_v4_agents"
 
         /** Gelombang 3: riset mendalam, gaya tulisan, desain dari gambar, diskusi, video, subtitle, produksi live. */
         private val SKILLS_V3 = listOf(
@@ -150,7 +160,7 @@ B) MENULIS — saat diminta menulis atas nama pengguna, cari dulu profil "Gaya t
             )
         )
 
-        val DEFAULTS get() = BASE_DEFAULTS + SKILLS_V2 + SKILLS_V3 + com.ninedroid.app.domain.design.DesignSkills.skills
+        val DEFAULTS get() = BASE_DEFAULTS + SKILLS_V2 + SKILLS_V3 + com.ninedroid.app.domain.design.DesignSkills.skills + AgentPlaybooks.skills
 
         /** Skill tambahan gelombang 2: jadwal, tim paralel, pratinjau Android, aplikasi lengkap, rencana. */
         private val SKILLS_V2 = listOf(
@@ -174,7 +184,7 @@ Bila pengguna minta perubahan tampilan, ubah kode lalu ulangi langkah 3–4 untu
             Skill(
                 "aplikasi-lengkap", "Buat aplikasi lengkap dengan login & database (backend di VPS)",
                 """Bangun aplikasi utuh: database + backend + tampilan (Android atau web), memakai VPS Runner.
-1. Tanyakan maksimal 1 hal penting bila ambigu (ask_user), lalu tulis rencana (update_todos): tabel data, endpoint API, layar.
+1. Pahami dulu: tanyakan dengan ask_user sampai jelas (data, pengguna, fitur, tampilan), konfirmasi ringkasannya, lalu tulis rencana (update_todos): tabel data, endpoint API, layar.
 2. Database: runner__database (PostgreSQL permanen) — buat skema dengan migrasi SQL yang bisa diulang.
 3. Backend: Node (Express/Fastify) atau Python (FastAPI) di workspace, baca DATABASE_URL dari env. Wajib: daftar/masuk dengan password di-hash (bcrypt/argon2), token sesi/JWT, validasi input, CORS, error JSON yang jelas, endpoint /health.
 4. Jalankan sebagai layanan permanen: runner__service (dapat URL publik). Uji tiap endpoint dengan curl.
@@ -186,7 +196,7 @@ Bila pengguna minta perubahan tampilan, ubah kode lalu ulangi langkah 3–4 untu
         private val BASE_DEFAULTS = listOf(
             Skill(
                 "apk", "Buat aplikasi Android lengkap sampai APK siap pasang",
-                """Delegasikan ke agent "Android Builder" (bila kamu bukan Android Builder). Alur: tanyakan maksimal 1 hal penting dengan ask_user bila permintaan ambigu → susun daftar tugas → buat repo (type=android) → scaffold → tulis fitur → build (VPS Runner bila tersedia, kalau tidak GitHub Actions) sampai hijau → kirim link APK + ringkasan fitur."""
+                """Delegasikan ke agent "Android Builder" (bila kamu bukan Android Builder). Alur: pahami dulu (tanya dengan ask_user sampai jelas, lalu konfirmasi ringkasan) → susun daftar tugas → buat repo (type=android) → scaffold → tulis fitur → build (VPS Runner bila tersedia, kalau tidak GitHub Actions) sampai hijau → kirim link APK + ringkasan fitur."""
             ),
             Skill(
                 "landing", "Buat landing page/website satu halaman yang rapi lalu publikasikan",

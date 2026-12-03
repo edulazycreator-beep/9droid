@@ -69,7 +69,9 @@ data class AppSettings(
     val guestMode: Boolean = false,
     val guestPin: String = "",
     /** Selalu pakai model offline di HP (bila sudah diunduh). */
-    val offlineOnly: Boolean = false
+    val offlineOnly: Boolean = false,
+    /** Agent wajib bertanya sampai paham & minta konfirmasi sebelum mengerjakan tugas besar. */
+    val clarifyFirst: Boolean = true
 )
 
 class SettingsRepository(context: Context) {
@@ -122,7 +124,8 @@ class SettingsRepository(context: Context) {
         voiceName = prefs.getString(K_VOICE_NAME, "id-ID-GadisNeural") ?: "id-ID-GadisNeural",
         guestMode = prefs.getBoolean(K_GUEST, false),
         guestPin = prefs.getString(K_GUEST_PIN, "") ?: "",
-        offlineOnly = prefs.getBoolean(K_OFFLINE, false)
+        offlineOnly = prefs.getBoolean(K_OFFLINE, false),
+        clarifyFirst = prefs.getBoolean(K_CLARIFY, true)
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -169,6 +172,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_GUEST, next.guestMode)
             .putString(K_GUEST_PIN, next.guestPin)
             .putBoolean(K_OFFLINE, next.offlineOnly)
+            .putBoolean(K_CLARIFY, next.clarifyFirst)
             .apply()
         _settings.value = next
     }
@@ -215,5 +219,6 @@ class SettingsRepository(context: Context) {
         private const val K_GUEST = "guest_mode"
         private const val K_GUEST_PIN = "guest_pin"
         private const val K_OFFLINE = "offline_only"
+        private const val K_CLARIFY = "clarify_first"
     }
 }

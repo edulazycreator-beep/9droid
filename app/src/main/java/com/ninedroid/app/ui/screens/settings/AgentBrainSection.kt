@@ -41,6 +41,14 @@ fun AgentBrainRows() {
     )
     Divider(inset = 18.dp)
     com.ninedroid.app.ui.components.SwitchRow(
+        "Tanya dulu sampai paham",
+        "Sebelum mengerjakan tugas besar, agent bertanya (beberapa ronde bila perlu) lalu meminta konfirmasi ringkasannya",
+        settings.clarifyFirst,
+        { v -> container.settingsRepository.update { it.copy(clarifyFirst = v) } },
+        horizontalPadding = 18.dp
+    )
+    Divider(inset = 18.dp)
+    com.ninedroid.app.ui.components.SwitchRow(
         "Pilih agent otomatis",
         "Chat baru dengan Asisten dialihkan ke agent spesialis yang cocok (Android, Web, Gambar, Riset, Kode)",
         settings.autoAgent,

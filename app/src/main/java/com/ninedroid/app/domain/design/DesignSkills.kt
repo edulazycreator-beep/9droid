@@ -15,7 +15,7 @@ object DesignSkills {
     fun kindOf(name: String): String? = ALL.firstOrNull { it.skill.name.equals(name, true) }?.kind
     val skills: List<SkillStore.Skill> get() = ALL.map { it.skill }
 
-    private const val COMMON_ANDROID = """
+    internal const val COMMON_ANDROID = """
 CARA MENERAPKAN (Jetpack Compose):
 - Buat ui/theme/Color.kt (object berisi semua warna di atas), Type.kt (Typography lengkap), Shape.kt (radius) dan Theme.kt yang memasang MaterialTheme dengan token tersebut. Jangan menulis warna/ukuran langsung di layar — selalu lewat token.
 - Komponen dasar dibuat sekali di ui/components (tombol, kartu, field, baris daftar, chip, bottom bar) lalu dipakai ulang.
@@ -33,7 +33,7 @@ AUDIT DESAIN SEBELUM SELESAI (wajib, tulis hasilnya singkat di jawaban akhir):
 5. Sentuhan ≥ 48dp, kontras cukup, teks tidak terpotong.
 Bila ada yang melanggar, perbaiki dulu baru build."""
 
-    private const val COMMON_WEB = """
+    internal const val COMMON_WEB = """
 CARA MENERAPKAN (web):
 - Satu index.html dengan CSS di <style>; semua token sebagai CSS variable di :root. Jangan menulis warna/ukuran langsung di komponen.
 - Mobile-first: rancang 375px dulu, lalu breakpoint 768px & 1120px. Lebar konten maks 1120px.
@@ -49,7 +49,12 @@ AUDIT DESAIN SEBELUM SELESAI (wajib, tulis hasilnya singkat di jawaban akhir):
 5. Tombol & link punya state hover/active.
 Bila ada yang melanggar, perbaiki dulu baru publikasikan."""
 
-    private val ALL = listOf(
+    private val ALL: List<Design> by lazy { BASE + DesignSkillsExtra.designs }
+
+    /** Skill desain gelombang 2 (20 gaya) — untuk menambahkannya ke pengguna lama. */
+    val extraSkills: List<SkillStore.Skill> get() = DesignSkillsExtra.designs.map { it.skill }
+
+    private val BASE = listOf(
         // ------------------------------------------------------------------ Android
         Design(
             SkillStore.Skill(
@@ -256,7 +261,7 @@ $COMMON_WEB"""
 
     // ------------------------------------------------------------------ pratinjau
 
-    private fun previewAndroid(
+    internal fun previewAndroid(
         bg: String, surface: String, text: String, muted: String, primary: String, onPrimary: String, accent: String,
         radius: Int, font: String, fontLink: String, glow: String, title: String, appName: String, border: String
     ): String = """<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -299,7 +304,7 @@ h1{font-size:30px;line-height:1.15;font-weight:600;letter-spacing:-.02em;margin-
 <div class="nav"><i class="on">Beranda</i><i>Proyek</i><i>Profil</i></div>
 </div></body></html>"""
 
-    private fun previewWeb(
+    internal fun previewWeb(
         bg: String, surface: String, text: String, muted: String, accent: String, accentInk: String,
         font: String, headFont: String, fontLink: String, line: String, glow: String, radius: Int, brand: String, headline: String
     ): String = """<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">

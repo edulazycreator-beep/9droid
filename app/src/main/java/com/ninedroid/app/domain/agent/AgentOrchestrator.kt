@@ -685,6 +685,9 @@ class AgentOrchestrator(
     private fun buildSystemPrompt(profile: AgentProfileEntity, enabled: List<String>, summary: String?): String {
         return buildString {
             append(profile.systemPrompt.trim())
+            // Skill standar kerja agent ini (agen-<nama>) + aturan tanya dulu sampai paham.
+            skills?.playbookBlock(profile.name)?.let { append(it) }
+            if (AskUserTool.NAME in enabled && settings.current.clarifyFirst) append(com.ninedroid.app.data.repository.AgentPlaybooks.CLARIFY_RULE)
             if (enabled.isNotEmpty()) {
                 append("\nKamu memiliki akses ke tool: ").append(enabled.joinToString(", ")).append('.')
                 append(" Panggil tool hanya bila benar-benar diperlukan, gunakan hasilnya secara jujur, ")
@@ -733,7 +736,7 @@ class AgentOrchestrator(
             append("\nUntuk informasi yang bisa berubah atau terbaru (berita, harga, versi, siapa menjabat), cari dulu dengan web_search, ")
             append("baca sumber dengan web_fetch, lalu sebutkan URL sumber. Jangan mengandalkan ingatan untuk hal terkini.")
         }
-        if (AskUserTool.NAME in enabled) {
+        if (AskUserTool.NAME in enabled && !settings.current.clarifyFirst) {
             append("\nBila permintaan untuk pekerjaan besar ambigu dan salah tebak mahal, tanyakan dulu dengan ask_user (pilihan singkat). ")
             append("Untuk hal kecil, putuskan sendiri dan sebutkan asumsimu.")
         }
