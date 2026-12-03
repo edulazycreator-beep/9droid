@@ -29,7 +29,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -2300,8 +2300,8 @@ def exec_tool(run, agent, name, args, depth, parent_step):
         if name == "write_files":
             fl = args.get("files") or []
             record_session_files(run, [str(f.get("path", "")) for f in ([fl] if isinstance(fl, dict) else fl) if isinstance(f, dict)])
-        elif name == "workspace" and args.get("action") in ("import", "restore"):
-            record_session_files(run, [str(args.get("path") or ".")])
+        elif name == "workspace" and args.get("action") == "import" and args.get("path"):
+            record_session_files(run, [str(args["path"])])
         elif name == "shell":
             run["_wrote"] = True
         if isinstance(out, dict):
@@ -2613,6 +2613,16 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                     messages.append({"role": "tool", "tool_call_id": c.get("id", ""),
                                      "content": "Argumen terpotong batas output — TIDAK dijalankan. Pecah jadi panggilan lebih kecil (satu file per panggilan)."})
                     continue
+            # Snapshot workspace sebelum perubahan pertama di run ini (bisa dikembalikan).
+            if name in ("write_files", "shell", "android_scaffold") and risk_of(name, args) != "none" and not run.get("_snapped"):
+                run["_snapped"] = True
+                try:
+                    sid_ = make_snapshot(run["workspace"], "Sebelum: " + re.sub(r"\s+", " ", run.get("input") or "")[:140])
+                    if sid_:
+                        new_step(run, "ROUTING", "📸 Snapshot workspace", output=f"Snapshot {sid_} — bisa dikembalikan dengan "
+                                 "\"kembalikan ke sebelum tadi\".", iteration=it, parent=parent_step)
+                except Exception:
+                    pass
             step = new_step(run, "TOOL_CALL", name, input_=json.dumps(args, ensure_ascii=False, indent=1), status="RUNNING",
                             iteration=it, parent=parent_step) if name != "delegate_to_agent" else None
             if step is not None:
@@ -2623,15 +2633,6 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
             mm = (run.get("_mcp_map") or {}).get(name)
             if mm and not mm.get("read_only"):
                 level = "write"
-            if level != "none" and name in ("write_files", "shell", "android_scaffold") and not run.get("_snapped"):
-                run["_snapped"] = True
-                try:
-                    sid_ = make_snapshot(run["workspace"], "Sebelum: " + re.sub(r"\s+", " ", run.get("input") or "")[:140])
-                    if sid_:
-                        new_step(run, "ROUTING", "📸 Snapshot workspace", output=f"Snapshot {sid_} — bisa dikembalikan dengan "
-                                 "\"kembalikan ke sebelum tadi\".", iteration=it, parent=parent_step)
-                except Exception:
-                    pass
             mode = run.get("approval_mode", "auto")
             allowed = run.setdefault("allowed_tools", [])
             need = (level == "destructive" and mode != "full") or (level == "write" and mode == "ask" and name not in allowed)
