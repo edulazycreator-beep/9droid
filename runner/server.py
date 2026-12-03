@@ -1028,13 +1028,16 @@ def scheduler_loop():
                 items = load_json(SCHED_FILE, [])
                 due = [i for i in items if i["next"] <= time.time()]
                 for i in due:
-                    i["next"] = next_run(i["when"], time.time())
+                    if not str(i["when"]).startswith("once "):
+                        i["next"] = next_run(i["when"], time.time())
                     i["last"] = time.time()
                 if due:
+                    # Pesan terjadwal sekali-jalan dihapus setelah dijalankan.
+                    items = [i for i in items if not (i in due and str(i["when"]).startswith("once "))]
                     save_json(SCHED_FILE, items)
             for i in due:
                 start_task(i["text"], title=f"⏰ {i['name']}", workspace=i["workspace"],
-                           kind=i["kind"], source="schedule")
+                           kind=i["kind"], source="schedule", session_id=i.get("session_id", ""))
         except Exception as e:  # jangan biarkan scheduler mati
             print("scheduler error:", e, flush=True)
 
@@ -2836,6 +2839,17 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
         prompt = str(data.get("prompt") or "").strip()
         if not prompt:
             return 400, {"error": "prompt kosong"}
+        at = float(data.get("at") or 0)
+        if at > time.time() + 30:
+            # Pesan terjadwal: dijalankan VPS pada waktunya (HP boleh mati), hasilnya masuk ke chat asal.
+            with _sched_lock:
+                items = load_json(SCHED_FILE, [])
+                sid = secrets.token_hex(4)
+                items.append({"id": sid, "name": str(data.get("title") or prompt[:40]), "when": f"once {int(at)}",
+                              "next": at, "text": prompt, "kind": "agent", "workspace": data.get("workspace") or "tugas",
+                              "session_id": str(data.get("session_id") or ""), "created": time.time()})
+                save_json(SCHED_FILE, items)
+            return 200, {"id": sid, "status": "scheduled", "at": at}
         t = start_task(prompt, title=str(data.get("title") or ""), workspace=data.get("workspace") or "tugas",
                        kind="agent", source="app", session_id=str(data.get("session_id") or ""),
                        endpoints=data.get("endpoints"), system=data.get("system"))

@@ -171,7 +171,8 @@ data class ChatActions(
     val onNewChatInFolder: (String) -> Unit = {},
     val onVoiceMode: () -> Unit = {},
     val onShareLink: (String) -> Unit = {},
-    val onSteer: () -> Unit = {}
+    val onSteer: () -> Unit = {},
+    val onSchedule: () -> Unit = {}
 )
 
 @Composable
@@ -187,6 +188,14 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
 
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         viewModel.addAttachments(uris)
+    }
+    var scheduling by remember { mutableStateOf(false) }
+    if (scheduling) {
+        ScheduleDialog(onDismiss = { scheduling = false }) { at ->
+            scheduling = false
+            viewModel.scheduleMessage(input, at)
+            input = ""
+        }
     }
     // Mode suara: dengar → kirim otomatis → jawaban dibacakan → dengar lagi, sampai dibatalkan.
     var voiceMode by remember { mutableStateOf(false) }
@@ -284,6 +293,7 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
                 input = ""
             },
             onStop = viewModel::stop,
+            onSchedule = { scheduling = true },
             onSteer = {
                 viewModel.steer(input)
                 input = ""
@@ -1554,6 +1564,16 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                             plusMenu = false
                             actions.onAttach()
                         }
+                        val settingsRepo = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container.settingsRepository
+                        val learn = settingsRepo.settings.collectAsState().value.learnMode
+                        MenuRow(NineIcons.Sparkle, if (learn) "Mode belajar: aktif" else "Mode belajar (jelaskan langkahnya)") {
+                            settingsRepo.update { it.copy(learnMode = !it.learnMode) }
+                            plusMenu = false
+                        }
+                        MenuRow(NineIcons.History, "Jadwalkan pesan ini…") {
+                            plusMenu = false
+                            actions.onSchedule()
+                        }
                         MenuRow(NineIcons.Speaker, "Mode suara (ngobrol bolak-balik)") {
                             plusMenu = false
                             actions.onVoiceMode()
@@ -1757,6 +1777,34 @@ private fun FolderEditor(
             com.ninedroid.app.ui.screens.agents.KnowledgeSection(com.ninedroid.app.data.repository.FolderStore.knowledgeId(initial.id))
         } else {
             Text("Simpan dulu, lalu buka Atur untuk menambah dokumen.", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+        }
+    }
+}
+
+
+/** Pilih waktu kirim pesan terjadwal. */
+@Composable
+private fun ScheduleDialog(onDismiss: () -> Unit, onPick: (Long) -> Unit) {
+    fun at(hour: Int, plusDays: Int): Long = java.util.Calendar.getInstance().apply {
+        add(java.util.Calendar.DAY_OF_YEAR, plusDays)
+        set(java.util.Calendar.HOUR_OF_DAY, hour); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0)
+    }.timeInMillis.let { if (it < System.currentTimeMillis()) it + 86_400_000L else it }
+    val now = System.currentTimeMillis()
+    val options = listOf(
+        "30 menit lagi" to now + 30 * 60_000L,
+        "1 jam lagi" to now + 60 * 60_000L,
+        "3 jam lagi" to now + 3 * 60 * 60_000L,
+        "Nanti malam 21.00" to at(21, 0),
+        "Dini hari 02.00 (VPS sepi)" to at(2, 1).let { if (it - now > 86_400_000L) it - 86_400_000L else it },
+        "Besok pagi 07.00" to at(7, 1)
+    )
+    Dialog(onDismissRequest = onDismiss) {
+        Column(Modifier.widthIn(max = 400.dp).background(NineColors.Elevated, Radius.Panel).padding(vertical = 14.dp)) {
+            Text("Jadwalkan pesan", style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText,
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
+            Text("Isi kolom chat dikirim ke agent VPS pada waktu yang dipilih.", style = MaterialTheme.typography.bodySmall,
+                color = NineColors.TertiaryText, modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp))
+            options.forEach { (label, t) -> MenuRow(NineIcons.History, label) { onPick(t) } }
         }
     }
 }

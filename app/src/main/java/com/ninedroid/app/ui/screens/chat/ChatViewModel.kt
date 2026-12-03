@@ -227,9 +227,36 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun newChat() = openSession(null)
+    fun newChat() {
+        manualAgent = false
+        openSession(null)
+    }
+
+    /** Agent dipilih manual untuk chat ini → pemilihan otomatis tidak dipakai. */
+    private var manualAgent = false
+
+    /** Pilih agent spesialis otomatis dari isi pesan pertama (hanya bila agent aktif = Asisten bawaan). */
+    private suspend fun autoPickAgent(input: String, current: AgentProfileEntity): AgentProfileEntity {
+        if (manualAgent || local.value.sessionId != null) return current
+        val b = container.builtinAgents
+        if (current.id != b.idFor("assistant")) return current
+        val t = input.lowercase()
+        val key = when {
+            Regex("play ?store|aab|listing|rilis ke store").containsMatchIn(t) -> "storekit"
+            Regex("aplikasi android|apk|\\bapp\\b|aplikasi (catatan|kasir|toko|hp)|jetpack|compose|kotlin").containsMatchIn(t) -> "android"
+            Regex("website|landing page|situs|halaman web|html|web ").containsMatchIn(t) -> "web"
+            Regex("gambar|logo|ikon|ilustrasi|poster|foto produk").containsMatchIn(t) && !t.contains("aplikasi") -> "image"
+            Regex("riset|bandingkan|perbandingan|cari tahu|analisis pasar|rangkum dari").containsMatchIn(t) -> "research"
+            Regex("repo|bug|error|kode|refactor|python|javascript|script").containsMatchIn(t) -> "coder"
+            else -> null
+        } ?: return current
+        val picked = b.idFor(key)?.let { agentRepo.get(it) } ?: return current
+        local.update { it.copy(selectedAgentId = picked.id, notice = "Agent dipilih otomatis: ${picked.emoji} ${picked.name} · ketuk nama agent untuk mengganti") }
+        return picked
+    }
 
     fun selectAgent(agentId: String) {
+        manualAgent = true
         local.update { it.copy(selectedAgentId = agentId) }
         container.settingsRepository.update { it.copy(lastAgentId = agentId) }
         val sessionId = local.value.sessionId ?: return
@@ -477,7 +504,11 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     /** Mode rencana: agent menyusun rencana dulu, lalu pengguna menyetujui sebelum dijalankan. */
     fun togglePlanFirst() = local.update { it.copy(planFirst = !it.planFirst) }
 
-    private fun planWrap(text: String): String {
+    private fun planWrap(raw: String): String {
+        // Mode belajar: agent menjelaskan langkah dengan bahasa sederhana supaya pengguna ikut belajar.
+        val text = if (container.settingsRepository.current.learnMode) raw + "\n\n[MODE BELAJAR] Saat bekerja, jelaskan singkat " +
+            "apa yang kamu lakukan dan KENAPA, dengan bahasa sederhana untuk pemula. Di akhir, beri bagian \"Yang bisa dipelajari\" " +
+            "(2–4 poin: konsep, istilah, atau perintah penting beserta artinya)." else raw
         if (!local.value.planFirst) return text
         local.update { it.copy(planFirst = false) } // sekali pakai
         return text + "\n\n[MODE RENCANA] Jangan jalankan tool yang MENGUBAH apa pun dulu (membaca, mencari, dan melihat file boleh). " +
@@ -704,6 +735,33 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     // Tugas latar di VPS ("/vps tugas")
     // -----------------------------------------------------------------
 
+    /** Pesan terjadwal: dikirim ke VPS sekarang, dijalankan pada [atMillis]; hasilnya lewat notifikasi & chat ini. */
+    fun scheduleMessage(text: String, atMillis: Long) {
+        val prompt = text.trim()
+        if (prompt.isEmpty()) {
+            local.update { it.copy(error = "Tulis pesannya dulu, lalu pilih Jadwalkan.") }
+            return
+        }
+        viewModelScope.launch {
+            val agent = state.value.selectedAgent ?: agentRepo.getDefault() ?: return@launch
+            val session = local.value.sessionId?.let { chatRepo.getSession(it) }
+                ?: chatRepo.createSession("⏰ " + prompt.take(44), agent.id).also { s -> local.update { it.copy(sessionId = s.id) } }
+            val whenText = java.text.SimpleDateFormat("EEEE d MMM, HH.mm", java.util.Locale("id", "ID")).format(java.util.Date(atMillis))
+            chatRepo.saveMessage(MessageEntity(id = chatRepo.newId(), sessionId = session.id, role = MessageRole.USER, content = "⏰ ($whenText) $prompt"))
+            val note = try {
+                container.vpsTasks.start(session.id, agent, prompt, atMillis)
+                "⏰ Pesan dijadwalkan **$whenText** dan akan dijalankan agent di VPS — HP boleh mati. Hasilnya dikirim sebagai notifikasi " +
+                    "dan muncul di chat ini. Batalkan lewat Panel VPS → Jadwal."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "Gagal menjadwalkan: ${e.message}. Pesan terjadwal butuh VPS Runner yang tersambung."
+            }
+            chatRepo.saveMessage(MessageEntity(id = chatRepo.newId(), sessionId = session.id, role = MessageRole.ASSISTANT, content = note, providerName = "VPS Runner"))
+            watchVpsTasks()
+        }
+    }
+
     private fun startVpsTask(input: String) {
         val prompt = input.removePrefix("/vps").trim()
         if (prompt.isEmpty()) {
@@ -758,11 +816,12 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
         }
         container.tts.stop()
         job = viewModelScope.launch {
-            val agent = state.value.selectedAgent ?: agentRepo.getDefault()
-            if (agent == null) {
+            val agent0 = state.value.selectedAgent ?: agentRepo.getDefault()
+            if (agent0 == null) {
                 local.update { it.copy(error = "Belum ada profil agent. Buat di tab Agents.") }
                 return@launch
             }
+            val agent = if (container.settingsRepository.current.autoAgent) autoPickAgent(input, agent0) else agent0
             val title = input.lineSequence().firstOrNull()?.take(48)?.ifBlank { null } ?: atts.firstOrNull()?.name ?: "Chat baru"
             val session = local.value.sessionId?.let { chatRepo.getSession(it) }
                 ?: chatRepo.createSession(title, agent.id).also { s ->

@@ -67,17 +67,20 @@ class VpsTasks(
         )
     }
 
-    suspend fun start(sessionId: String, agent: AgentProfileEntity, prompt: String): String {
+    /** [atMillis] diisi = pesan terjadwal: VPS menjalankannya pada waktu itu (HP boleh mati). */
+    suspend fun start(sessionId: String, agent: AgentProfileEntity, prompt: String, atMillis: Long? = null): String {
         val eps = endpoints(agent.routerGroupId)
         require(eps.isNotEmpty()) { "Tidak ada API key aktif untuk agent ini" }
         runCatching { pushDefaultConfig() }
         val res = api.startTask(
             mapOf(
                 "prompt" to prompt, "title" to prompt.lineSequence().first().take(60), "session_id" to sessionId,
-                "workspace" to "tugas", "endpoints" to eps, "system" to agent.systemPrompt
+                "workspace" to "tugas", "endpoints" to eps, "system" to agent.systemPrompt,
+                "at" to (atMillis?.let { it / 1000.0 } ?: 0)
             )
         )
         val id = res.str("id") ?: error("Runner tidak mengembalikan id tugas")
+        if (atMillis != null) return id
         prefs.edit().putString("t_$id", "$sessionId|${agent.emoji} ${agent.name}").apply()
         Scheduler.apply(context, true)
         return id

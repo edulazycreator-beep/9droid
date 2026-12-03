@@ -68,6 +68,9 @@ class BuiltinAgents(context: Context, private val repo: AgentRepository) {
         repo.setHidden(hidden)
     }
 
+    /** Id agent bawaan berdasarkan kunci katalog (mis. "android", "web"). */
+    fun idFor(key: String): String? = prefs.getString("id_$key", null)
+
     fun isBuiltin(agentId: String): Boolean = CATALOG.any { prefs.getString("id_${it.key}", null) == agentId }
 
     /** true bila agent bawaan ini sudah diubah pengguna (tidak ikut pembaruan otomatis). */

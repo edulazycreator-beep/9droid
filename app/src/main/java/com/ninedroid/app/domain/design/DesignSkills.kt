@@ -23,6 +23,8 @@ CARA MENERAPKAN (Jetpack Compose):
 - Sentuhan minimal 48dp, kontras teks ≥ 4.5:1, dukung font besar (jangan potong teks penting).
 - Sebelum build, cek ulang setiap layar: jarak konsisten, tidak ada warna di luar palet.
 
+PILIHAN VISUAL: bila gaya/warna/tata letak belum jelas, buat 2–3 pratinjau kecil (kanvas type=html, satu per opsi, beri judul "Opsi A/B/C"), lalu tanyakan dengan ask_user pilihan "Opsi A", "Opsi B", "Opsi C" sebelum membangun penuh.
+
 AUDIT DESAIN SEBELUM SELESAI (wajib, tulis hasilnya singkat di jawaban akhir):
 1. Cari warna/ukuran yang ditulis langsung di layar (grep "Color(0x", ".sp", ".dp" di luar folder theme) — pindahkan ke token.
 2. Pastikan hanya memakai warna palet skill ini; aksen dipakai sesuai aturannya.

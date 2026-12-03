@@ -35,7 +35,7 @@ class SkillStore(context: Context) {
         var merged = list
         val edit = prefs.edit()
         var changed = false
-        for ((flag, added) in listOf(K_DESIGN to com.ninedroid.app.domain.design.DesignSkills.skills, K_V2 to SKILLS_V2)) {
+        for ((flag, added) in listOf(K_DESIGN to com.ninedroid.app.domain.design.DesignSkills.skills, K_V2 to SKILLS_V2, K_V3 to SKILLS_V3)) {
             if (prefs.getBoolean(flag, false)) continue
             val have = merged.map { it.name.lowercase() }.toSet()
             merged = (merged + added.filter { it.name !in have }).sortedBy { it.name }
@@ -86,8 +86,71 @@ class SkillStore(context: Context) {
 
         private const val K_DESIGN = "design_skills_v1"
         private const val K_V2 = "skills_v2"
+        private const val K_V3 = "skills_v3"
 
-        val DEFAULTS get() = BASE_DEFAULTS + SKILLS_V2 + com.ninedroid.app.domain.design.DesignSkills.skills
+        /** Gelombang 3: riset mendalam, gaya tulisan, desain dari gambar, diskusi, video, subtitle, produksi live. */
+        private val SKILLS_V3 = listOf(
+            Skill(
+                "riset-mendalam", "Riset mendalam dari banyak sumber, hasilnya laporan lengkap bersumber",
+                """Lakukan riset mendalam:
+1. Pecah pertanyaan jadi 4–8 sub-pertanyaan (update_todos). Bila VPS Runner tersambung, jalankan pencarian berat di sana.
+2. Untuk tiap sub-pertanyaan, panggil web_search/web_fetch SEKALIGUS (paralel) — minimal 10 sumber berbeda total; utamakan sumber primer (situs resmi, jurnal, data pemerintah) dan yang terbaru.
+3. Catat fakta penting beserta URL-nya. Bila sumber saling bertentangan, tulis keduanya dan jelaskan mana yang lebih kuat.
+4. Tulis laporan ke kanvas (type=markdown): Ringkasan (5 poin), Temuan per bagian, Perbandingan (tabel bila cocok), Kesimpulan & rekomendasi, Batasan, dan Daftar sumber bernomor. Setiap klaim penting diberi nomor sumber [1].
+5. Di chat cukup ringkasan 3–5 kalimat + ajakan membuka kanvas."""
+            ),
+            Skill(
+                "gaya-tulisan", "Pelajari gaya tulisanmu dari contoh, lalu tulis caption/email/deskripsi seperti kamu",
+                """Dua mode:
+A) BELAJAR — bila pengguna memberi contoh tulisannya (teks/berkas): analisis panjang kalimat, sapaan, pilihan kata, campuran bahasa (Indonesia/daerah/Inggris), emoji, tanda baca, nada (santai/formal), struktur (poin/paragraf), kata khas. Simpan ringkasan profil ke memori (tool memory, action=add) dengan awalan "Gaya tulisan pengguna:" (maks 8 poin padat). Tampilkan profilnya & minta koreksi.
+B) MENULIS — saat diminta menulis atas nama pengguna, cari dulu profil "Gaya tulisan pengguna" di memori lalu tulis persis dengan gaya itu (bukan gaya AI umum). Beri 2 variasi pendek bila cocok. Bila profil belum ada, minta 3–5 contoh tulisan dulu."""
+            ),
+            Skill(
+                "desain-dari-gambar", "Buat layar aplikasi/halaman web dari screenshot atau sketsa",
+                """Pengguna melampirkan screenshot/sketsa. Lakukan:
+1. Uraikan yang terlihat: tata letak (header, kartu, daftar, navigasi), hierarki teks, warna dominan (perkirakan hex), sudut, jarak, ikon, keadaan (kosong/terisi).
+2. Tanyakan singkat (ask_user) bila perlu: tiru persis, atau padukan dengan skill desain tertentu (desain-9droid, android-material, web-minimal, dll.)? Jangan meniru logo/merek/aset milik pihak lain — ganti dengan milik pengguna atau placeholder netral.
+3. Buat hasilnya: Android → Composable Jetpack Compose dengan token tema; Web → satu file HTML/CSS. Tampilkan dulu di kanvas (HTML) untuk pratinjau.
+4. Sebutkan perbedaan yang disengaja dan tawarkan penyesuaian."""
+            ),
+            Skill(
+                "diskusi", "Dua agent dengan sudut pandang berbeda mendiskusikan idemu, lalu beri kesimpulan",
+                """Adakan diskusi untuk ide/keputusan pengguna:
+1. Pilih 2 peran yang saling melengkapi sesuai topik (mis. Developer vs Desainer, Pebisnis vs Pengguna, Optimis vs Skeptis). Umumkan perannya.
+2. Panggil delegate_to_agent untuk keduanya SEKALIGUS (paralel) dengan task: beri pendapat dari sudut peranmu (kelebihan, risiko, saran konkret, maks 200 kata).
+3. Ronde 2: kirim pendapat masing-masing ke pihak lain (paralel) untuk ditanggapi singkat (setuju/tidak + alasan).
+4. Tulis hasil: ringkasan tiap pihak, titik sepakat, titik beda, dan REKOMENDASI akhir yang jelas + langkah berikutnya. Netral; jangan mengulang panjang."""
+            ),
+            Skill(
+                "video", "Buat video pendek (promosi aplikasi/konten) dari teks atau gambar, lengkap suara & subtitle",
+                """Buat video pendek di VPS Runner (butuh VPS):
+1. Tulis naskah singkat (15–60 detik) dibagi per adegan: teks layar + narasi. Tanyakan rasio (9:16 untuk Reels/TikTok, 16:9 untuk YouTube) bila belum jelas.
+2. Visual per adegan: generate_image (atau gambar/screenshot dari pengguna). Simpan berurutan di folder video/.
+3. Narasi suara Indonesia natural: pip install edge-tts (sekali), lalu edge-tts --voice id-ID-GadisNeural (wanita) atau id-ID-ArdiNeural (pria) --text "…" --write-media adegan1.mp3 --write-subtitles adegan1.vtt.
+4. Rangkai dengan ffmpeg: tiap gambar tampil sepanjang audionya (efek zoom halus zoompan opsional), gabungkan audio, tempel subtitle (subtitles=…:force_style='FontName=DejaVu Sans,FontSize=14,Outline=2'), musik latar pelan bila ada. Output mp4 H.264 (-preset veryfast -crf 23), 1080x1920 atau 1920x1080.
+5. Kirim lewat runner file_link + ringkasan; tawarkan revisi (teks, suara, durasi)."""
+            ),
+            Skill(
+                "subtitle", "Buat subtitle otomatis untuk video/audio (bahasa Indonesia + terjemahan)",
+                """Pengguna melampirkan video/audio (atau link). Di VPS Runner:
+1. Transkrip: python3 /opt/9r-bin/transcribe.py '{"path":"video.mp4","language":"id"}' → menghasilkan video.srt & video.txt di samping file (faster-whisper; hapus "language" untuk deteksi otomatis, tambah "model":"medium" bila butuh lebih akurat).
+2. Rapikan teks: perbaiki ejaan & tanda baca tanpa mengubah waktu; pecah baris > 42 karakter; maks 2 baris per teks.
+3. Bila diminta terjemahan: terjemahkan tiap baris (pertahankan nomor & waktu) → video.en.srt (atau bahasa lain). Bisa juga dua bahasa dalam satu baris.
+4. Bila diminta "bakar" ke video: ffmpeg -i video -vf "subtitles=video.srt:force_style='FontName=DejaVu Sans,FontSize=16,Outline=2,MarginV=40'" -c:a copy -preset veryfast -crf 23 out.mp4
+5. Kirim file_link untuk .srt dan video hasil."""
+            ),
+            Skill(
+                "produksi-live", "Asisten produksi live/video: judul, deskripsi, thumbnail, jadwal, dan klip pendek",
+                """Bantu produksi konten live/video:
+1. Tanyakan topik, platform (YouTube/TikTok/Instagram/Facebook), dan tanggal bila belum ada.
+2. Buat: 5 pilihan judul (≤ 60 karakter, menarik tanpa clickbait menyesatkan), deskripsi dengan poin & tagar relevan, daftar tag, dan jadwal unggah/tayang yang disarankan.
+3. Thumbnail: generate_image 1280x720 dengan teks besar singkat (3–5 kata), kontras tinggi; beri 2 variasi.
+4. Bila ada rekaman panjang di VPS: transkrip (python3 /opt/9r-bin/transcribe.py '{"path":"rekaman.mp4","language":"id"}' → rekaman.srt), pilih 3–5 momen terbaik (dengan alasan & waktu), potong jadi klip vertikal 9:16 dengan ffmpeg (crop tengah, subtitle terbakar), kirim file_link tiap klip.
+5. Checklist sebelum live: audio, cahaya, overlay, koneksi, judul & thumbnail terpasang."""
+            )
+        )
+
+        val DEFAULTS get() = BASE_DEFAULTS + SKILLS_V2 + SKILLS_V3 + com.ninedroid.app.domain.design.DesignSkills.skills
 
         /** Skill tambahan gelombang 2: jadwal, tim paralel, pratinjau Android, aplikasi lengkap, rencana. */
         private val SKILLS_V2 = listOf(

@@ -57,7 +57,11 @@ data class AppSettings(
     /** Tema: dark | light | system. */
     val theme: String = "dark",
     /** Pengenalan 3 layar sudah dilihat. */
-    val introSeen: Boolean = false
+    val introSeen: Boolean = false,
+    /** Pilih agent spesialis otomatis dari pesan pertama. */
+    val autoAgent: Boolean = true,
+    /** Mode belajar: agent menjelaskan langkah & alasannya dengan bahasa sederhana. */
+    val learnMode: Boolean = false
 )
 
 class SettingsRepository(context: Context) {
@@ -103,7 +107,9 @@ class SettingsRepository(context: Context) {
         autoApproveSessions = prefs.getStringSet(K_AUTO_SESS, emptySet())?.toSet() ?: emptySet(),
         budgetPerReplyUsd = prefs.getFloat(K_BUDGET, 0f),
         theme = prefs.getString(K_UI_THEME, "dark") ?: "dark",
-        introSeen = prefs.getBoolean(K_INTRO, false)
+        introSeen = prefs.getBoolean(K_INTRO, false),
+        autoAgent = prefs.getBoolean(K_AUTO_AGENT, true),
+        learnMode = prefs.getBoolean(K_LEARN, false)
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -143,6 +149,8 @@ class SettingsRepository(context: Context) {
             .putFloat(K_BUDGET, next.budgetPerReplyUsd)
             .putString(K_UI_THEME, next.theme)
             .putBoolean(K_INTRO, next.introSeen)
+            .putBoolean(K_AUTO_AGENT, next.autoAgent)
+            .putBoolean(K_LEARN, next.learnMode)
             .apply()
         _settings.value = next
     }
@@ -182,5 +190,7 @@ class SettingsRepository(context: Context) {
         private const val K_BUDGET = "budget_per_reply_usd"
         private const val K_UI_THEME = "ui_theme"
         private const val K_INTRO = "intro_seen"
+        private const val K_AUTO_AGENT = "auto_agent"
+        private const val K_LEARN = "learn_mode"
     }
 }
