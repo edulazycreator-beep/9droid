@@ -30,7 +30,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
