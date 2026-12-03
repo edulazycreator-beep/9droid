@@ -47,7 +47,13 @@ apt-get install -y -qq python3 python3-pip curl ca-certificates ufw openssl qren
 # Suara natural (TTS) untuk 9droid.
 pip3 install -q --break-system-packages --upgrade edge-tts >/dev/null 2>&1 || pip3 install -q --upgrade edge-tts >/dev/null 2>&1 || true
 # Mode panggilan: pengenal suara Whisper & kloning suara (OpenVoice V2, ONNX di CPU).
-pip3 install -q --break-system-packages --upgrade faster-whisper onnxruntime soundfile soxr numpy >/dev/null 2>&1 || true
+# Satu per satu + cadangan --ignore-installed (numpy bawaan Ubuntu sering menolak ditimpa); error dicatat di log.
+say "Memasang mesin suara (Whisper & kloning suara)…"
+for p in soundfile soxr onnxruntime faster-whisper; do
+  pip3 install -q --break-system-packages "$p" >>/var/log/9runner-voice.log 2>&1 \
+    || pip3 install -q --break-system-packages --ignore-installed "$p" >>/var/log/9runner-voice.log 2>&1 \
+    || echo "  ⚠️  Gagal memasang $p — lihat: tail -40 /var/log/9runner-voice.log"
+done
 command -v docker >/dev/null || apt-get install -y -qq docker.io </dev/null >/dev/null
 systemctl enable --now docker >/dev/null 2>&1 || true
 
