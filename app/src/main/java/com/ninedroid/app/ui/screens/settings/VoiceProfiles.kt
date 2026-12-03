@@ -67,6 +67,7 @@ fun VoiceProfileRows() {
     val s by c.settingsRepository.settings.collectAsState()
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<JsonObject?>(null) }
+    var vpsProblem by remember { mutableStateOf<String?>(null) }
     var msg by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
@@ -75,7 +76,20 @@ fun VoiceProfileRows() {
     var vocab by remember(s.sttVocab) { mutableStateOf(s.sttVocab) }
 
     LaunchedEffect(reload) {
-        status = runCatching { if (c.runnerApi.isConnected()) c.runnerApi.rpc("GET", "/api/voice") else null }.getOrNull()
+        vpsProblem = null
+        if (!c.runnerApi.isConnected()) {
+            status = null
+            vpsProblem = "VPS belum tersambung di aplikasi (Pengaturan → VPS Runner)."
+            return@LaunchedEffect
+        }
+        val r = runCatching { c.runnerApi.rpc("GET", "/api/voice") }
+        status = r.getOrNull()
+        r.exceptionOrNull()?.let { e ->
+            val m = e.message.orEmpty()
+            vpsProblem = if (m.contains("versi lama", true) || m.contains("tidak dikenal", true) || m.contains("not found", true))
+                "VPS tersambung, tapi runner-nya versi lama. Jalankan 9runner update di VPS, tunggu ±5 menit, lalu ketuk Cek lagi."
+            else "VPS tersambung, tapi status suara gagal dibaca: ${m.take(120)}"
+        }
     }
 
     fun upload(label: String, wav: ByteArray) {
@@ -111,8 +125,12 @@ fun VoiceProfileRows() {
     Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Suara mode panggilan", style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
         val st = status
+        vpsProblem?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = NineColors.StatusError)
+            GhostButton("Cek lagi", icon = NineIcons.Refresh, color = NineColors.SecondaryText, onClick = { reload++ })
+        }
         Text(
-            if (st == null) "Sambungkan VPS untuk Whisper (pengenal suara akurat) & kloning suara. Tanpa VPS memakai suara & pengenal bawaan HP."
+            if (st == null) "Whisper (pengenal suara akurat) & kloning suara berjalan di VPS. Tanpa itu, mode panggilan memakai suara & pengenal bawaan HP."
             else "Whisper ${if (st.bool("stt")) "✓ ${st.str("stt_model")}${if (st.bool("stt_loaded")) "" else " (memuat…)"}" else "belum terpasang"} · " +
                 "kloning suara ${if (st.bool("clone")) "✓" else "menyiapkan…"} · jalankan 9runner update bila belum",
             style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
@@ -141,12 +159,12 @@ fun VoiceProfileRows() {
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SecondaryButton("Rekam suaraku", icon = NineIcons.Mic, loading = busy, onClick = {
-                if (st == null) { msg = "Sambungkan VPS dulu"; return@SecondaryButton }
+                if (st == null) { msg = vpsProblem ?: "Status VPS belum terbaca"; return@SecondaryButton }
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) recording = true
                 else micPerm.launch(Manifest.permission.RECORD_AUDIO)
             })
             SecondaryButton("Unggah audio", icon = NineIcons.Upload, loading = busy, onClick = {
-                if (st == null) { msg = "Sambungkan VPS dulu"; return@SecondaryButton }
+                if (st == null) { msg = vpsProblem ?: "Status VPS belum terbaca"; return@SecondaryButton }
                 pickAudio.launch("audio/*")
             })
         }
