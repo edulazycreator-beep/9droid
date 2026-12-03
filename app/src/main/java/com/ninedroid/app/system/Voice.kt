@@ -114,7 +114,7 @@ class TtsController(private val context: Context) {
 
     companion object {
         /** Bersihkan markdown agar enak dibacakan. */
-        fun plain(md: String): String = md
+        fun plain(md: String): String = VoiceTags.strip(md)
             .replace(Regex("```[\\s\\S]*?```"), " (blok kode) ")
             .replace(Regex("`([^`]*)`"), "$1")
             .replace(Regex("!?\\[([^\\]]*)]\\([^)]*\\)"), "$1")

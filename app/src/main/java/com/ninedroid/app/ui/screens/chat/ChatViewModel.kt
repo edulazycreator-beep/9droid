@@ -508,11 +508,29 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     /** Mode rencana: agent menyusun rencana dulu, lalu pengguna menyetujui sebelum dijalankan. */
     fun togglePlanFirst() = local.update { it.copy(planFirst = !it.planFirst) }
 
+    /** Mode panggilan suara aktif: jawaban dibuat bergaya lisan + tanda emosi per kalimat untuk maskot & nada suara. */
+    var voiceCall = false
+
+    /** Kirim ucapan dari mode panggilan; bila pengguna memotong saat agent masih bekerja, hentikan dulu. */
+    fun sendVoice(text: String, interrupt: Boolean) {
+        viewModelScope.launch {
+            if (local.value.streaming.active) {
+                stop()
+                kotlinx.coroutines.withTimeoutOrNull(6000) { while (local.value.streaming.active) kotlinx.coroutines.delay(100) }
+            }
+            send(text)
+        }
+    }
+
     private fun planWrap(raw: String): String {
         // Mode belajar: agent menjelaskan langkah dengan bahasa sederhana supaya pengguna ikut belajar.
-        val text = if (container.settingsRepository.current.learnMode) raw + "\n\n[MODE BELAJAR] Saat bekerja, jelaskan singkat " +
+        var text = if (container.settingsRepository.current.learnMode) raw + "\n\n[MODE BELAJAR] Saat bekerja, jelaskan singkat " +
             "apa yang kamu lakukan dan KENAPA, dengan bahasa sederhana untuk pemula. Di akhir, beri bagian \"Yang bisa dipelajari\" " +
             "(2–4 poin: konsep, istilah, atau perintah penting beserta artinya)." else raw
+        if (voiceCall) text += "\n\n[MODE PANGGILAN SUARA] Jawabanmu dibacakan dengan suara. Gaya lisan yang hangat, singkat (1–4 kalimat " +
+            "kecuali diminta detail), tanpa tabel/daftar panjang/markdown; kode atau hasil panjang tetap boleh ditulis tapi sebutkan " +
+            "\"detailnya ada di chat\". Awali kalimat yang bermuatan emosi dengan SATU tanda: [senang] [semangat] [sedih] [serius] " +
+            "[bingung] [malu] [tenang] — tanda tidak dibacakan. Bila perlu bertanya, tanyakan langsung dalam kalimat (jangan pakai ask_user)."
         if (!local.value.planFirst) return text
         local.update { it.copy(planFirst = false) } // sekali pakai
         return text + "\n\n[MODE RENCANA] Jangan jalankan tool yang MENGUBAH apa pun dulu (membaca, mencari, dan melihat file boleh). " +

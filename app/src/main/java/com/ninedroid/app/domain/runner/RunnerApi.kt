@@ -110,6 +110,25 @@ class RunnerApi(baseClient: OkHttpClient, private val tools: ToolsRepository) {
     suspend fun startTask(fields: Map<String, Any?>) = call("POST", "/api/tasks", body = json(fields))
 
     /** Unggah file ke workspace (ws "_uploads" → /uploads di semua container). Mengembalikan path di container. */
+    /** Suara dari VPS dengan nada per ekspresi (rate "+8%", pitch "+10Hz"); voice "clone:<nama>" = suara kloning. */
+    suspend fun ttsAudio(text: String, voice: String, rate: String = "", pitch: String = ""): Pair<ByteArray, String>? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val c = conn() ?: return@withContext null
+            val json = kotlinx.serialization.json.buildJsonObject {
+                put("text", kotlinx.serialization.json.JsonPrimitive(text)); put("voice", kotlinx.serialization.json.JsonPrimitive(voice))
+                put("rate", kotlinx.serialization.json.JsonPrimitive(rate)); put("pitch", kotlinx.serialization.json.JsonPrimitive(pitch))
+            }.toString()
+            val req = okhttp3.Request.Builder().url(c.base + "/api/tts")
+                .header("Authorization", "Bearer ${c.token}")
+                .post(json.toRequestBody("application/json".toMediaType())).build()
+            runCatching {
+                client.newCall(req).execute().use { r ->
+                    val type = r.header("Content-Type").orEmpty()
+                    if (r.isSuccessful && type.startsWith("audio")) r.body?.bytes()?.let { it to type } else null
+                }
+            }.getOrNull()
+        }
+
     /** Suara natural dari VPS (edge-tts) → MP3, atau null bila VPS belum mendukung. */
     suspend fun ttsMp3(text: String, voice: String): ByteArray? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val c = conn() ?: return@withContext null

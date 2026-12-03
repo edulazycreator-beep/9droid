@@ -1,0 +1,226 @@
+package com.ninedroid.app.ui.screens.settings
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.ninedroid.app.NineDroidApplication
+import com.ninedroid.app.domain.runner.bool
+import com.ninedroid.app.domain.runner.objs
+import com.ninedroid.app.domain.runner.rpc
+import com.ninedroid.app.domain.runner.str
+import com.ninedroid.app.system.AudioDecode
+import com.ninedroid.app.system.VoiceCall
+import com.ninedroid.app.ui.components.Divider
+import com.ninedroid.app.ui.components.GhostButton
+import com.ninedroid.app.ui.components.PillSegmented
+import com.ninedroid.app.ui.components.SecondaryButton
+import com.ninedroid.app.ui.components.SoftTextField
+import com.ninedroid.app.ui.components.SwitchRow
+import com.ninedroid.app.ui.theme.NineColors
+import com.ninedroid.app.ui.theme.NineIcons
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+
+private const val SCRIPT = "Halo, ini suara saya untuk 9droid. Hari ini saya ingin membuat aplikasi yang keren dan bermanfaat. " +
+    "Apakah kamu bisa membantu saya? Tentu saja! Kita mulai dari desain, lalu fitur utama, lalu uji coba. " +
+    "Kalau ada masalah, kita perbaiki bersama dengan tenang. Wah, hasilnya bagus sekali, terima kasih ya!"
+
+/** Suara mode panggilan: pilihan suara, rekam/unggah suaraku (kloning di VPS), kamus kata, potong bicara. */
+@Composable
+fun VoiceProfileRows() {
+    val context = LocalContext.current
+    val c = (context.applicationContext as NineDroidApplication).container
+    val s by c.settingsRepository.settings.collectAsState()
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf<JsonObject?>(null) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
+    var base by remember { mutableStateOf("id-ID-ArdiNeural") }
+    var recording by remember { mutableStateOf(false) }
+    var vocab by remember(s.sttVocab) { mutableStateOf(s.sttVocab) }
+
+    LaunchedEffect(reload) {
+        status = runCatching { if (c.runnerApi.isConnected()) c.runnerApi.rpc("GET", "/api/voice") else null }.getOrNull()
+    }
+
+    fun upload(label: String, wav: ByteArray) {
+        busy = true; msg = "Mengunggah & memproses suara…"
+        scope.launch {
+            msg = runCatching {
+                val r = c.runnerApi.rpc(
+                    "POST", "/api/voice/profiles",
+                    mapOf("label" to label, "audio" to Base64.encodeToString(wav, Base64.NO_WRAP), "base" to base)
+                )
+                val name = r.str("name") ?: error(r.str("error") ?: "gagal")
+                c.settingsRepository.update { it.copy(voiceName = "clone:$name", naturalVoice = true) }
+                "Profil suara \"$label\" siap dan dipakai untuk mode panggilan."
+            }.getOrElse { "Gagal: ${it.message}" }
+            busy = false; reload++
+        }
+    }
+
+    val pickAudio = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            busy = true; msg = "Membaca file audio…"
+            val r = runCatching { withContext(Dispatchers.IO) { AudioDecode.toWav(context, uri, 90) } }
+            busy = false
+            r.onSuccess { res ->
+                if (res.seconds < 10f) msg = "Audio terlalu pendek (${res.seconds.toInt()} detik). Minimal 10 detik, ideal 30–90 detik."
+                else upload("Suaraku", res.wav)
+            }.onFailure { msg = "File tidak bisa dibaca: ${it.message}" }
+        }
+    }
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) recording = true else msg = "Izin mikrofon ditolak" }
+
+    Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Suara mode panggilan", style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
+        val st = status
+        Text(
+            if (st == null) "Sambungkan VPS untuk Whisper (pengenal suara akurat) & kloning suara. Tanpa VPS memakai suara & pengenal bawaan HP."
+            else "Whisper ${if (st.bool("stt")) "✓ ${st.str("stt_model")}${if (st.bool("stt_loaded")) "" else " (memuat…)"}" else "belum terpasang"} · " +
+                "kloning suara ${if (st.bool("clone")) "✓" else "menyiapkan…"} · jalankan 9runner update bila belum",
+            style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
+        )
+        val profiles = st?.objs("profiles").orEmpty()
+        val options = listOf("id-ID-GadisNeural" to "Gadis (wanita)", "id-ID-ArdiNeural" to "Ardi (pria)") +
+            profiles.map { "clone:${it.str("name")}" to "🎙 ${it.str("label")} (${it.str("seconds")?.substringBefore('.')} dtk)" }
+        options.forEach { (id, label) ->
+            Row(Modifier.fillMaxWidth().clickable { c.settingsRepository.update { it.copy(voiceName = id, naturalVoice = true) } }.padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(if (s.voiceName == id) "●" else "○", color = if (s.voiceName == id) NineColors.PrimaryText else NineColors.FaintText)
+                Text("  $label", style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText, modifier = Modifier.weight(1f))
+                if (id.startsWith("clone:")) GhostButton("Hapus", icon = NineIcons.Trash, color = NineColors.TertiaryText, onClick = {
+                    scope.launch {
+                        runCatching { c.runnerApi.rpc("DELETE", "/api/voice/profiles/${id.removePrefix("clone:")}") }
+                        if (s.voiceName == id) c.settingsRepository.update { it.copy(voiceName = "id-ID-GadisNeural") }
+                        reload++
+                    }
+                })
+            }
+        }
+        Text("Kloning suaraku (hanya suaramu sendiri atau orang yang sudah mengizinkan)", style = MaterialTheme.typography.labelMedium, color = NineColors.SecondaryText)
+        PillSegmented(
+            options = listOf("id-ID-ArdiNeural", "id-ID-GadisNeural"), selected = base, onSelect = { base = it },
+            label = { if (it.contains("Ardi")) "Suara dasar pria" else "Suara dasar wanita" }
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SecondaryButton("Rekam suaraku", icon = NineIcons.Mic, loading = busy, onClick = {
+                if (st == null) { msg = "Sambungkan VPS dulu"; return@SecondaryButton }
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) recording = true
+                else micPerm.launch(Manifest.permission.RECORD_AUDIO)
+            })
+            SecondaryButton("Unggah audio", icon = NineIcons.Upload, loading = busy, onClick = {
+                if (st == null) { msg = "Sambungkan VPS dulu"; return@SecondaryButton }
+                pickAudio.launch("audio/*")
+            })
+        }
+        Text("Unggah: MP3, M4A, WAV, OGG, atau voice note — 30–90 detik, satu orang, tanpa musik.",
+            style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText)
+        msg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = NineColors.SecondaryText) }
+    }
+    Divider(inset = 18.dp)
+    Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Kamus kata", style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
+        Text("Nama & istilah yang sering kamu ucapkan supaya tidak salah dengar (pisahkan dengan koma).",
+            style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+        SoftTextField(value = vocab, onValueChange = { vocab = it }, label = "mis. YukLive, Kirimly, Compose, build APK")
+        if (vocab != s.sttVocab) SecondaryButton("Simpan kamus", onClick = {
+            c.settingsRepository.update { it.copy(sttVocab = vocab) }
+            scope.launch {
+                runCatching { c.runnerApi.rpc("POST", "/api/voice/vocab", mapOf("words" to vocab.split(',').map { it.trim() }.filter { it.isNotEmpty() })) }
+            }
+        })
+    }
+    Divider(inset = 18.dp)
+    SwitchRow(
+        "Bisa dipotong saat bicara",
+        "Di mode panggilan, langsung bicara saja untuk memotong 9droid — ia berhenti dan mendengarkan.",
+        s.bargeIn, { v -> c.settingsRepository.update { it.copy(bargeIn = v) } }, horizontalPadding = 18.dp
+    )
+
+    if (recording) RecordVoiceDialog(onDismiss = { recording = false }) { wav -> recording = false; upload("Suaraku", wav) }
+}
+
+@SuppressLint("MissingPermission")
+@Composable
+private fun RecordVoiceDialog(onDismiss: () -> Unit, onDone: (ByteArray) -> Unit) {
+    var seconds by remember { mutableIntStateOf(0) }
+    var running by remember { mutableStateOf(false) }
+    val chunks = remember { ArrayList<ShortArray>() }
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            val sr = 22_050
+            val rec = AudioRecord(MediaRecorder.AudioSource.MIC, sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                maxOf(AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT), sr))
+            rec.startRecording()
+            val buf = ShortArray(sr / 10)
+            var total = 0
+            try {
+                while (isActive && running && total < sr * 90) {
+                    val n = rec.read(buf, 0, buf.size)
+                    if (n > 0) { chunks.add(buf.copyOf(n)); total += n; seconds = total / sr }
+                }
+            } finally { rec.stop(); rec.release() }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = { running = false; onDismiss() },
+        title = { Text("Rekam suaramu") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Di ruangan sunyi, HP ±20 cm dari mulut. Bacakan dengan santai & ekspresif (ulangi bila habis):",
+                    style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+                Text(SCRIPT, style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText)
+                Text(if (running) "● Merekam… $seconds dtk (minimal 20, ideal 45–90)" else if (seconds > 0) "Terekam $seconds dtk" else "Siap merekam",
+                    style = MaterialTheme.typography.labelLarge, color = if (running) NineColors.StatusError else NineColors.SecondaryText)
+            }
+        },
+        confirmButton = {
+            if (!running && seconds == 0) TextButton(onClick = { chunks.clear(); running = true }) { Text("Mulai rekam") }
+            else if (running) TextButton(onClick = { running = false }) { Text("Selesai") }
+            else Row {
+                TextButton(onClick = { chunks.clear(); seconds = 0; running = true }) { Text("Ulangi") }
+                TextButton(enabled = seconds >= 20, onClick = { onDone(VoiceCall.wavBytes(chunks.toList(), 22_050)) }) { Text("Pakai") }
+            }
+        },
+        dismissButton = { TextButton(onClick = { running = false; onDismiss() }) { Text("Batal") } },
+        containerColor = NineColors.Elevated
+    )
+}

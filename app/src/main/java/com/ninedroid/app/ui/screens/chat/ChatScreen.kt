@@ -50,6 +50,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -170,6 +171,7 @@ data class ChatActions(
     val onTogglePlan: () -> Unit = {},
     val onNewChatInFolder: (String) -> Unit = {},
     val onVoiceMode: () -> Unit = {},
+    val onVoiceModeLegacy: () -> Unit = {},
     val onShareLink: (String) -> Unit = {},
     val onSteer: () -> Unit = {},
     val onSchedule: () -> Unit = {},
@@ -204,6 +206,10 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
     }
     // Mode suara: dengar → kirim otomatis → jawaban dibacakan → dengar lagi, sampai dibatalkan.
     var voiceMode by remember { mutableStateOf(false) }
+    var callOpen by remember { mutableStateOf(false) }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) callOpen = true else scope.launch { snackbar.showSnackbar("Izin mikrofon dibutuhkan untuk mode panggilan") }
+    }
     var awaitingReply by remember { mutableStateOf(false) }
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
@@ -321,6 +327,11 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
                 }
             },
             onVoiceMode = {
+                if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED) callOpen = true
+                else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+            },
+            onVoiceModeLegacy = {
                 voiceMode = true
                 scope.launch { snackbar.showSnackbar("Mode suara: bicara, jawaban dibacakan. Batalkan pendengar untuk berhenti.") }
                 startVoice()
@@ -364,6 +375,17 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
             }
         )
     )
+    if (callOpen) {
+        DisposableEffect(Unit) {
+            viewModel.voiceCall = true
+            onDispose { viewModel.voiceCall = false }
+        }
+        com.ninedroid.app.ui.mascot.VoiceCallScreen(
+            state = state,
+            onSend = { text, interrupt -> viewModel.sendVoice(text, interrupt) },
+            onClose = { callOpen = false }
+        )
+    }
 }
 
 @Composable

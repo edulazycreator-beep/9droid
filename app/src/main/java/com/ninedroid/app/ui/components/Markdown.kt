@@ -444,7 +444,7 @@ fun MarkdownText(
     modifier: Modifier = Modifier,
     color: Color = NineColors.PrimaryText
 ) {
-    val blocks = remember(markdown) { MarkdownParser.parse(markdown) }
+    val blocks = remember(markdown) { MarkdownParser.parse(com.ninedroid.app.system.VoiceTags.strip(markdown)) }
     val inlineStyles = InlineStyles(
         codeBg = NineColors.Elevated,
         codeFg = NineColors.SecondaryText,

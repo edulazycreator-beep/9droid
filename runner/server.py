@@ -22,6 +22,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -3145,6 +3146,190 @@ def tts_mp3(text: str, voice: str):
         out.unlink(missing_ok=True)
 
 
+# ---------------------------------------------------------------------------
+# Suara: Whisper (pengenal suara), kamus kata, kloning suara (OpenVoice V2 ONNX)
+# ---------------------------------------------------------------------------
+VOICES_DIR = DATA / "voices"
+STT_VOCAB = DATA / "stt_vocab.json"
+OPENVOICE_DIR = DATA / "models" / "openvoice"  # hanya file bobot .onnx (data, bukan kode)
+STT_MODEL = os.environ.get("STT_MODEL", "large-v3-turbo")
+_stt_model = None
+_stt_lock = threading.Lock()
+_ov = None
+_ov_lock = threading.Lock()
+
+
+def stt_available() -> bool:
+    try:
+        import importlib.util
+        return importlib.util.find_spec("faster_whisper") is not None
+    except Exception:
+        return False
+
+
+def _stt():
+    global _stt_model
+    with _stt_lock:
+        if _stt_model is None:
+            from faster_whisper import WhisperModel
+            _stt_model = WhisperModel(STT_MODEL, device="cpu", compute_type="int8",
+                                      cpu_threads=max(2, min(8, (os.cpu_count() or 4) - 2)),
+                                      download_root=str(DATA / "cache" / "whisper"))
+        return _stt_model
+
+
+def stt_vocab() -> list:
+    return [w for w in load_json(STT_VOCAB, []) if isinstance(w, str)][:200]
+
+
+def transcribe_audio(raw: bytes, lang: str = "id", extra: list | None = None) -> dict:
+    if not stt_available():
+        return {"error": "Pengenal suara VPS belum terpasang (jalankan: 9runner update)"}
+    words = ["9droid"] + stt_vocab() + [w for w in (extra or []) if isinstance(w, str)][:50]
+    fd, tmp = tempfile.mkstemp(suffix=".wav")
+    os.close(fd)
+    try:
+        Path(tmp).write_bytes(raw)
+        t0 = time.time()
+        model = _stt()
+        with _stt_lock:
+            segs, info = model.transcribe(tmp, language=(lang or None), beam_size=1, vad_filter=True,
+                                          initial_prompt="Kosakata: " + ", ".join(dict.fromkeys(words)) + ".",
+                                          condition_on_previous_text=False)
+            text = " ".join(x.text.strip() for x in segs).strip()
+        return {"text": text, "lang": info.language, "seconds": round(time.time() - t0, 2)}
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def _openvoice():
+    global _ov
+    with _ov_lock:
+        if _ov is None:
+            if not (OPENVOICE_DIR / "converter.onnx").exists():
+                raise RuntimeError("Model kloning suara belum terpasang (jalankan: 9runner update)")
+            sys.path.insert(0, str(APP_DIR / "bin"))
+            from openvoice_onnx import OpenVoiceONNX
+            _ov = OpenVoiceONNX(str(OPENVOICE_DIR))
+        return _ov
+
+
+def voice_profiles() -> list:
+    out = []
+    for meta in sorted(VOICES_DIR.glob("*.json")) if VOICES_DIR.exists() else []:
+        d = load_json(meta, {})
+        if (VOICES_DIR / f"{meta.stem}.wav").exists():
+            out.append({"name": meta.stem, "label": d.get("label") or meta.stem, "base": d.get("base") or "id-ID-ArdiNeural",
+                        "seconds": d.get("seconds", 0), "created": d.get("created", 0)})
+    return out
+
+
+def save_voice_profile(label: str, raw: bytes, base: str) -> dict:
+    import soundfile as sf
+    import io
+    name = re.sub(r"[^a-z0-9-]+", "-", (label or "suaraku").lower()).strip("-")[:30] or "suaraku"
+    wav, sr = sf.read(io.BytesIO(raw), dtype="float32", always_2d=True)
+    wav = wav.mean(axis=1)
+    secs = len(wav) / sr
+    if secs < 10:
+        raise ValueError(f"Rekaman terlalu pendek ({secs:.0f} detik) — minimal 10 detik, ideal 30–90 detik")
+    wav = wav[: int(sr * 90)]
+    VOICES_DIR.mkdir(parents=True, exist_ok=True)
+    sf.write(VOICES_DIR / f"{name}.wav", wav, sr)
+    if not re.fullmatch(r"[A-Za-z]{2}-[A-Za-z]{2}-[A-Za-z]+Neural", base or ""):
+        base = "id-ID-ArdiNeural"
+    save_json(VOICES_DIR / f"{name}.json", {"label": label or name, "base": base, "seconds": round(min(secs, 90), 1), "created": time.time()})
+    return {"name": name, "seconds": round(min(secs, 90), 1)}
+
+
+def _edge_tts(text: str, voice: str, rate: str = "", pitch: str = "") -> bytes:
+    exe = shutil.which("edge-tts")
+    if not exe:
+        raise RuntimeError("edge-tts belum terpasang di VPS (jalankan: 9runner update)")
+    out = Path(tempfile.mkstemp(suffix=".mp3")[1])
+    try:
+        cmd = [exe, "--voice", voice, "--text", text, "--write-media", str(out)]
+        if re.fullmatch(r"[+-]\d{1,2}%", rate or ""):
+            cmd.append(f"--rate={rate}")
+        if re.fullmatch(r"[+-]\d{1,2}Hz", pitch or ""):
+            cmd.append(f"--pitch={pitch}")
+        r = subprocess.run(cmd, capture_output=True, timeout=120)
+        if r.returncode != 0 or not out.exists() or out.stat().st_size == 0:
+            raise RuntimeError("gagal membuat suara: " + r.stderr.decode("utf-8", "replace")[-300:])
+        return out.read_bytes()
+    finally:
+        out.unlink(missing_ok=True)
+
+
+def tts_audio(text: str, voice: str, rate: str = "", pitch: str = ""):
+    text = re.sub(r"[`*_#>\[\]]", "", text).strip()[:4000]
+    if not text:
+        return 400, {"error": "teks kosong"}
+    try:
+        if voice.startswith("clone:"):
+            name = re.sub(r"[^a-z0-9-]", "", voice[6:])
+            meta = load_json(VOICES_DIR / f"{name}.json", {})
+            ref = VOICES_DIR / f"{name}.wav"
+            if not ref.exists():
+                return 404, {"error": f"profil suara '{name}' tidak ada"}
+            import io
+            import soundfile as sf
+            base = _edge_tts(text, meta.get("base") or "id-ID-ArdiNeural", rate, pitch)
+            src, sr = sf.read(io.BytesIO(base), dtype="float32", always_2d=True)
+            vc = _openvoice()
+            with _ov_lock:
+                if name not in vc._cache:
+                    rw, rsr = sf.read(ref, dtype="float32", always_2d=True)
+                    vc.embed_cached(name, rw.mean(axis=1)[: rsr * 60], rsr)
+                wav, osr = vc.convert(src.mean(axis=1), sr, vc._cache[name], seed=0)
+            buf = io.BytesIO()
+            sf.write(buf, wav, osr, format="WAV", subtype="PCM_16")
+            return 200, {"_raw": buf.getvalue(), "_ctype": "audio/wav"}
+        if not re.fullmatch(r"[A-Za-z]{2}-[A-Za-z]{2}-[A-Za-z]+Neural", voice):
+            voice = "id-ID-GadisNeural"
+        return 200, {"_raw": _edge_tts(text, voice, rate, pitch), "_ctype": "audio/mpeg"}
+    except Exception as e:
+        return 502, {"error": str(e)[:300]}
+
+
+def voice_status() -> dict:
+    return {"stt": stt_available(), "stt_model": STT_MODEL, "stt_loaded": _stt_model is not None,
+            "clone": (OPENVOICE_DIR / "converter.onnx").exists(), "tts": bool(shutil.which("edge-tts")),
+            "profiles": voice_profiles(), "vocab": stt_vocab()}
+
+
+OPENVOICE_URL = "https://huggingface.co/moonbox-dev/OpenVoiceV2-ONNX/resolve/main/int8/"
+
+
+def ensure_openvoice_models():
+    """Unduh bobot model kloning suara (2 file .onnx ±70 MB, data saja) bila belum ada."""
+    OPENVOICE_DIR.mkdir(parents=True, exist_ok=True)
+    for f in ("ref_encoder.onnx", "converter.onnx"):
+        dest = OPENVOICE_DIR / f
+        if dest.exists() and dest.stat().st_size > 1_000_000:
+            continue
+        tmp = dest.with_suffix(".part")
+        with urllib.request.urlopen(OPENVOICE_URL + f, timeout=120) as r, open(tmp, "wb") as out:
+            shutil.copyfileobj(r, out)
+        if tmp.stat().st_size < 1_000_000:
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError(f"unduhan {f} tidak valid")
+        tmp.replace(dest)
+
+
+def warm_voice():
+    """Siapkan mesin suara di latar saat runner menyala: bobot kloning suara & model Whisper (unduh pertama ±800 MB)."""
+    try:
+        ensure_openvoice_models()
+    except Exception as e:
+        print(f"Model kloning suara gagal diunduh: {e}", flush=True)
+    if stt_available():
+        try:
+            _stt()
+        except Exception as e:
+            print(f"Whisper gagal dimuat: {e}", flush=True)
+
+
 def _status_snapshot() -> dict:
     unit = _tunnel_unit()
     return {"t": int(time.time()), "tunnel": bool(unit) and subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode == 0,
@@ -3593,7 +3778,36 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
         save_json(DOMAINS_FILE, d)
         return 200, {"ok": True, "domains": d}
     if path == "/api/tts" and method == "POST":
-        return tts_mp3(str(data.get("text") or ""), str(data.get("voice") or "id-ID-GadisNeural"))
+        return tts_audio(str(data.get("text") or ""), str(data.get("voice") or "id-ID-GadisNeural"),
+                         str(data.get("rate") or ""), str(data.get("pitch") or ""))
+    if path == "/api/stt" and method == "POST":
+        try:
+            raw = base64.b64decode(str(data.get("audio") or ""))
+        except Exception:
+            return 400, {"error": "audio tidak valid"}
+        if not raw:
+            return 400, {"error": "audio kosong"}
+        r = transcribe_audio(raw, str(data.get("lang") or "id"), data.get("words") if isinstance(data.get("words"), list) else None)
+        return (501 if "error" in r else 200), r
+    if path == "/api/voice" and method == "GET":
+        return 200, voice_status()
+    if path == "/api/voice/vocab" and method in ("POST", "PUT"):
+        words = [str(w).strip()[:40] for w in (data.get("words") or []) if str(w).strip()][:200]
+        save_json(STT_VOCAB, words)
+        return 200, {"ok": True, "vocab": words}
+    if path == "/api/voice/profiles" and method == "POST":
+        try:
+            raw = base64.b64decode(str(data.get("audio") or ""))
+            return 200, {"ok": True, **save_voice_profile(str(data.get("label") or "Suaraku"), raw, str(data.get("base") or ""))}
+        except Exception as e:
+            return 400, {"error": str(e)[:300]}
+    m_vp = re.fullmatch(r"/api/voice/profiles/([a-z0-9-]+)", path)
+    if m_vp and method == "DELETE":
+        for ext in ("wav", "json"):
+            (VOICES_DIR / f"{m_vp.group(1)}.{ext}").unlink(missing_ok=True)
+        if _ov is not None:
+            _ov._cache.pop(m_vp.group(1), None)
+        return 200, {"ok": True}
     m_steer = re.fullmatch(r"/api/chat/runs/([a-z0-9]+)/steer", path)
     if m_steer and method == "POST":
         run = RUNS.get(m_steer.group(1))
@@ -3952,6 +4166,7 @@ def main():
         threading.Thread(target=watchdog_loop, daemon=True).start()
         threading.Thread(target=backup_loop, daemon=True).start()
         threading.Thread(target=weekly_loop, daemon=True).start()
+        threading.Thread(target=warm_voice, daemon=True).start()
     threading.Thread(target=scheduler_loop, daemon=True).start()
     for f in CHAT_DIR.glob("*.json"):
         r = load_run(f.stem)

@@ -67,29 +67,43 @@ private val EYE = Color(0xFFFAF8F9)
  * miringkan HP = kepala mengikuti · goyangkan HP = pusing.
  */
 @Composable
-fun Mascot(mood: MascotMood, size: Dp, modifier: Modifier = Modifier, interactive: Boolean = true) {
+fun Mascot(
+    mood: MascotMood,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    interactive: Boolean = true,
+    level: () -> Float = { 0f },
+    talking: Boolean = false,
+    listening: Boolean = false
+) {
     val c = (LocalContext.current.applicationContext as NineDroidApplication).container
     val settings by c.settingsRepository.settings.collectAsState()
     var failed by remember { mutableStateOf(false) }
     val use3d = settings.mascot3d && !failed && size >= 64.dp && MascotRenderer.available
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         if (use3d) {
-            Mascot3D(mood, interactive, settings.mascotGyro, settings.reduceMotion) { failed = true }
+            Mascot3D(mood, interactive, settings.mascotGyro, settings.reduceMotion, level, talking, listening) { failed = true }
         } else {
-            Mascot2D(mood, Modifier.fillMaxSize(), animate = !settings.reduceMotion)
+            Mascot2D(mood, Modifier.fillMaxSize(), animate = !settings.reduceMotion, level = if (talking) level else { { 0f } })
         }
         MoodOverlay(mood, size)
     }
 }
 
 @Composable
-private fun Mascot3D(mood: MascotMood, interactive: Boolean, gyro: Boolean, reduceMotion: Boolean, onFail: () -> Unit) {
+private fun Mascot3D(
+    mood: MascotMood, interactive: Boolean, gyro: Boolean, reduceMotion: Boolean,
+    level: () -> Float, talking: Boolean, listening: Boolean, onFail: () -> Unit
+) {
     val context = LocalContext.current
     var renderer by remember { mutableStateOf<MascotRenderer?>(null) }
     var taps by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(mood, renderer) { renderer?.mood = mood }
     LaunchedEffect(reduceMotion, renderer) { renderer?.reduceMotion = reduceMotion }
+    LaunchedEffect(talking, listening, renderer) {
+        renderer?.let { it.talking = talking; it.listening = listening; it.levelProvider = level }
+    }
     LaunchedEffect(taps) { if (taps > 0) { delay(1200); taps = 0 } }
 
     // Jeda saat aplikasi tidak terlihat (hemat baterai).
@@ -189,7 +203,9 @@ private fun MoodOverlay(mood: MascotMood, size: Dp) {
 
 /** Versi 2D ringan (ukuran kecil, perangkat tanpa 3D, atau 3D dimatikan). */
 @Composable
-fun Mascot2D(mood: MascotMood, modifier: Modifier = Modifier, animate: Boolean = true) {
+fun Mascot2D(mood: MascotMood, modifier: Modifier = Modifier, animate: Boolean = true, level: () -> Float = { 0f }) {
+    var talk by remember { mutableStateOf(0f) }
+    LaunchedEffect(level) { while (true) { talk = talk * 0.5f + level().coerceIn(0f, 1f) * 0.5f; delay(50) } }
     val inf = rememberInfiniteTransition(label = "m2d")
     val bob by inf.animateFloat(-1f, 1f, infiniteRepeatable(tween(1300), RepeatMode.Reverse), label = "bob")
     val wob by inf.animateFloat(-1f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "wob")
@@ -203,12 +219,12 @@ fun Mascot2D(mood: MascotMood, modifier: Modifier = Modifier, animate: Boolean =
             else -> 0f
         }
         translate(0f, dy + if (mood == MascotMood.SAD) 10f * s else 0f) {
-            rotate(tilt, Offset(256f * s, 300f * s)) { drawDroid(s, mood, if (animate) wob else 0f) }
+            rotate(tilt, Offset(256f * s, 300f * s)) { drawDroid(s, mood, if (animate) wob else 0f, talk) }
         }
     }
 }
 
-private fun DrawScope.drawDroid(s: Float, mood: MascotMood, wob: Float) {
+private fun DrawScope.drawDroid(s: Float, mood: MascotMood, wob: Float, talk: Float = 0f) {
     fun p(x: Float, y: Float) = Offset(x * s, y * s)
     val ant = Stroke(20f * s, cap = StrokeCap.Round)
     rotate(if (mood == MascotMood.WORKING) wob * 4f else 0f, p(256f, 224f)) {
@@ -217,7 +233,8 @@ private fun DrawScope.drawDroid(s: Float, mood: MascotMood, wob: Float) {
         if (mood != MascotMood.SLEEP) drawCircle(EYE, 8f * s, p(256f, 138f))
     }
     drawRoundRect(HEAD, p(92f, 220f), Size(328f * s, 196f * s), CornerRadius(98f * s))
-    drawRoundRect(RED, p(132f, 278f), Size(248f * s, 82f * s), CornerRadius(41f * s))
+    val vh = 82f * (1f + talk * 0.38f)
+    drawRoundRect(RED, p(132f, 319f - vh / 2), Size(248f * s, vh * s), CornerRadius(vh / 2 * s))
     val st = Stroke(16f * s, cap = StrokeCap.Round)
     fun arc(cx: Float, lift: Float, y: Float = 329f) =
         drawPath(Path().apply { moveTo((cx - 22f) * s, y * s); quadraticBezierTo(cx * s, (y - lift) * s, (cx + 22f) * s, y * s) }, EYE, style = st)

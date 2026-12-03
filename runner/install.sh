@@ -46,13 +46,15 @@ apt-get update -qq </dev/null
 apt-get install -y -qq python3 python3-pip curl ca-certificates ufw openssl qrencode </dev/null >/dev/null
 # Suara natural (TTS) untuk 9droid.
 pip3 install -q --break-system-packages --upgrade edge-tts >/dev/null 2>&1 || pip3 install -q --upgrade edge-tts >/dev/null 2>&1 || true
+# Mode panggilan: pengenal suara Whisper & kloning suara (OpenVoice V2, ONNX di CPU).
+pip3 install -q --break-system-packages --upgrade faster-whisper onnxruntime soundfile soxr numpy >/dev/null 2>&1 || true
 command -v docker >/dev/null || apt-get install -y -qq docker.io </dev/null >/dev/null
 systemctl enable --now docker >/dev/null 2>&1 || true
 
 say "Menyiapkan folder…"
 mkdir -p "$APP/bin" "$APP/web" "$ETC" "$DATA"/{ws,jobs,preview,keys,uploads,tasks,db} "$DATA"/cache/{gradle,android,npm,pip,whisper}
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo /nonexistent)"
-for f in server.py Dockerfile bin/browse.py bin/transcribe.py web/index.html; do
+for f in server.py Dockerfile bin/browse.py bin/transcribe.py bin/openvoice_onnx.py web/index.html; do
   if [ -f "$SRC_DIR/install.sh" ] && [ -f "$SRC_DIR/$f" ]; then cp "$SRC_DIR/$f" "$APP/$f"; else curl -fsSL "$RAW/$f" -o "$APP/$f"; fi
 done
 chmod +x "$APP"/bin/*.py

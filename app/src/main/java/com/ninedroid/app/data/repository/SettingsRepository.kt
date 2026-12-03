@@ -81,7 +81,11 @@ data class AppSettings(
     /** Kurangi animasi (maskot diam, tanpa memantul). */
     val reduceMotion: Boolean = false,
     /** Maskot kecil di pojok chat. */
-    val mascotInChat: Boolean = true
+    val mascotInChat: Boolean = true,
+    /** Mode panggilan: pengguna bisa memotong saat 9droid bicara. */
+    val bargeIn: Boolean = true,
+    /** Kamus kata khusus untuk pengenal suara (nama proyek, merek, istilah). */
+    val sttVocab: String = ""
 )
 
 class SettingsRepository(context: Context) {
@@ -140,7 +144,9 @@ class SettingsRepository(context: Context) {
         mascot3d = prefs.getBoolean(K_MASCOT3D, true),
         mascotGyro = prefs.getBoolean(K_MASCOT_GYRO, true),
         reduceMotion = prefs.getBoolean(K_REDUCE_MOTION, false),
-        mascotInChat = prefs.getBoolean(K_MASCOT_CHAT, true)
+        mascotInChat = prefs.getBoolean(K_MASCOT_CHAT, true),
+        bargeIn = prefs.getBoolean(K_BARGE_IN, true),
+        sttVocab = prefs.getString(K_STT_VOCAB, "") ?: ""
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -193,6 +199,8 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_MASCOT_GYRO, next.mascotGyro)
             .putBoolean(K_REDUCE_MOTION, next.reduceMotion)
             .putBoolean(K_MASCOT_CHAT, next.mascotInChat)
+            .putBoolean(K_BARGE_IN, next.bargeIn)
+            .putString(K_STT_VOCAB, next.sttVocab)
             .apply()
         _settings.value = next
     }
@@ -245,5 +253,7 @@ class SettingsRepository(context: Context) {
         private const val K_MASCOT_GYRO = "mascot_gyro"
         private const val K_REDUCE_MOTION = "reduce_motion"
         private const val K_MASCOT_CHAT = "mascot_in_chat"
+        private const val K_BARGE_IN = "barge_in"
+        private const val K_STT_VOCAB = "stt_vocab"
     }
 }

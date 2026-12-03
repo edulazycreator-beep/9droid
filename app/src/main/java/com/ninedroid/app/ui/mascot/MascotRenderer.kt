@@ -75,6 +75,13 @@ class MascotRenderer(context: Context, textureView: TextureView) : Choreographer
     var lookX = 0f
     var lookY = 0f
     var reduceMotion = false
+    /** Volume suara 0..1 (mic saat mendengar, suara 9droid saat bicara). */
+    var levelProvider: () -> Float = { 0f }
+    /** 9droid sedang berbicara → visor bergerak seperti mulut. */
+    var talking = false
+    /** 9droid sedang mendengar → lampu antena mengikuti volume suaramu. */
+    var listening = false
+    private var talk = 0f
 
     private var t = 0f
     private var lastNanos = 0L
@@ -117,7 +124,7 @@ class MascotRenderer(context: Context, textureView: TextureView) : Choreographer
         scene.addEntities(asset.entities)
 
         val tm = engine.transformManager
-        (listOf("face", "antenna", "led", "tears", "blush") + EYES.map { "eyes_$it" }).forEach { name ->
+        (listOf("face", "antenna", "led", "visor", "tears", "blush") + EYES.map { "eyes_$it" }).forEach { name ->
             val e = asset.getFirstEntityByName(name)
             if (e != 0) {
                 nodes[name] = e
@@ -244,11 +251,18 @@ class MascotRenderer(context: Context, textureView: TextureView) : Choreographer
             Matrix.rotateM(mtx, 0, pitch, 1f, 0f, 0f)
             Matrix.scaleM(mtx, 0, 1f + sq, 1f - sq, 1f + sq)
         }
+        val lvl = levelProvider().coerceIn(0f, 1f)
+        talk = approach(talk, if (talking) lvl else 0f, 22f, dt)
+        if (listening && lvl > 0.25f) vAntenna += lvl * 0.4f
         setTransform("antenna") { mtx -> Matrix.rotateM(mtx, 0, antenna * 7f - yaw * 0.25f, 0f, 0f, 1f) }
+        // Visor = mulut: mengembang mengikuti suara yang diucapkan.
+        setTransform("visor") { mtx -> Matrix.scaleM(mtx, 0, 1f + talk * 0.07f, 1f + talk * 0.38f, 1f + talk * 0.1f) }
         val ledOn = m != MascotMood.SLEEP
-        val pulse = when (m) {
-            MascotMood.THINKING, MascotMood.LISTENING -> 0.85f + 0.3f * abs(sin(t * 3.4f))
-            MascotMood.WORKING -> 0.8f + 0.35f * abs(sin(t * 9f))
+        val pulse = when {
+            listening -> 0.7f + lvl * 1.3f
+            talking -> 0.9f + talk * 0.4f
+            m == MascotMood.THINKING || m == MascotMood.LISTENING -> 0.85f + 0.3f * abs(sin(t * 3.4f))
+            m == MascotMood.WORKING -> 0.8f + 0.35f * abs(sin(t * 9f))
             else -> 1f
         }
         setTransform("led") { mtx -> val s = if (ledOn) pulse else 0f; Matrix.scaleM(mtx, 0, s, s, s) }

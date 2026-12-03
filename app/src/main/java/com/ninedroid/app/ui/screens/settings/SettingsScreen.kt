@@ -384,17 +384,9 @@ fun SettingsScreen(
                         { v -> repo.update { it.copy(naturalVoice = v) } },
                         horizontalPadding = 18.dp
                     )
-                    if (settings.naturalVoice) {
-                        Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
-                            PillSegmented(
-                                options = listOf("id-ID-GadisNeural", "id-ID-ArdiNeural"),
-                                selected = settings.voiceName,
-                                onSelect = { v -> repo.update { it.copy(voiceName = v) } },
-                                label = { if (it.contains("Gadis")) "Wanita (Gadis)" else "Pria (Ardi)" }
-                            )
-                        }
-                    }
                 }
+                Divider(inset = 18.dp)
+                VoiceProfileRows()
                 Divider(inset = 18.dp)
                 SwitchRow(
                     title = "Bacakan balasan otomatis",
@@ -577,6 +569,8 @@ private val SETTINGS_INDEX = listOf(
     Triple("Maskot 3D (ekspresi & animasi)", "Suara & tampilan", true),
     Triple("Kurangi animasi", "Suara & tampilan", true),
     Triple("Suara natural", "Suara & tampilan", true),
+    Triple("Kloning suaraku (rekam / unggah audio)", "Suara & tampilan", true),
+    Triple("Kamus kata pengenal suara", "Suara & tampilan", true),
     Triple("Ekspor / impor data", "Data", true),
     Triple("Log aktivitas agent", "Data", true),
     Triple("Hapus semua chat", "Data", true),
