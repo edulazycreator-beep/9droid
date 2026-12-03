@@ -242,8 +242,10 @@ class AppContainer(context: Context) {
         AgentOrchestrator(
             routerEngine, toolRegistry, settingsRepository, attachmentStore, knowledgeStore,
             memoryStore, skillStore, canvasStore
-        )
+        ).also { it.offline = offlineLlm }
     }
+
+    val offlineLlm: com.ninedroid.app.domain.offline.OfflineLlm by lazy { com.ninedroid.app.domain.offline.OfflineLlm(appContext, okHttpClient) }
 
     /** Inisialisasi ringan: seed data default & mulai health monitor cooldown. */
     fun start() {

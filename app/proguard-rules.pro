@@ -39,3 +39,9 @@
 -keep class com.tom_roush.fontbox.** { *; }
 -dontwarn com.tom_roush.**
 -dontwarn com.gemalto.jp2.**
+
+# Mode offline (MediaPipe LLM Inference)
+-keep class com.google.mediapipe.** { *; }
+-dontwarn com.google.mediapipe.**
+-keep class com.google.protobuf.** { *; }
+-dontwarn com.google.protobuf.**

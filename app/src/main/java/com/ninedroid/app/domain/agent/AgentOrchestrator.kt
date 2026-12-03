@@ -123,6 +123,25 @@ class AgentOrchestrator(
     private val skills: SkillStore? = null,
     private val canvases: CanvasStore? = null
 ) {
+    /** Model offline di HP (opsional): dipakai bila tidak ada internet / semua key gagal, atau dipaksa di Pengaturan. */
+    var offline: com.ninedroid.app.domain.offline.OfflineLlm? = null
+
+    private suspend fun offlineAnswer(messages: List<LlmMessage>): String {
+        val llm = offline ?: error("model offline tidak ada")
+        val turns = messages.mapNotNull { m ->
+            when (m) {
+                is LlmMessage.User -> "user" to m.content
+                is LlmMessage.Assistant -> m.content.takeIf { it.isNotBlank() }?.let { "assistant" to it }
+                else -> null
+            }
+        }
+        return llm.generate(
+            com.ninedroid.app.domain.offline.OfflineLlm.chatPrompt(
+                "Kamu asisten yang membantu dalam bahasa Indonesia. Jawab singkat dan jelas. Kamu sedang offline: tidak bisa mencari di internet atau memakai tool.",
+                turns
+            )
+        )
+    }
 
     suspend fun run(
         profile: AgentProfileEntity,
@@ -272,7 +291,9 @@ class AgentOrchestrator(
                     }
                 }
             }
-            val routed = router.stream(
+            // Mode offline: dipaksa di Pengaturan, atau otomatis bila semua penyedia gagal (mis. tanpa internet).
+            val offlineReady = topLevel && offline?.ready == true
+            val routed = if (offlineReady && settings.current.offlineOnly) null else try { router.stream(
                 groupId = groupId,
                 request = LlmRequest(
                     messages = messages.toList(),
@@ -317,7 +338,22 @@ class AgentOrchestrator(
                         }
                     }
                 }
-            )
+            ) } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (offlineReady && (calls.isEmpty() || iteration == 1)) null else throw e
+            }
+            if (routed == null) {
+                steps += AgentStep(
+                    type = StepType.ROUTING, title = "📴 Mode offline — model di HP",
+                    output = "Tanpa internet/tool; jawaban dari model kecil di perangkat.", iteration = iteration
+                )
+                listener.onStepsChanged(steps.toList())
+                val answer = runCatching { offlineAnswer(messages) }.getOrElse { "Model offline gagal: ${it.message}" }
+                listener.onTextDelta(answer)
+                finalText = answer + "\n\n_📴 Dijawab model offline di HP._"
+                break
+            }
             lastRoute = routed.route
             promptTokens += routed.promptTokens
             completionTokens += routed.completionTokens

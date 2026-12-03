@@ -29,6 +29,8 @@ fun AgentBrainRows() {
     val groups by container.providerRepository.groups.collectAsState(initial = emptyList())
     var pick by remember { mutableStateOf(false) }
 
+    OfflineRows()
+    Divider(inset = 18.dp)
     var guestDialog by remember { mutableStateOf(false) }
     if (guestDialog) GuestPinDialog(enable = true, onDismiss = { guestDialog = false })
     com.ninedroid.app.ui.components.ListRow(

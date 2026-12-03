@@ -121,4 +121,6 @@ dependencies {
     implementation(libs.pdfbox.android)
     // Pindai QR kode sambung VPS (UI kamera dari Google Play services, tanpa izin kamera).
     implementation(libs.gms.code.scanner)
+    // Mode offline: model bahasa kecil berjalan di HP.
+    implementation(libs.mediapipe.genai)
 }

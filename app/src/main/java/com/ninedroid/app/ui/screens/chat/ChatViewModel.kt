@@ -150,7 +150,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             Triple(sk, servers.any { it.id == com.ninedroid.app.domain.runner.RunnerConnector.SERVER_ID && it.enabled }, h)
         }
     ) { s, k, g, speaking, skv ->
-        Extras(s.showRouteBadge, k.isNotEmpty(), g.associate { it.id to it.name }, speaking, skv.first, s.vpsMode && skv.second && !s.guestMode, skv.third)
+        Extras(s.showRouteBadge, k.isNotEmpty(), g.associate { it.id to it.name }, speaking, skv.first, s.vpsMode && skv.second && !s.guestMode && !(s.offlineOnly && container.offlineLlm.ready), skv.third)
     }
 
     private data class Extras(
