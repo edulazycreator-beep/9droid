@@ -8,7 +8,7 @@ enum class ProviderType(
 ) {
     OPENAI("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini", WireFormat.OPENAI),
     ANTHROPIC("Anthropic", "https://api.anthropic.com/v1", "claude-sonnet-4-5", WireFormat.ANTHROPIC),
-    GEMINI("Google Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash", WireFormat.GEMINI),
+    GEMINI("Google Gemini", "https://generativelanguage.googleapis.com/v1beta", "gemini-3.8-flash", WireFormat.GEMINI),
     DEEPSEEK("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat", WireFormat.OPENAI),
     GROQ("Groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", WireFormat.OPENAI),
     OPENROUTER("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini", WireFormat.OPENAI),
