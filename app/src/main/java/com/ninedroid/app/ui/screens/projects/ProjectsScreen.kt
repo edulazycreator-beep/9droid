@@ -57,6 +57,7 @@ import com.ninedroid.app.ui.theme.NineIcons
 import com.ninedroid.app.ui.theme.NineSpacing
 import com.ninedroid.app.ui.theme.Radius
 import kotlinx.coroutines.launch
+import com.ninedroid.app.domain.runner.str
 import java.io.File
 
 /** Tab Proyek: semua hasil kerja — aplikasi Android, website, dan gambar. */
@@ -281,6 +282,8 @@ private fun WebsList(
     onContinue: (ProjectsRepository.Project) -> Unit,
     onMove: (ProjectsRepository.Project) -> Unit
 ) {
+    var domainFor by remember { mutableStateOf<ProjectsRepository.Project?>(null) }
+    domainFor?.let { DomainDialog(it, onDismiss = { domainFor = null }) }
     val context = LocalContext.current
     val container = (context.applicationContext as NineDroidApplication).container
     val uri = LocalUriHandler.current
@@ -311,6 +314,7 @@ private fun WebsList(
                 }
                 SecondaryButton("Lanjutkan di chat", icon = NineIcons.Chat, onClick = { onContinue(p) })
                 GhostButton("Riwayat versi", onClick = { onHistory(p) }, icon = NineIcons.History, color = NineColors.SecondaryText)
+                GhostButton("Pasang domain", onClick = { domainFor = p }, icon = NineIcons.Share, color = NineColors.SecondaryText)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GhostButton("Repo", onClick = { uri.openUri("https://github.com/${p.repo}") }, icon = NineIcons.Share)
                     GhostButton("Hapus dari daftar", onClick = {
@@ -369,11 +373,42 @@ private fun VersionHistory(p: ProjectsRepository.Project, onDismiss: () -> Unit,
             }
         }.getOrDefault(emptyList())
     }
+    val scope = rememberCoroutineScope()
+    var hookMsg by remember { mutableStateOf<String?>(null) }
     com.ninedroid.app.ui.components.Sheet(
         title = "Riwayat versi",
         subtitle = p.appName.ifBlank { p.repo.substringAfter('/') } + " · ketuk versi untuk kembali ke sana",
         onDismiss = onDismiss
     ) {
+        // Perbaikan otomatis: issue baru / build gagal di repo ini → agent VPS menyiapkan Pull Request.
+        Column(Modifier.fillMaxWidth().background(NineColors.Surface, com.ninedroid.app.ui.theme.Radius.Panel).padding(14.dp)) {
+            Text("Perbaikan otomatis", style = MaterialTheme.typography.titleSmall, color = NineColors.PrimaryText)
+            Text(
+                hookMsg ?: "Saat ada issue baru atau build gagal di repo ini, agent VPS langsung menganalisis dan membuat Pull Request perbaikan (tidak di-merge otomatis).",
+                style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
+            )
+            GhostButton("Aktifkan untuk repo ini", icon = NineIcons.Bolt, color = NineColors.SecondaryText, onClick = {
+                hookMsg = "Memasang webhook…"
+                scope.launch {
+                    hookMsg = runCatching {
+                        val info = container.runnerApi.rawCall("GET", "/api/hook/info", emptyMap(), null)
+                        val url = info.str("url") ?: error("VPS belum tersambung")
+                        val secret = info.str("secret") ?: error("VPS belum mendukung (jalankan 9runner update)")
+                        val token = container.gitHubApi.requireToken()
+                        val body = org.json.JSONObject()
+                            .put("name", "web").put("active", true)
+                            .put("events", org.json.JSONArray(listOf("issues", "workflow_run")))
+                            .put("config", org.json.JSONObject().put("url", url).put("content_type", "json").put("secret", secret))
+                        val r = container.gitHubApi.call(token, "POST", "/repos/${p.repo}/hooks", body.toString())
+                        when {
+                            r.code in 200..299 -> "✅ Aktif. Issue baru & build gagal di ${p.repo} akan ditangani agent VPS."
+                            r.code == 422 && r.body.contains("already exists") -> "✅ Sudah aktif untuk repo ini."
+                            else -> "Gagal (HTTP ${r.code}). Pastikan token GitHub punya izin admin:repo_hook."
+                        }
+                    }.getOrElse { "Gagal: ${it.message}" }
+                }
+            })
+        }
         val list = commits
         when {
             list == null -> Text("Memuat…", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
@@ -389,5 +424,43 @@ private fun VersionHistory(p: ProjectsRepository.Project, onDismiss: () -> Unit,
                 }
             }
         }
+    }
+}
+
+
+/** Pasang domain sendiri untuk website (GitHub Pages) — mis. toko.9droid.my.id. */
+@Composable
+private fun DomainDialog(p: ProjectsRepository.Project, onDismiss: () -> Unit) {
+    val container = (LocalContext.current.applicationContext as NineDroidApplication).container
+    val scope = rememberCoroutineScope()
+    val owner = p.repo.substringBefore('/')
+    var host by remember { mutableStateOf("") }
+    var msg by remember { mutableStateOf<String?>(null) }
+    com.ninedroid.app.ui.components.Sheet(
+        title = "Pasang domain",
+        subtitle = p.repo + " · website GitHub Pages",
+        onDismiss = onDismiss
+    ) {
+        com.ninedroid.app.ui.components.SoftTextField(value = host, onValueChange = { host = it.trim().lowercase() }, label = "Domain", placeholder = "toko.9droid.my.id")
+        Text(
+            "Langkah DNS (di Cloudflare → DNS → Add record):\n" +
+                "• Type CNAME · Name: ${host.substringBefore('.').ifBlank { "toko" }} · Target: $owner.github.io\n" +
+                "• Proxy: abu-abu (DNS only) dulu sampai HTTPS GitHub aktif (±15 menit–1 jam).\n" +
+                "Lalu ketuk Pasang. GitHub menerbitkan sertifikat HTTPS otomatis.",
+            style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
+        )
+        msg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = NineColors.SecondaryText) }
+        PrimaryButton("Pasang", icon = NineIcons.Share, enabled = host.contains('.'), onClick = {
+            msg = "Memasang…"
+            scope.launch {
+                msg = runCatching {
+                    val token = container.gitHubApi.requireToken()
+                    val body = org.json.JSONObject().put("cname", host).toString()
+                    val r = container.gitHubApi.call(token, "PUT", "/repos/${p.repo}/pages", body)
+                    if (r.code in 200..299) "✅ Domain dipasang. Setelah DNS aktif, buka https://$host (HTTPS bisa butuh hingga 1 jam)."
+                    else "Gagal (HTTP ${r.code}): ${r.body.take(160)}"
+                }.getOrElse { "Gagal: ${it.message}" }
+            }
+        })
     }
 }

@@ -190,7 +190,12 @@ class AppContainer(context: Context) {
 
     val summarizer: ConversationSummarizer by lazy { ConversationSummarizer(routerEngine) }
     val keyNotifier: KeyNotifier by lazy { KeyNotifier(appContext) }
-    val tts: TtsController by lazy { TtsController(appContext) }
+    val tts: TtsController by lazy {
+        TtsController(appContext).also { t ->
+            t.naturalEnabled = { settingsRepository.current.naturalVoice && runnerApi.health.value != com.ninedroid.app.domain.runner.RunnerApi.Health.DOWN }
+            t.natural = { text -> if (runnerApi.conn() == null) null else runnerApi.ttsMp3(text, settingsRepository.current.voiceName) }
+        }
+    }
     val sharedInbox: SharedInbox = SharedInbox()
 
     val toolRegistry: ToolRegistry by lazy {

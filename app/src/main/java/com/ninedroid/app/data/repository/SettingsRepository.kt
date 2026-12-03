@@ -61,7 +61,10 @@ data class AppSettings(
     /** Pilih agent spesialis otomatis dari pesan pertama. */
     val autoAgent: Boolean = true,
     /** Mode belajar: agent menjelaskan langkah & alasannya dengan bahasa sederhana. */
-    val learnMode: Boolean = false
+    val learnMode: Boolean = false,
+    /** Suara natural (edge-tts di VPS) untuk membacakan jawaban. */
+    val naturalVoice: Boolean = true,
+    val voiceName: String = "id-ID-GadisNeural"
 )
 
 class SettingsRepository(context: Context) {
@@ -109,7 +112,9 @@ class SettingsRepository(context: Context) {
         theme = prefs.getString(K_UI_THEME, "dark") ?: "dark",
         introSeen = prefs.getBoolean(K_INTRO, false),
         autoAgent = prefs.getBoolean(K_AUTO_AGENT, true),
-        learnMode = prefs.getBoolean(K_LEARN, false)
+        learnMode = prefs.getBoolean(K_LEARN, false),
+        naturalVoice = prefs.getBoolean(K_NATURAL, true),
+        voiceName = prefs.getString(K_VOICE_NAME, "id-ID-GadisNeural") ?: "id-ID-GadisNeural"
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -151,6 +156,8 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_INTRO, next.introSeen)
             .putBoolean(K_AUTO_AGENT, next.autoAgent)
             .putBoolean(K_LEARN, next.learnMode)
+            .putBoolean(K_NATURAL, next.naturalVoice)
+            .putString(K_VOICE_NAME, next.voiceName)
             .apply()
         _settings.value = next
     }
@@ -192,5 +199,7 @@ class SettingsRepository(context: Context) {
         private const val K_INTRO = "intro_seen"
         private const val K_AUTO_AGENT = "auto_agent"
         private const val K_LEARN = "learn_mode"
+        private const val K_NATURAL = "natural_voice"
+        private const val K_VOICE_NAME = "voice_name"
     }
 }

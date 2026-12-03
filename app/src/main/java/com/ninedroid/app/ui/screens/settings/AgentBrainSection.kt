@@ -29,6 +29,14 @@ fun AgentBrainRows() {
     val groups by container.providerRepository.groups.collectAsState(initial = emptyList())
     var pick by remember { mutableStateOf(false) }
 
+    com.ninedroid.app.ui.components.SwitchRow(
+        "Pilih agent otomatis",
+        "Chat baru dengan Asisten dialihkan ke agent spesialis yang cocok (Android, Web, Gambar, Riset, Kode)",
+        settings.autoAgent,
+        { v -> container.settingsRepository.update { it.copy(autoAgent = v) } },
+        horizontalPadding = 18.dp
+    )
+    Divider(inset = 18.dp)
     StepperRow(
         "Lanjut otomatis",
         "Saat batas langkah tercapai, agent meneruskan sendiri sebanyak ini sebelum bertanya ke kamu",

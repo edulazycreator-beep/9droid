@@ -110,6 +110,22 @@ class RunnerApi(baseClient: OkHttpClient, private val tools: ToolsRepository) {
     suspend fun startTask(fields: Map<String, Any?>) = call("POST", "/api/tasks", body = json(fields))
 
     /** Unggah file ke workspace (ws "_uploads" → /uploads di semua container). Mengembalikan path di container. */
+    /** Suara natural dari VPS (edge-tts) → MP3, atau null bila VPS belum mendukung. */
+    suspend fun ttsMp3(text: String, voice: String): ByteArray? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val c = conn() ?: return@withContext null
+        val json = kotlinx.serialization.json.buildJsonObject {
+            put("text", kotlinx.serialization.json.JsonPrimitive(text)); put("voice", kotlinx.serialization.json.JsonPrimitive(voice))
+        }.toString()
+        val req = okhttp3.Request.Builder().url(c.base + "/api/tts")
+            .header("Authorization", "Bearer ${c.token}")
+            .post(json.toRequestBody("application/json".toMediaType())).build()
+        runCatching {
+            client.newCall(req).execute().use { r ->
+                if (r.isSuccessful && r.header("Content-Type").orEmpty().startsWith("audio")) r.body?.bytes() else null
+            }
+        }.getOrNull()
+    }
+
     suspend fun upload(file: File, ws: String, path: String): String {
         val body = object : RequestBody() {
             override fun contentType() = "application/octet-stream".toMediaType()

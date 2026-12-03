@@ -43,14 +43,16 @@ command -v apt-get >/dev/null || { echo "Butuh Ubuntu/Debian"; exit 1; }
 
 say "Memasang paket dasar (Docker, Python)…"
 apt-get update -qq </dev/null
-apt-get install -y -qq python3 curl ca-certificates ufw openssl qrencode </dev/null >/dev/null
+apt-get install -y -qq python3 python3-pip curl ca-certificates ufw openssl qrencode </dev/null >/dev/null
+# Suara natural (TTS) untuk 9droid.
+pip3 install -q --break-system-packages --upgrade edge-tts >/dev/null 2>&1 || pip3 install -q --upgrade edge-tts >/dev/null 2>&1 || true
 command -v docker >/dev/null || apt-get install -y -qq docker.io </dev/null >/dev/null
 systemctl enable --now docker >/dev/null 2>&1 || true
 
 say "Menyiapkan folder…"
-mkdir -p "$APP/bin" "$ETC" "$DATA"/{ws,jobs,preview,keys,uploads,tasks,db} "$DATA"/cache/{gradle,android,npm,pip,whisper}
+mkdir -p "$APP/bin" "$APP/web" "$ETC" "$DATA"/{ws,jobs,preview,keys,uploads,tasks,db} "$DATA"/cache/{gradle,android,npm,pip,whisper}
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo /nonexistent)"
-for f in server.py Dockerfile bin/browse.py bin/transcribe.py; do
+for f in server.py Dockerfile bin/browse.py bin/transcribe.py web/index.html; do
   if [ -f "$SRC_DIR/install.sh" ] && [ -f "$SRC_DIR/$f" ]; then cp "$SRC_DIR/$f" "$APP/$f"; else curl -fsSL "$RAW/$f" -o "$APP/$f"; fi
 done
 chmod +x "$APP"/bin/*.py
@@ -255,6 +257,19 @@ case "${1:-info}" in
   restart) systemctl restart 9runner; for u in 9runner-tunnel 9runner-ngrok 9runner-cf caddy; do systemctl try-restart "$u" 2>/dev/null; done; sleep 6; exec "$0" info ;;
   qr) exec "$0" info ;;
   update) curl -fsSL https://raw.githubusercontent.com/edulazycreator-beep/9droid/main/runner/install.sh | bash ;;
+  autoupdate)
+    # Pembaruan mingguan aman: cadangkan versi sekarang → update → cek sehat → kembalikan bila gagal.
+    rm -rf /opt/9runner.bak && cp -a /opt/9runner /opt/9runner.bak
+    if curl -fsSL https://raw.githubusercontent.com/edulazycreator-beep/9droid/main/runner/install.sh | bash >/var/log/9runner-update.log 2>&1 \
+       && sleep 20 && curl -fsS -m 10 http://127.0.0.1:8787/health >/dev/null; then
+      MSG="Runner diperbarui otomatis ke versi terbaru."
+    else
+      rm -rf /opt/9runner && mv /opt/9runner.bak /opt/9runner && systemctl restart 9runner
+      MSG="Pembaruan otomatis gagal — versi sebelumnya dikembalikan. Log: /var/log/9runner-update.log"
+    fi
+    TOPIC=$(python3 -c "import json;print(json.load(open('/srv/9runner/agent.json')).get('ntfy_topic',''))" 2>/dev/null)
+    [ -n "$TOPIC" ] && curl -fsS -m 10 -H "Title: 9droid Runner" -d "$MSG" "https://ntfy.sh/$TOPIC" >/dev/null 2>&1
+    echo "$MSG" ;;
   token-baru)
     sed -i "s|^RUNNER_TOKEN=.*|RUNNER_TOKEN=$(openssl rand -hex 24)|" /etc/9runner/env
     systemctl restart 9runner; sleep 1; exec "$0" info ;;
@@ -275,7 +290,32 @@ else
   warn "Port SSH tidak terdeteksi — firewall dilewati supaya kamu tidak terkunci."
 fi
 
+# Pembaruan otomatis mingguan (Minggu 03.30, waktu VPS), aman dengan rollback. Matikan: RUNNER_AUTOUPDATE=0
+if [ "${RUNNER_AUTOUPDATE:-1}" != "0" ]; then
+  cat > /etc/systemd/system/9runner-autoupdate.service <<'UNIT'
+[Unit]
+Description=Pembaruan otomatis 9droid Runner
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/9runner autoupdate
+UNIT
+  cat > /etc/systemd/system/9runner-autoupdate.timer <<'UNIT'
+[Unit]
+Description=Pembaruan mingguan 9droid Runner
+
+[Timer]
+OnCalendar=Sun *-*-* 03:30:00
+RandomizedDelaySec=900
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+fi
+
 systemctl daemon-reload
+[ -f /etc/systemd/system/9runner-autoupdate.timer ] && systemctl enable --now 9runner-autoupdate.timer >/dev/null 2>&1 || true
 systemctl enable 9runner >/dev/null && systemctl restart 9runner
 if [ -z "$DOMAIN" ] && [ -z "$NGROK_DOMAIN" ] && [ -z "$CF_TOKEN" ]; then systemctl enable 9runner-tunnel >/dev/null && systemctl restart 9runner-tunnel; fi
 

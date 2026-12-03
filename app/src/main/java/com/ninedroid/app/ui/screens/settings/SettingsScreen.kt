@@ -373,6 +373,27 @@ fun SettingsScreen(
                     )
                 }
                 Divider(inset = 18.dp)
+                run {
+                    val repo = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container.settingsRepository
+                    SwitchRow(
+                        "Suara natural (lewat VPS)",
+                        "Jawaban dibacakan dengan suara AI bahasa Indonesia yang lebih alami. Butuh VPS Runner; tanpa VPS memakai suara bawaan HP.",
+                        settings.naturalVoice,
+                        { v -> repo.update { it.copy(naturalVoice = v) } },
+                        horizontalPadding = 18.dp
+                    )
+                    if (settings.naturalVoice) {
+                        Column(Modifier.padding(horizontal = 18.dp, vertical = 8.dp)) {
+                            PillSegmented(
+                                options = listOf("id-ID-GadisNeural", "id-ID-ArdiNeural"),
+                                selected = settings.voiceName,
+                                onSelect = { v -> repo.update { it.copy(voiceName = v) } },
+                                label = { if (it.contains("Gadis")) "Wanita (Gadis)" else "Pria (Ardi)" }
+                            )
+                        }
+                    }
+                }
+                Divider(inset = 18.dp)
                 SwitchRow(
                     title = "Bacakan balasan otomatis",
                     subtitle = "Gunakan text-to-speech perangkat setelah agent selesai menjawab",
@@ -547,6 +568,7 @@ private val SETTINGS_INDEX = listOf(
     Triple("Suara (bicara & dengarkan)", "Suara & tampilan", true),
     Triple("Tampilan", "Suara & tampilan", true),
     Triple("Tema terang / gelap", "Suara & tampilan", true),
+    Triple("Suara natural", "Suara & tampilan", true),
     Triple("Ekspor / impor data", "Data", true),
     Triple("Hapus semua chat", "Data", true),
     Triple("Hapus log routing", "Data", true),

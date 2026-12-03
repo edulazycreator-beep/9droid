@@ -13,6 +13,7 @@ Tanpa dependensi selain Python 3 standar. Konfigurasi lewat environment
 """
 import base64
 import hashlib
+import tempfile
 import hmac
 import json
 import os
@@ -406,6 +407,17 @@ TOOLS = [
         "annotations": {"readOnlyHint": True},
     },
     {
+        "name": "live_preview",
+        "description": "Pratinjau LANGSUNG website dari folder workspace (hot reload): halaman di HP otomatis "
+                       "memuat ulang setiap file berubah — tanpa publish_preview. Pakai saat mengembangkan website, "
+                       "lalu publish_preview untuk versi final.",
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP,
+            "path": {"type": "string", "description": "Folder website (berisi index.html), relatif ke workspace"},
+        }, "required": ["path"]},
+        "annotations": {"readOnlyHint": True},
+    },
+    {
         "name": "file_link",
         "description": "Buat link unduhan untuk file di workspace (APK, zip, gambar, dll.) agar bisa dibuka pengguna di HP.",
         "inputSchema": {"type": "object", "properties": {
@@ -601,6 +613,22 @@ def tool_list_files(a):
 
     walk(root, 0)
     return f"/work/{root.relative_to(base) if root != base else ''}\n" + ("\n".join(out) or "(kosong)")
+
+
+def tool_live_preview(a):
+    ws = ws_name(a.get("workspace"))
+    folder = safe_join(ws_path(ws), str(a.get("path") or "."))
+    if not (folder / "index.html").is_file():
+        raise ValueError("index.html tidak ditemukan di folder itu")
+    rel = str(folder.relative_to(ws_path(ws))).strip("./")
+    key = f"{ws}/{rel}".rstrip("/")
+    return (f"Pratinjau langsung (memuat ulang otomatis saat file berubah): {public_url()}/live/{sign('live:' + key)}/{key}/\n"
+            "Buka link ini di HP; setiap kamu mengubah file, halamannya ikut berubah.")
+
+
+_LIVE_JS = b"""<script>(function(){var b=location.pathname.replace(/[^/]*$/,'');var v=null;
+setInterval(function(){fetch(b+'__mtime',{cache:'no-store'}).then(function(r){return r.text()}).then(function(t){
+if(v!==null&&t!==v)location.reload();v=t}).catch(function(){})},1500)})();</script>"""
 
 
 def tool_file_link(a):
@@ -2577,9 +2605,210 @@ def backup_loop() -> None:
         time.sleep(1800)
 
 
+# ---------------------------------------------------------------------------
+# Webhook GitHub, status publik, database visual, domain, TTS, perawatan mingguan
+# ---------------------------------------------------------------------------
+
+DOMAINS_FILE = DATA / "domains.json"
+STATUS_FILE = DATA / "status.json"
+HOOK_FILE = DATA / "hook.json"
+_started_at = time.time()
+
+
+def hook_secret() -> str:
+    h = load_json(HOOK_FILE, {})
+    if not h.get("secret"):
+        h = {"secret": secrets.token_hex(20)}
+        save_json(HOOK_FILE, h)
+    return h["secret"]
+
+
+def github_webhook(raw: bytes, sig: str, event: str):
+    expect = "sha256=" + hmac.new(hook_secret().encode(), raw, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expect, sig):
+        return 403, "signature salah"
+    try:
+        ev = json.loads(raw or b"{}")
+    except ValueError:
+        return 400, "json salah"
+    repo = (ev.get("repository") or {}).get("full_name", "")
+    if event == "ping":
+        return 200, "pong"
+    prompt = title = None
+    if event == "issues" and ev.get("action") == "opened":
+        iss = ev.get("issue") or {}
+        title = f"🐞 Issue #{iss.get('number')} {repo}"
+        prompt = (f"Issue baru di repo {repo} #{iss.get('number')}: {iss.get('title')}\n\n{(iss.get('body') or '')[:3000]}\n\n"
+                  f"Tugas: clone/pull repo {repo} di workspace, analisis penyebabnya, perbaiki di branch baru "
+                  f"'9droid/issue-{iss.get('number')}', pastikan build/tes lolos (cek cepat dulu), lalu buat Pull Request "
+                  f"dengan gh pr create yang menyebut 'Fixes #{iss.get('number')}'. JANGAN merge. Laporkan ringkas + link PR. "
+                  "Bila issue bukan bug/tidak jelas, cukup tulis komentar analisis di issue (gh issue comment) tanpa PR.")
+    elif event == "workflow_run" and (ev.get("workflow_run") or {}).get("conclusion") == "failure" \
+            and ev.get("action") == "completed":
+        wr = ev["workflow_run"]
+        if str(wr.get("head_branch", "")).startswith("9droid/"):
+            return 200, "abaikan (branch perbaikan 9droid)"
+        title = f"🔧 Build gagal {repo}"
+        prompt = (f"Workflow '{wr.get('name')}' GAGAL di repo {repo} (branch {wr.get('head_branch')}, commit {str(wr.get('head_sha'))[:7]}). "
+                  f"Log: gh run view {wr.get('id')} -R {repo} --log-failed.\n"
+                  f"Tugas: baca log, temukan penyebab, perbaiki di branch baru '9droid/fix-{wr.get('id')}', cek cepat "
+                  f"(compileDebugKotlin/tes) lalu buat Pull Request (gh pr create). JANGAN merge. Laporkan ringkas + link PR.")
+    if not prompt:
+        return 200, "diabaikan"
+    t = start_task(prompt, title=title, workspace=re.sub(r"[^a-z0-9-]", "-", repo.split("/")[-1].lower())[:30] or "tugas",
+                   kind="agent", source="webhook")
+    notify(title, "Agent VPS mulai menganalisis & menyiapkan perbaikan (Pull Request, tidak di-merge otomatis).")
+    return 200, f"tugas {t['id']}"
+
+
+def db_query(name: str, sql: str, limit: int = 200) -> dict:
+    if name not in load_json(DB_FILE, {}):
+        raise ValueError("database tidak ada")
+    sql = sql.strip().rstrip(";")
+    if not sql:
+        sql = ("SELECT table_name, (xpath('/row/c/text()', query_to_xml('select count(*) as c from public.'||quote_ident(table_name), false, true, '')))[1]::text::int AS baris "
+               "FROM information_schema.tables WHERE table_schema='public' ORDER BY 1")
+    is_select = re.match(r"(?is)^\s*(select|with|table|show|explain)\b", sql) is not None
+    if is_select and not re.search(r"(?i)\blimit\s+\d+\s*$", sql):
+        sql = f"SELECT * FROM ({sql}) AS q LIMIT {max(1, min(limit, 1000))}"
+    r = subprocess.run(["docker", "exec", f"9db-{name}", "psql", "-U", "app", "-d", "app", "-X", "-A", "-F", "\x1f",
+                        "-P", "footer=off", "-v", "ON_ERROR_STOP=1", "-c", sql], capture_output=True, timeout=60)
+    if r.returncode != 0:
+        raise ValueError(r.stderr.decode("utf-8", "replace").strip()[:800] or "query gagal")
+    out = r.stdout.decode("utf-8", "replace").splitlines()
+    if not is_select or not out:
+        return {"columns": [], "rows": [], "message": (out[0] if out else "OK")}
+    cols = out[0].split("\x1f")
+    rows = [l.split("\x1f") for l in out[1:]]
+    return {"columns": cols, "rows": rows}
+
+
+def tts_mp3(text: str, voice: str):
+    text = re.sub(r"[`*_#>\[\]]", "", text).strip()[:4000]
+    if not text:
+        return 400, {"error": "teks kosong"}
+    if not re.fullmatch(r"[A-Za-z]{2}-[A-Za-z]{2}-[A-Za-z]+Neural", voice):
+        voice = "id-ID-GadisNeural"
+    exe = shutil.which("edge-tts")
+    if not exe:
+        return 501, {"error": "edge-tts belum terpasang di VPS (jalankan: 9runner update)"}
+    out = Path(tempfile.mkstemp(suffix=".mp3")[1])
+    try:
+        r = subprocess.run([exe, "--voice", voice, "--text", text, "--write-media", str(out)], capture_output=True, timeout=120)
+        if r.returncode != 0 or not out.exists() or out.stat().st_size == 0:
+            return 502, {"error": "gagal membuat suara: " + r.stderr.decode("utf-8", "replace")[-300:]}
+        return 200, {"_raw": out.read_bytes(), "_ctype": "audio/mpeg"}
+    finally:
+        out.unlink(missing_ok=True)
+
+
+def _status_snapshot() -> dict:
+    unit = _tunnel_unit()
+    return {"t": int(time.time()), "tunnel": bool(unit) and subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode == 0,
+            "services": {n: svc_status(n) for n in load_json(SERVICES_FILE, {})}}
+
+
+def record_status() -> None:
+    hist = load_json(STATUS_FILE, [])
+    hist.append(_status_snapshot())
+    save_json(STATUS_FILE, hist[-2016:])  # ±7 hari (tiap 5 menit)
+
+
+def status_page() -> str:
+    hist = load_json(STATUS_FILE, [])
+    now = _status_snapshot()
+    sites = sorted(p.name for p in PREVIEW_DIR.iterdir() if p.is_dir()) if PREVIEW_DIR.exists() else []
+
+    def uptime(key=None):
+        vals = [(h["tunnel"] if key is None else h.get("services", {}).get(key) == "running") for h in hist[-288:]]
+        return f"{100 * sum(vals) / len(vals):.1f}%" if vals else "–"
+
+    def row(name, ok, extra=""):
+        dot = "#3DD68C" if ok else "#FF5A5F"
+        return (f'<div class="r"><span class="d" style="background:{dot}"></span><b>{_html.escape(name)}</b>'
+                f'<span class="m">{_html.escape(extra)}</span></div>')
+    rows = [row("Runner & tunnel", now["tunnel"], f"24 jam: {uptime()}")]
+    for n, st in now["services"].items():
+        rows.append(row(f"Layanan {n}", st == "running", f"{st} · 24 jam: {uptime(n)}"))
+    for n in sites:
+        url = f"https://{n}.{SITES_DOMAIN}" if SITES_DOMAIN else f"{public_url()}/p/{n}/"
+        rows.append(row(f"Website {n}", True, url))
+    up = int(time.time() - _started_at)
+    return ("<!DOCTYPE html><html lang='id'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<meta http-equiv='refresh' content='60'><title>Status 9droid</title><style>"
+            "body{background:#0A0A0C;color:#E5E5E4;font:15px/1.5 system-ui,sans-serif;margin:0}"
+            "main{max-width:640px;margin:0 auto;padding:48px 22px}h1{color:#FAF8F9;font-weight:500;letter-spacing:-.02em;margin:0 0 4px}"
+            ".s{color:#8C8C91;margin-bottom:28px}.r{display:flex;align-items:center;gap:12px;background:#121315;border:1px solid #222325;"
+            "border-radius:14px;padding:14px 16px;margin-bottom:8px}.d{width:9px;height:9px;border-radius:50%}.m{margin-left:auto;color:#8C8C91;font-size:13px;text-align:right}"
+            "</style></head><body><main><h1>Status</h1>"
+            f"<div class='s'>{'Semua berjalan normal' if now['tunnel'] and all(v == 'running' for v in now['services'].values()) else 'Ada gangguan'}"
+            f" · runner menyala {up // 3600} jam · diperbarui tiap menit</div>{''.join(rows)}</main></body></html>")
+
+
+def weekly_maintenance() -> str:
+    """Bersihkan file lama & kirim laporan kesehatan mingguan."""
+    freed = 0
+    cutoff_logs, cutoff_runs = time.time() - 14 * 86400, time.time() - 30 * 86400
+    for d, cutoff in ((JOB_DIR, cutoff_logs), (CHAT_DIR, cutoff_runs)):
+        for f in d.glob("*") if d.exists() else []:
+            try:
+                if f.is_file() and f.stat().st_mtime < cutoff:
+                    freed += f.stat().st_size
+                    f.unlink()
+            except OSError:
+                pass
+    # Workspace chat yang tidak disentuh 30 hari: diarsipkan (tar.gz), bukan dihapus.
+    archive = DATA / "arsip"
+    archive.mkdir(exist_ok=True)
+    import tarfile
+    for w in WS_DIR.glob("chat-*") if WS_DIR.exists() else []:
+        try:
+            newest = max((f.stat().st_mtime for f in w.rglob("*") if f.is_file()), default=w.stat().st_mtime)
+            if newest < cutoff_runs:
+                size = sum(f.stat().st_size for f in w.rglob("*") if f.is_file())
+                with tarfile.open(archive / f"{w.name}.tar.gz", "w:gz") as tar:
+                    tar.add(w, arcname=w.name, filter=lambda ti: None if any(p in BACKUP_EXCLUDE for p in Path(ti.name).parts) else ti)
+                subprocess.run(["docker", "rm", "-f", container_name(w.name)], capture_output=True)
+                shutil.rmtree(w, ignore_errors=True)
+                freed += size
+        except Exception:
+            pass
+    r = subprocess.run(["docker", "image", "prune", "-f"], capture_output=True, text=True)
+    m = re.search(r"reclaimed space:\s*([\d.]+\s*\w+)", r.stdout or "", re.I)
+    du = shutil.disk_usage(str(DATA))
+    mem = {k: int(v.split()[0]) for k, v in (l.split(":", 1) for l in open("/proc/meminfo")) if k in ("MemTotal", "MemAvailable")}
+    hist = load_json(STATUS_FILE, [])
+    week = hist[-2016:]
+    up = f"{100 * sum(h['tunnel'] for h in week) / len(week):.1f}%" if week else "–"
+    b = load_json(BACKUP_FILE, {})
+    backup = ("gagal: " + b["error"][:80]) if b.get("error") else (time.strftime("%d/%m %H.%M", time.localtime(b["last"])) if b.get("last") else "belum ada")
+    down = [n for n, st in _status_snapshot()["services"].items() if st != "running"]
+    report = (f"Disk kosong {du.free // 1_073_741_824} GB dari {du.total // 1_073_741_824} GB · RAM terpakai "
+              f"{100 - 100 * mem['MemAvailable'] // max(mem['MemTotal'], 1)}% · koneksi 7 hari {up} · backup terakhir {backup}"
+              + (f" · layanan mati: {', '.join(down)}" if down else "")
+              + f" · dibersihkan {freed // 1_048_576} MB" + (f" + image {m.group(1)}" if m else ""))
+    notify("📋 Laporan mingguan VPS", report, tags=["clipboard"])
+    return report
+
+
+def weekly_loop() -> None:
+    time.sleep(600)
+    while True:
+        try:
+            record_status()
+            st = load_json(DATA / "weekly.json", {})
+            lt = time.localtime()
+            if lt.tm_wday == 0 and lt.tm_hour == 8 and time.time() - st.get("last", 0) > 5 * 86400:
+                save_json(DATA / "weekly.json", {"last": time.time(), "report": weekly_maintenance()})
+        except Exception as e:
+            print("weekly:", e, flush=True)
+        time.sleep(300)
+
+
 HANDLERS = {
     "shell": tool_shell, "job_status": tool_job_status, "write_files": tool_write_files,
     "read_file": tool_read_file, "list_files": tool_list_files, "file_link": tool_file_link,
+    "live_preview": lambda a: tool_live_preview(a),
     "build_android": tool_build_android, "publish_preview": tool_publish_preview, "runner_info": tool_runner_info,
     "browse": tool_browse, "transcribe": tool_transcribe, "service": tool_service, "database": tool_database,
     "schedule": tool_schedule,
@@ -2662,7 +2891,7 @@ def api_info() -> dict:
         r = docker("ps", "-q", "--filter", "name=^9")
         running = len([l for l in r.stdout.split() if l])
     return {
-        "version": VERSION, "public_url": public_url(), "tz": tz_name(),
+        "version": VERSION, "public_url": public_url(), "tz": tz_name(), "sites_domain": SITES_DOMAIN,
         "cpu": {"cores": os.cpu_count(), "load": [round(x, 2) for x in load]},
         "mem": {"total": mem.get("MemTotal", 0), "available": mem.get("MemAvailable", 0)},
         "disk": {"total": disk.total, "free": disk.free},
@@ -2747,6 +2976,8 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
             except OSError:
                 subprocess.Popen(["nohup", "/usr/local/bin/9runner", "update"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return 200, {"ok": True, "message": "Update berjalan di latar (±1–10 menit). Runner akan restart sendiri."}
+        if act == "weekly":
+            return 200, {"ok": True, "message": weekly_maintenance()}
         if act == "backup":
             def go():
                 try:
@@ -2862,6 +3093,41 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
             return 200, {"ok": True}
         t = load_task(m.group(1))
         return (200, t) if t else (404, {"error": "tugas tidak ada"})
+    if path == "/api/web/chat" and method == "POST":
+        # 9droid versi web: pakai API key & instruksi yang dikirim aplikasi HP ke agent-config.
+        cfg = load_json(AGENT_CFG, {})
+        if not cfg.get("endpoints"):
+            return 400, {"error": "Buka 9droid di HP sekali (mode VPS) agar API key tersedia untuk versi web."}
+        run = start_chat_run({
+            "session_id": data.get("session_id"), "input": data.get("input"), "history": data.get("history") or [],
+            "endpoints": cfg["endpoints"], "image_endpoints": cfg.get("image_endpoints") or [],
+            "agent": {"name": "Asisten", "emoji": "✨", "system": cfg.get("system") or
+                      "Kamu asisten 9droid yang membantu dengan jelas dan ringkas dalam bahasa Indonesia.",
+                      "max_iterations": cfg.get("max_steps") or 20},
+            "workspace": "chat-web", "approval_mode": data.get("approval_mode") or "ask", "github_token": cfg.get("github_token"),
+        })
+        return 200, {"id": run["id"]}
+    if path == "/api/hook/info" and method == "GET":
+        h = hook_secret()
+        return 200, {"url": f"{public_url()}/hook/github", "secret": h}
+    if path == "/api/db/query" and method == "POST":
+        return 200, db_query(str(data.get("name") or ""), str(data.get("sql") or ""), int(data.get("limit") or 200))
+    if path == "/api/domains" and method == "GET":
+        return 200, {"domains": load_json(DOMAINS_FILE, {}), "sites_domain": SITES_DOMAIN, "public_url": public_url()}
+    if path == "/api/domains" and method == "POST":
+        host = str(data.get("host") or "").strip().lower().removeprefix("https://").strip("/")
+        target = str(data.get("target") or "").strip()
+        if not re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}", host) or not re.fullmatch(r"[a-z0-9-]+", target):
+            return 400, {"error": "domain atau nama proyek tidak valid"}
+        d = load_json(DOMAINS_FILE, {})
+        if data.get("remove"):
+            d.pop(host, None)
+        else:
+            d[host] = {"target": target, "added": time.time()}
+        save_json(DOMAINS_FILE, d)
+        return 200, {"ok": True, "domains": d}
+    if path == "/api/tts" and method == "POST":
+        return tts_mp3(str(data.get("text") or ""), str(data.get("voice") or "id-ID-GadisNeural"))
     m_steer = re.fullmatch(r"/api/chat/runs/([a-z0-9]+)/steer", path)
     if m_steer and method == "POST":
         run = RUNS.get(m_steer.group(1))
@@ -2989,6 +3255,8 @@ class Handler(BaseHTTPRequestHandler):
             code, obj = 400, {"error": str(e)}
         except Exception as e:
             code, obj = 500, {"error": str(e)}
+        if isinstance(obj, dict) and "_raw" in obj:
+            return self._send(code, obj["_raw"], obj.get("_ctype", "application/octet-stream"))
         return self._json(code, obj)
 
     def _proxy(self):
@@ -3026,10 +3294,18 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def _vhost(self) -> None:
-        """<nama>.SITES_DOMAIN → layanan (/s/nama) atau website statis (/p/nama)."""
+        """<nama>.SITES_DOMAIN → layanan (/s/nama) atau website statis (/p/nama); domain kustom per proyek."""
+        host = (self.headers.get("Host") or "").split(":")[0].lower()
+        custom = load_json(DOMAINS_FILE, {}).get(host)
+        if custom and not self.path.startswith(("/api/", "/mcp", "/dl/")):
+            name = custom.get("target", "")
+            if (PREVIEW_DIR / name).is_dir():
+                self.path = f"/p/{name}{self.path}"
+            else:
+                self.path = f"/s/{name}{self.path}"
+            return
         if not SITES_DOMAIN:
             return
-        host = (self.headers.get("Host") or "").split(":")[0].lower()
         if not host.endswith("." + SITES_DOMAIN):
             return
         # Alamat runner sendiri (mis. runner.domainmu.com) tetap dilayani sebagai runner.
@@ -3038,7 +3314,11 @@ class Handler(BaseHTTPRequestHandler):
         name = host[: -len(SITES_DOMAIN) - 1]
         if not re.fullmatch(r"[a-z0-9-]+", name) or self.path.startswith(("/api/", "/mcp", "/dl/")):
             return
-        if (PREVIEW_DIR / name).is_dir():
+        if name == "status":
+            self.path = "/status"
+        elif name == "app" and not (PREVIEW_DIR / name).is_dir():
+            self.path = "/app" if self.path in ("/", "") else self.path
+        elif (PREVIEW_DIR / name).is_dir():
             self.path = f"/p/{name}{self.path}"
         else:
             self.path = f"/s/{name}{self.path}"
@@ -3057,6 +3337,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self._vhost()
         path = urllib.parse.urlparse(self.path).path
+        if path.startswith("/hook/github"):
+            n = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(min(n, 5_000_000))
+            code, msg = github_webhook(raw, self.headers.get("X-Hub-Signature-256") or "", self.headers.get("X-GitHub-Event") or "")
+            return self._send(code, msg.encode(), ctype="text/plain")
         if path.startswith("/api/"):
             return self._api("POST")
         if path.startswith("/s/"):
@@ -3092,6 +3377,45 @@ class Handler(BaseHTTPRequestHandler):
             return self._proxy()
         if path.rstrip("/") == "/mcp":
             return self._send(405, b"Use POST", headers={"Allow": "POST"})
+        if path.rstrip("/") == "/status":
+            return self._send(200, status_page().encode(), ctype="text/html; charset=utf-8")
+        if path.rstrip("/") == "/app":
+            return self._file(Path(__file__).with_name("web") / "index.html")
+        m = re.match(r"^/live/([0-9a-f]{24})/([^/]+(?:/[^?#]*?)?)/(__mtime|[^?#]*)$", path)
+        if m:
+            sig, key, rest = m.group(1), m.group(2).rstrip("/"), m.group(3)
+            # Kunci = ws/folder; cari batas folder yang tanda tangannya cocok.
+            parts = (key + "/" + rest).split("/")
+            found = None
+            for n in range(len(parts), 0, -1):
+                k = "/".join(parts[:n])
+                if hmac.compare_digest(sig, sign("live:" + k)):
+                    found = (k, "/".join(parts[n:]))
+                    break
+            if not found:
+                return self._send(403, b"forbidden")
+            k, rel = found
+            ws, _, sub = k.partition("/")
+            try:
+                root = safe_join(WS_DIR / ws_name(ws), sub or ".")
+                if rel == "__mtime":
+                    newest = 0.0
+                    for i, f in enumerate(root.rglob("*")):
+                        if i > 3000:
+                            break
+                        if f.is_file() and "node_modules" not in f.parts:
+                            newest = max(newest, f.stat().st_mtime)
+                    return self._send(200, str(newest).encode(), ctype="text/plain")
+                target = safe_join(root, rel or "index.html")
+                if target.is_dir():
+                    target = target / "index.html"
+            except ValueError:
+                return self._send(403, b"forbidden")
+            if target.suffix.lower() in (".html", ".htm") and target.is_file():
+                body = target.read_bytes()
+                body = body.replace(b"</body>", _LIVE_JS + b"</body>") if b"</body>" in body else body + _LIVE_JS
+                return self._send(200, body, ctype="text/html; charset=utf-8")
+            return self._file(target)
         m = re.match(r"^/dl/([0-9a-f]{24})/(.+)$", path)
         if m:
             sig, key = m.group(1), m.group(2)
@@ -3161,6 +3485,7 @@ def main():
         threading.Thread(target=idle_reaper, daemon=True).start()
         threading.Thread(target=watchdog_loop, daemon=True).start()
         threading.Thread(target=backup_loop, daemon=True).start()
+        threading.Thread(target=weekly_loop, daemon=True).start()
     threading.Thread(target=scheduler_loop, daemon=True).start()
     for f in CHAT_DIR.glob("*.json"):
         r = load_run(f.stem)

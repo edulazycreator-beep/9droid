@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ninedroid.app.NineDroidApplication
 import com.ninedroid.app.domain.runner.long
 import com.ninedroid.app.domain.runner.num
@@ -71,7 +72,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class VpsTab(val label: String) { STATUS("Status"), FILES("File"), TERMINAL("Terminal"), SCHEDULE("Jadwal"), TASKS("Tugas") }
+private enum class VpsTab(val label: String) { STATUS("Status"), FILES("File"), TERMINAL("Shell"), DATABASE("DB"), SCHEDULE("Jadwal"), TASKS("Tugas") }
 
 /** Panel VPS: status, file, terminal, jadwal, dan tugas latar di VPS Runner. */
 @Composable
@@ -91,6 +92,7 @@ fun VpsPanel(onDismiss: () -> Unit, onSettings: () -> Unit = {}) {
             VpsTab.STATUS -> StatusTab()
             VpsTab.FILES -> FilesTab()
             VpsTab.TERMINAL -> TerminalTab()
+            VpsTab.DATABASE -> DatabaseTab()
             VpsTab.SCHEDULE -> ScheduleTab()
             VpsTab.TASKS -> TasksTab()
         }
@@ -269,6 +271,18 @@ private fun StatusTab() {
             )
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SecondaryButton("Laporan mingguan", icon = NineIcons.Pulse, onClick = {
+                message = "Membuat laporan & membersihkan file lama…"
+                scope.launch { message = runCatching { api.action("weekly").str("message") }.getOrElse { it.message } }
+            })
+            SecondaryButton("Halaman status", icon = NineIcons.Eye, onClick = {
+                val u = i.str("sites_domain")?.takeIf { it.isNotBlank() }?.let { "https://status.$it" } ?: (i.str("public_url") + "/status")
+                runCatching { uri.openUri(u) }
+            })
+            SecondaryButton("Versi web", icon = NineIcons.Share, onClick = {
+                val u = i.str("sites_domain")?.takeIf { it.isNotBlank() }?.let { "https://app.$it" } ?: (i.str("public_url") + "/app")
+                runCatching { uri.openUri(u) }
+            })
             SecondaryButton("Backup sekarang", icon = NineIcons.Upload, onClick = {
                 message = "Memulai backup…"
                 scope.launch { message = runCatching { api.action("backup").str("message") }.getOrElse { it.message } }
@@ -816,6 +830,121 @@ private fun TasksTab() {
                     } else {
                         Body("💭 ${s.str("text").orEmpty().take(400)}", NineColors.TertiaryText)
                     }
+                }
+            }
+        }
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Database (PostgreSQL di VPS) — lihat & ubah isi tabel tanpa perintah SQL
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun DatabaseTab() {
+    val container = (LocalContext.current.applicationContext as NineDroidApplication).container
+    val api = container.runnerApi
+    val scope = rememberCoroutineScope()
+    var dbs by remember { mutableStateOf<List<String>?>(null) }
+    var db by remember { mutableStateOf<String?>(null) }
+    var sql by remember { mutableStateOf("") }
+    var cols by remember { mutableStateOf<List<String>>(emptyList()) }
+    var rows by remember { mutableStateOf<List<List<String>>>(emptyList()) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    var table by remember { mutableStateOf<String?>(null) }
+    var edit by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    fun run(query: String) {
+        val name = db ?: return
+        msg = "Menjalankan…"
+        scope.launch {
+            runCatching {
+                val r = api.rawCall("POST", "/api/db/query", emptyMap(), mapOf("name" to name, "sql" to query, "limit" to 200))
+                cols = r.arr("columns").mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                rows = r.arr("rows").map { row -> (row as? kotlinx.serialization.json.JsonArray)?.map { (it as? JsonPrimitive)?.contentOrNull.orEmpty() }.orEmpty() }
+                msg = r.str("message") ?: "${rows.size} baris"
+            }.onFailure { msg = "Gagal: ${it.message}" }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        dbs = runCatching { api.info().arr("databases").mapNotNull { (it as? JsonObject)?.str("name") } }.getOrDefault(emptyList())
+        if (db == null) db = dbs?.firstOrNull()
+        run("")
+    }
+    val list = dbs
+    when {
+        list == null -> Body("Memuat…", NineColors.TertiaryText)
+        list.isEmpty() -> Card {
+            Label("Belum ada database")
+            Body("Minta agent di chat: \"buat database untuk aplikasi toko\" (atau skill /aplikasi-lengkap). Database PostgreSQL permanen akan muncul di sini.", NineColors.SecondaryText)
+        }
+        else -> {
+            if (list.size > 1) PillSegmented(list, db ?: list.first(), { db = it; table = null; run("") }, { it })
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton("Daftar tabel", icon = NineIcons.Folder, onClick = { table = null; run("") })
+                if (table != null) GhostButton("Tabel: $table", onClick = { run("SELECT ctid, * FROM \"$table\"") }, color = NineColors.SecondaryText)
+            }
+            SoftTextField(value = sql, onValueChange = { sql = it }, label = "SQL (opsional)", placeholder = "SELECT * FROM pengguna", singleLine = false, minLines = 2, maxLines = 6, monospace = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PrimaryButton("Jalankan", icon = NineIcons.Send, onClick = { run(sql) }, enabled = sql.isNotBlank())
+            }
+            msg?.let { Body(it, NineColors.TertiaryText) }
+            if (cols.isNotEmpty()) {
+                val isTableList = table == null && cols.firstOrNull() == "table_name"
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(NineColors.Surface, Radius.Panel)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(10.dp)
+                ) {
+                    Row { cols.forEach { c -> Text(c, style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText, modifier = Modifier.width(140.dp).padding(4.dp), maxLines = 1) } }
+                    rows.forEachIndexed { ri, r ->
+                        Row(Modifier.pressable(enabled = isTableList) {
+                            table = r.firstOrNull()
+                            run("SELECT ctid, * FROM \"${r.firstOrNull()}\"")
+                        }) {
+                            r.forEachIndexed { ci, v ->
+                                Text(
+                                    v.ifEmpty { "∅" }, style = CodeStyle.copy(fontSize = 12.sp), color = NineColors.PrimaryText, maxLines = 2,
+                                    modifier = Modifier
+                                        .width(140.dp)
+                                        .padding(4.dp)
+                                        .let { m -> if (!isTableList && table != null && cols.firstOrNull() == "ctid" && ci > 0) m.pressable { edit = ri to ci } else m }
+                                )
+                            }
+                        }
+                    }
+                }
+                if (!isTableList && table != null) Body("Ketuk sel untuk mengubah nilainya.", NineColors.FaintText)
+            }
+        }
+    }
+    edit?.let { (ri, ci) ->
+        var value by remember(ri, ci) { mutableStateOf(rows.getOrNull(ri)?.getOrNull(ci).orEmpty()) }
+        androidx.compose.ui.window.Dialog(onDismissRequest = { edit = null }) {
+            Column(
+                Modifier.background(NineColors.Elevated, Radius.Panel).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Ubah ${cols.getOrNull(ci)}", style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText)
+                SoftTextField(value = value, onValueChange = { value = it }, label = "Nilai baru (kosong = NULL)", singleLine = false, maxLines = 6)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrimaryButton("Simpan", onClick = {
+                        val ctid = rows[ri][0]
+                        val col = cols[ci].replace("\"", "")
+                        val v = if (value.isEmpty()) "NULL" else "'" + value.replace("'", "''") + "'"
+                        edit = null
+                        msg = "Menyimpan…"
+                        scope.launch {
+                            runCatching {
+                                api.rawCall("POST", "/api/db/query", emptyMap(), mapOf("name" to db, "sql" to "UPDATE \"$table\" SET \"$col\" = $v WHERE ctid = '$ctid'"))
+                            }.onSuccess { run("SELECT ctid, * FROM \"$table\"") }.onFailure { msg = "Gagal: ${it.message}" }
+                        }
+                    })
+                    GhostButton("Batal", onClick = { edit = null }, color = NineColors.TertiaryText)
                 }
             }
         }

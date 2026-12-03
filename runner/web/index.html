@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>9droid</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<style>
+:root{--bg:#0A0A0C;--surface:#121315;--elev:#18191C;--line:#222325;--text:#FAF8F9;--text2:#E5E5E4;--muted:#8C8C91;--faint:#5E5E63;--cta:#EFEDEF;--cta-ink:#040404}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text2);font:15px/1.6 "Host Grotesk",system-ui,sans-serif}
+button{font:inherit;cursor:pointer}
+.app{display:grid;grid-template-columns:280px 1fr;height:100vh}
+aside{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.brand{padding:20px 20px 12px;display:flex;align-items:center;justify-content:space-between}
+.brand b{color:var(--text);font-size:18px;font-weight:500;letter-spacing:-.02em}
+.new{background:var(--cta);color:var(--cta-ink);border:0;border-radius:999px;padding:7px 14px;font-size:13px;font-weight:500}
+.search{margin:0 14px 8px;padding:9px 12px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--text);outline:none}
+.list{overflow:auto;padding:4px 8px 16px;flex:1}
+.item{padding:10px 12px;border-radius:12px;cursor:pointer;color:var(--text2)}
+.item:hover,.item.on{background:var(--surface)}
+.item small{display:block;color:var(--faint);font-size:12px}
+main{display:flex;flex-direction:column;min-height:0;background:radial-gradient(70% 40% at 90% 0%,rgba(200,48,58,.12),transparent 60%)}
+.top{padding:16px 28px;border-bottom:1px solid var(--line);color:var(--text);font-weight:500;display:flex;gap:10px;align-items:center}
+.top .dot{width:8px;height:8px;border-radius:50%;background:#3DD68C}
+.msgs{flex:1;overflow:auto;padding:24px 28px}
+.wrap{max-width:760px;margin:0 auto}
+.u{background:var(--surface);border-radius:18px;padding:10px 16px;margin:14px 0 14px auto;max-width:80%;width:fit-content;color:var(--text);white-space:pre-wrap}
+.a{margin:14px 0}.a pre{background:#0D0D10;border:1px solid var(--line);border-radius:12px;padding:12px;overflow:auto}
+.a code{font-family:ui-monospace,monospace;font-size:13px}.a a{color:var(--text)}
+.steps{color:var(--muted);font-size:13px;margin:6px 0}
+.ask{background:var(--elev);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+.ask button{margin:8px 8px 0 0;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--text);padding:7px 14px}
+.ask button.p{background:var(--cta);color:var(--cta-ink);border:0}
+.composer{padding:16px 28px 22px}
+.box{max-width:760px;margin:0 auto;display:flex;gap:10px;align-items:flex-end;background:var(--surface);border:1px solid var(--line);border-radius:24px;padding:10px 10px 10px 18px}
+textarea{flex:1;background:transparent;border:0;outline:none;color:var(--text);resize:none;font:inherit;max-height:200px}
+.send{width:40px;height:40px;border-radius:50%;border:0;background:var(--cta);color:var(--cta-ink);font-size:18px}
+.send:disabled{opacity:.4}
+.empty{color:var(--muted);text-align:center;margin-top:18vh}.empty h1{color:var(--text);font-weight:500;letter-spacing:-.02em;font-size:34px;margin:0 0 6px}
+.login{max-width:420px;margin:16vh auto;padding:0 22px}
+.login h1{color:var(--text);font-weight:500;font-size:34px;letter-spacing:-.02em;margin:0}
+.login input{width:100%;margin:18px 0 10px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--text);font:13px ui-monospace,monospace}
+.login button{background:var(--cta);color:var(--cta-ink);border:0;border-radius:999px;padding:11px 20px;font-weight:500}
+.err{color:#FF5A5F;font-size:13px;margin-top:8px}
+@media(max-width:760px){.app{grid-template-columns:1fr}aside{display:none}aside.show{display:flex;position:fixed;inset:0;background:var(--bg);z-index:5}.menu{display:inline-block!important}}
+.menu{display:none;background:none;border:0;color:var(--text);font-size:20px;padding:0 6px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+// 9droid versi web: memakai riwayat yang disinkron HP ke VPS, dan agent VPS untuk menjawab.
+const $ = (s, el = document) => el.querySelector(s);
+const esc = t => String(t ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const md = t => window.marked ? marked.parse(t || "") : "<p>" + esc(t).replace(/\n/g, "<br>") + "</p>";
+let token = localStorage.getItem("9droid_token") || "";
+let sessions = [], messages = [], current = null, busy = false, filter = "";
+
+async function api(method, path, body) {
+  const r = await fetch(path, {method, headers: {"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+    body: body ? JSON.stringify(body) : undefined});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+  return j;
+}
+
+function login(err) {
+  $("#root").innerHTML = `<div class="login"><h1>9droid</h1><p style="color:var(--muted)">Tempel kode sambung dari HP
+    (Pengaturan → VPS Runner) atau hasil perintah <code>9runner</code>.</p>
+    <input id="code" placeholder="https://runner…/mcp#kunci"><button id="go">Masuk</button>
+    <div class="err">${esc(err || "")}</div></div>`;
+  $("#go").onclick = async () => {
+    const v = $("#code").value.trim();
+    token = v.includes("#") ? v.split("#").pop() : v;
+    try { await api("GET", "/api/info"); localStorage.setItem("9droid_token", token); load(); }
+    catch (e) { login("Kode tidak valid: " + e.message); }
+  };
+}
+
+async function load() {
+  try {
+    const d = await api("GET", "/api/sync/pull?since=0&device=web");
+    sessions = (d.sessions || []).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    messages = d.messages || [];
+  } catch (e) { return login(e.message); }
+  render();
+}
+
+function render() {
+  const list = sessions.filter(s => !filter || (s.title || "").toLowerCase().includes(filter.toLowerCase()));
+  const msgs = current ? messages.filter(m => m.sessionId === current).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)) : [];
+  const title = sessions.find(s => s.id === current)?.title || "Chat baru";
+  $("#root").innerHTML = `<div class="app"><aside id="side"><div class="brand"><b>9droid</b><button class="new" id="new">＋ Chat</button></div>
+    <input class="search" id="q" placeholder="Cari chat" value="${esc(filter)}"><div class="list">${list.map(s =>
+      `<div class="item ${s.id === current ? "on" : ""}" data-id="${s.id}">${esc(s.title || "Chat")}<small>${new Date(s.updatedAt || 0).toLocaleString("id-ID")}</small></div>`).join("")}</div></aside>
+    <main><div class="top"><button class="menu" id="menu">☰</button><span class="dot"></span>${esc(title)}</div>
+    <div class="msgs" id="msgs"><div class="wrap" id="wrap">${msgs.length ? msgs.map(m => m.role === "USER"
+      ? `<div class="u">${esc(m.content)}</div>` : `<div class="a">${md(m.content)}</div>`).join("")
+      : `<div class="empty"><h1>Mau buat apa hari ini?</h1>Chat di sini tersinkron dengan 9droid di HP.</div>`}</div></div>
+    <div class="composer"><div class="box"><textarea id="in" rows="1" placeholder="Tanyakan apa saja"></textarea>
+    <button class="send" id="send">↑</button></div></div></main></div>`;
+  $("#msgs").scrollTop = 1e9;
+  $("#new").onclick = () => { current = null; render(); };
+  $("#menu").onclick = () => $("#side").classList.toggle("show");
+  $("#q").oninput = e => { filter = e.target.value; render(); $("#q").focus(); };
+  document.querySelectorAll(".item").forEach(el => el.onclick = () => { current = el.dataset.id; render(); });
+  const inp = $("#in");
+  inp.oninput = () => { inp.style.height = "auto"; inp.style.height = inp.scrollHeight + "px"; };
+  inp.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
+  $("#send").onclick = send;
+  $("#send").disabled = busy;
+}
+
+function uid() { return crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2); }
+
+async function send() {
+  const text = $("#in").value.trim();
+  if (!text || busy) return;
+  busy = true;
+  const now = Date.now();
+  if (!current) {
+    current = uid();
+    sessions.unshift({id: current, title: text.slice(0, 48), createdAt: now, updatedAt: now, pinned: false, summarizedCount: 0});
+  }
+  const history = messages.filter(m => m.sessionId === current && !m.isError).slice(-20)
+    .map(m => ({role: m.role === "USER" ? "user" : "assistant", content: m.content}));
+  const userMsg = {id: uid(), sessionId: current, role: "USER", content: text, createdAt: now, stepsJson: "[]"};
+  messages.push(userMsg);
+  render();
+  const wrap = $("#wrap");
+  const live = document.createElement("div"); live.className = "a"; live.innerHTML = '<div class="steps">Memikirkan…</div>';
+  wrap.appendChild(live);
+  try {
+    const {id} = await api("POST", "/api/web/chat", {session_id: current, input: text, history});
+    let rev = null, run = null;
+    while (true) {
+      const r = await api("GET", `/api/chat/runs/${id}` + (rev != null ? `?rev=${rev}&wait=20` : ""));
+      if (!r.unchanged) {
+        run = r; rev = r.rev;
+        const steps = (r.steps || []).filter(s => s.type === "TOOL_CALL").slice(-1)[0];
+        live.innerHTML = (r.text ? md(r.text) : "") + `<div class="steps">${steps ? "⚙️ " + esc(steps.title) : (r.status === "running" ? "Memikirkan…" : "")}</div>`;
+        if (r.pending) live.appendChild(pendingBox(id, r.pending));
+        $("#msgs").scrollTop = 1e9;
+        if (["done", "error", "cancelled"].includes(r.status)) break;
+      }
+    }
+    const content = run.status === "done" ? (run.text || "(selesai)") : ("⚠️ " + (run.error || run.status));
+    const reply = {id: uid(), sessionId: current, role: "ASSISTANT", content, createdAt: Date.now(), stepsJson: "[]",
+      model: run.model || null, isError: run.status !== "done"};
+    messages.push(reply);
+    const s = sessions.find(x => x.id === current); s.updatedAt = Date.now();
+    await api("POST", "/api/sync/push", {device: "web", sessions: [s], messages: [userMsg, reply]});
+  } catch (e) {
+    live.innerHTML = `<div class="err">Gagal: ${esc(e.message)}</div>`;
+  }
+  busy = false;
+  render();
+}
+
+function pendingBox(id, p) {
+  const box = document.createElement("div"); box.className = "ask";
+  const answer = async a => { box.remove(); await api("POST", `/api/chat/runs/${id}/respond`, {answer: a}); };
+  if (p.kind === "approval") {
+    box.innerHTML = `<b>Izin diperlukan</b><div>${esc(p.summary || p.tool || "")}</div>`;
+    [["Izinkan", "allow", "p"], ["Izinkan semua", "allow_all", ""], ["Tolak", "deny", ""]].forEach(([l, a, c]) => {
+      const b = document.createElement("button"); b.textContent = l; b.className = c; b.onclick = () => answer(a); box.appendChild(b);
+    });
+  } else {
+    box.innerHTML = `<b>${esc(p.question || "Pertanyaan")}</b><br>`;
+    (p.options || []).forEach(o => { const b = document.createElement("button"); b.textContent = o; b.onclick = () => answer(o); box.appendChild(b); });
+  }
+  return box;
+}
+
+token ? load() : login();
+</script>
+</body>
+</html>
