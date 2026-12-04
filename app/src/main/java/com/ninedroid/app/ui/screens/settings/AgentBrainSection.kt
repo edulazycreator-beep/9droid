@@ -49,6 +49,14 @@ fun AgentBrainRows() {
     )
     Divider(inset = 18.dp)
     com.ninedroid.app.ui.components.SwitchRow(
+        "Mode rencana untuk tugas besar",
+        "Agent menulis rencana bernomor dan menunggu persetujuanmu sebelum mulai mengubah file atau menjalankan perintah",
+        settings.planFirst,
+        { v -> container.settingsRepository.update { it.copy(planFirst = v) } },
+        horizontalPadding = 18.dp
+    )
+    Divider(inset = 18.dp)
+    com.ninedroid.app.ui.components.SwitchRow(
         "Pilih agent otomatis",
         "Chat baru dengan Asisten dialihkan ke agent spesialis yang cocok (Android, Web, Gambar, Riset, Kode)",
         settings.autoAgent,

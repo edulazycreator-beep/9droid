@@ -699,7 +699,12 @@ class AgentOrchestrator(
             append(profile.systemPrompt.trim())
             // Skill standar kerja agent ini (agen-<nama>) + aturan tanya dulu sampai paham.
             skills?.playbookBlock(profile.name)?.let { append(it) }
-            if (AskUserTool.NAME in enabled && settings.current.clarifyFirst) append(com.ninedroid.app.data.repository.AgentPlaybooks.CLARIFY_RULE)
+            if (AskUserTool.NAME in enabled && settings.current.clarifyFirst) {
+                append(com.ninedroid.app.data.repository.AgentPlaybooks.CLARIFY_RULE)
+                if (settings.current.planFirst) append(com.ninedroid.app.data.repository.ClaudeSkills.PLAN_RULE)
+            }
+            if (enabled.isNotEmpty()) append(com.ninedroid.app.data.repository.ClaudeSkills.VERIFY_RULE)
+            if (enabled.any { it == "web_search" || it == "web_fetch" }) append(com.ninedroid.app.data.repository.ClaudeSkills.CITE_RULE)
             if (enabled.isNotEmpty()) {
                 append("\nKamu memiliki akses ke tool: ").append(enabled.joinToString(", ")).append('.')
                 append(" Panggil tool hanya bila benar-benar diperlukan, gunakan hasilnya secara jujur, ")

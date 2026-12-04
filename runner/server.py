@@ -51,7 +51,7 @@ APP_DIR = Path(os.environ.get("RUNNER_APP", "/opt/9runner"))
 RUNNER_TZ = os.environ.get("RUNNER_TZ", "Asia/Jakarta")
 NETWORK = "9runner-net"
 # Naikkan bila mount/konfigurasi container berubah: container lama dibuat ulang otomatis (file /work tetap).
-CONTAINER_REV = "3"
+CONTAINER_REV = "4"
 
 WS_DIR = DATA / "ws"
 CKPT_DIR = DATA / "checkpoints"      # checkpoint percakapan agent per sesi (lanjut setelah terputus)
@@ -670,6 +670,14 @@ def tool_read_file(a):
     target = safe_join(base, str(a.get("path", "")))
     if not target.is_file():
         raise ValueError(f"File tidak ditemukan di workspace '{ws}': {a.get('path')}" + elsewhere_hint(ws, str(a.get("path") or "")))
+    if target.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+        # Gambar (mis. render dokumen/screenshot) dikirim ke model supaya bisa DILIHAT dan diperiksa.
+        raw = target.read_bytes()
+        if len(raw) > 4_000_000:
+            raise ValueError("Gambar terlalu besar untuk dilihat (>4 MB) — perkecil dulu (mis. convert -resize 1600x).")
+        mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}.get(target.suffix.lower(), "image/png")
+        return {"text": f"Gambar {a.get('path')} ({len(raw) // 1024} KB) dilampirkan untuk kamu lihat.",
+                "images": [{"mime": mime, "data": base64.b64encode(raw).decode()}]}
     lines = target.read_text(errors="replace").splitlines()
     offset = max(1, int(a.get("offset") or 1))
     limit = max(1, min(2000, int(a.get("limit") or 400)))

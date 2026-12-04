@@ -24,7 +24,8 @@ RUN curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/grad
     && unzip -q /tmp/gradle.zip -d /opt && mv /opt/gradle-8.10.2 /opt/gradle && rm /tmp/gradle.zip
 # Pustaka dokumen & data: Word, Excel, PowerPoint, PDF, grafik.
 RUN pip install --no-cache-dir python-docx openpyxl python-pptx reportlab matplotlib pandas markdown pillow requests beautifulsoup4 \
-    && apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core fonts-noto-core && rm -rf /var/lib/apt/lists/*
+    && apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core fonts-noto-core fonts-liberation2 fonts-crosextra-carlito \
+       libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui poppler-utils && rm -rf /var/lib/apt/lists/*
 # Browser sungguhan (Playwright + Chromium) & transkripsi suara (Whisper di CPU).
 RUN pip install --no-cache-dir playwright faster-whisper \
     && python3 -m playwright install --with-deps chromium \

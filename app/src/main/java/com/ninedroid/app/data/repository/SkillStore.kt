@@ -36,7 +36,8 @@ class SkillStore(context: Context) {
         val edit = prefs.edit()
         var changed = false
         for ((flag, added) in listOf(K_DESIGN to com.ninedroid.app.domain.design.DesignSkills.skills, K_V2 to SKILLS_V2, K_V3 to SKILLS_V3,
-                K_DESIGN2 to com.ninedroid.app.domain.design.DesignSkills.extraSkills, K_V4 to AgentPlaybooks.skills)) {
+                K_DESIGN2 to com.ninedroid.app.domain.design.DesignSkills.extraSkills, K_V4 to AgentPlaybooks.skills,
+                K_V5 to ClaudeSkills.skills)) {
             if (prefs.getBoolean(flag, false)) continue
             val have = merged.map { it.name.lowercase() }.toSet()
             merged = (merged + added.filter { it.name !in have }).sortedBy { it.name }
@@ -97,6 +98,7 @@ class SkillStore(context: Context) {
         private const val K_V3 = "skills_v3"
         private const val K_DESIGN2 = "design_skills_v2"
         private const val K_V4 = "skills_v4_agents"
+        private const val K_V5 = "skills_v5_claude"
 
         /** Gelombang 3: riset mendalam, gaya tulisan, desain dari gambar, diskusi, video, subtitle, produksi live. */
         private val SKILLS_V3 = listOf(

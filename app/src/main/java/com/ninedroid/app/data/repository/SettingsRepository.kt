@@ -97,7 +97,9 @@ data class AppSettings(
     /** Pengenal suara panggilan memakai ElevenLabs Scribe (bukan Whisper VPS/HP). */
     val elevenStt: Boolean = false,
     /** Nama suara ElevenLabs terpilih (untuk tampilan). */
-    val elevenVoiceLabel: String = ""
+    val elevenVoiceLabel: String = "",
+    /** Tugas besar: agent menyusun rencana & minta persetujuan dulu. */
+    val planFirst: Boolean = true
 )
 
 class SettingsRepository(context: Context) {
@@ -164,7 +166,8 @@ class SettingsRepository(context: Context) {
         fastPath = prefs.getBoolean(K_FAST_PATH, true),
         elevenModel = prefs.getString(K_EL_MODEL, "eleven_v4_turbo") ?: "eleven_v4_turbo",
         elevenStt = prefs.getBoolean(K_EL_STT, false),
-        elevenVoiceLabel = prefs.getString(K_EL_VOICE_LABEL, "") ?: ""
+        elevenVoiceLabel = prefs.getString(K_EL_VOICE_LABEL, "") ?: "",
+        planFirst = prefs.getBoolean(K_PLAN_FIRST, true)
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -225,6 +228,7 @@ class SettingsRepository(context: Context) {
             .putString(K_EL_MODEL, next.elevenModel)
             .putBoolean(K_EL_STT, next.elevenStt)
             .putString(K_EL_VOICE_LABEL, next.elevenVoiceLabel)
+            .putBoolean(K_PLAN_FIRST, next.planFirst)
             .apply()
         _settings.value = next
     }
@@ -285,5 +289,6 @@ class SettingsRepository(context: Context) {
         private const val K_EL_MODEL = "eleven_model"
         private const val K_EL_STT = "eleven_stt"
         private const val K_EL_VOICE_LABEL = "eleven_voice_label"
+        private const val K_PLAN_FIRST = "plan_first"
     }
 }
