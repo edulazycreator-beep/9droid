@@ -1477,8 +1477,14 @@ def tool_huggingface(a):
         m = _hf_get(f"/models/{repo}?blobs=true")
         files = [x for x in m.get("siblings") or [] if x.get("size")]
         weights = [x for x in files if re.search(r"\.(safetensors|bin|onnx|gguf|pt|ckpt)$", x["rfilename"])]
-        total = sum(x["size"] for x in weights)
         gguf = sorted((x for x in weights if x["rfilename"].endswith(".gguf")), key=lambda x: x["size"])
+        # Repo sering berisi beberapa format sekaligus (safetensors + bin + onnx): cukup hitung satu format.
+        total = 0
+        for ext in (".safetensors", ".bin", ".onnx", ".pt", ".ckpt"):
+            fmt = [x for x in weights if x["rfilename"].endswith(ext) and "/" not in x["rfilename"].replace("onnx/", "", 1)]
+            if fmt:
+                total = sum(x["size"] for x in fmt)
+                break
         need = gguf[0]["size"] if gguf else total
         params = (m.get("safetensors") or {}).get("total")
         card = m.get("cardData") or {}

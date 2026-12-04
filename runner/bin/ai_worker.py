@@ -330,14 +330,15 @@ def task_space_run(a):
 # --------------------------------------------------------------------------- server
 
 def features():
+    import importlib.util
     out = {}
     for name, mod in (("embed", "sentence_transformers"), ("remove_bg", "rembg"), ("txt2img", "diffusers"),
                       ("denoise", "noisereduce"), ("deepfilternet", "df"), ("spaces", "gradio_client"), ("hf", "huggingface_hub")):
         try:
-            __import__(mod)
-            out[name] = True
+            out[name] = importlib.util.find_spec(mod) is not None
         except Exception:
             out[name] = False
+    out["deepfilternet"] = out["deepfilternet"] and importlib.util.find_spec("libdf") is not None
     return out
 
 
