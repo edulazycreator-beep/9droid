@@ -175,7 +175,9 @@ class ToolRegistry(
     private val mcp: McpClient,
     private val http: OkHttpClient,
     /** True bila ada key model gambar; tool generate_image lalu aktif otomatis. */
-    private val imageAvailable: suspend () -> Boolean = { false }
+    private val imageAvailable: suspend () -> Boolean = { false },
+    /** True bila API key ElevenLabs diisi; tool elevenlabs lalu aktif otomatis. */
+    private val elevenAvailable: () -> Boolean = { false }
 ) {
     val all: List<AgentTool> = builtins
 
@@ -187,6 +189,9 @@ class ToolRegistry(
         if (runCatching { imageAvailable() }.getOrDefault(false)) {
             builtins.filter { it.name == GenerateImageTool.NAME || it.name == EditImageTool.NAME }
                 .forEach { map.putIfAbsent(it.name, it) }
+        }
+        if (runCatching { elevenAvailable() }.getOrDefault(false)) {
+            builtins.filter { it.name == ElevenLabsTool.NAME }.forEach { map.putIfAbsent(it.name, it) }
         }
         toolsRepo.getCustomTools()
             .filter { it.enabled && it.name in enabled }

@@ -69,7 +69,10 @@ fun VoiceCallScreen(
             vocab = { c.settingsRepository.current.sttVocab.split(',').map { it.trim() }.filter { it.isNotEmpty() } },
             onUserText = onSend,
             onAnswer = { onAnswer(it) },
-            onApproval = onApproval
+            onApproval = onApproval,
+            eleven = c.elevenLabs,
+            elevenModel = { c.settingsRepository.current.elevenModel },
+            elevenStt = { c.settingsRepository.current.elevenStt }
         )
     }
     // Pertanyaan & permintaan izin agent dibacakan; jawabannya lewat suara (atau tombol di bawah).

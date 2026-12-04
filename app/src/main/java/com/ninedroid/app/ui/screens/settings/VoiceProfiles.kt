@@ -264,3 +264,175 @@ private fun RecordVoiceDialog(onDismiss: () -> Unit, onDone: (ByteArray) -> Unit
         containerColor = NineColors.Elevated
     )
 }
+
+private fun playBytes(context: android.content.Context, bytes: ByteArray, onDone: () -> Unit) {
+    val f = java.io.File(context.cacheDir, "el-sample.mp3").apply { writeBytes(bytes) }
+    runCatching {
+        android.media.MediaPlayer().apply {
+            setDataSource(f.absolutePath)
+            setOnCompletionListener { it.release(); onDone() }
+            setOnErrorListener { mp, _, _ -> mp.release(); onDone(); true }
+            prepare(); start()
+        }
+    }.onFailure { onDone() }
+}
+
+/** ElevenLabs dengan API key pengguna: suara panggilan/bacakan, Scribe, kloning, dan tool agent. */
+@Composable
+fun ElevenLabsRows() {
+    val context = LocalContext.current
+    val c = (context.applicationContext as NineDroidApplication).container
+    val el = c.elevenLabs
+    val s by c.settingsRepository.settings.collectAsState()
+    val scope = rememberCoroutineScope()
+    var hasKey by remember { mutableStateOf(el.hasKey()) }
+    var keyInput by remember { mutableStateOf("") }
+    var usage by remember { mutableStateOf<com.ninedroid.app.domain.voice.ElevenLabs.Usage?>(null) }
+    var voices by remember { mutableStateOf<List<com.ninedroid.app.domain.voice.ElevenLabs.Voice>>(emptyList()) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var playing by remember { mutableStateOf<String?>(null) }
+    var showAll by remember { mutableStateOf(false) }
+    var recording by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(hasKey, reload) {
+        if (!hasKey) return@LaunchedEffect
+        runCatching { el.usage() }.onSuccess { usage = it }.onFailure { msg = it.message }
+        runCatching { el.voices() }.onSuccess { voices = it }.onFailure { msg = it.message }
+    }
+
+    fun cloneFrom(wav: ByteArray) {
+        busy = true; msg = "Mengunggah ke ElevenLabs…"
+        scope.launch {
+            msg = runCatching {
+                val id = el.clone("Suaraku 9droid", wav, "suaraku.wav", "audio/wav")
+                c.settingsRepository.update { it.copy(voiceName = "el:$id", naturalVoice = true, elevenVoiceLabel = "Suaraku 9droid") }
+                reload++
+                "Suara kloning siap dan sudah dipilih. Coba tekan Dengar."
+            }.getOrElse { "Kloning gagal: ${it.message}" }
+            busy = false
+        }
+    }
+    val pickAudio = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val r = runCatching { withContext(Dispatchers.IO) { AudioDecode.toWav(context, uri, 120) } }
+            r.onSuccess { res ->
+                if (res.seconds < 10f) msg = "Audio terlalu pendek (${res.seconds.toInt()} detik). Ideal 1–2 menit."
+                else cloneFrom(res.wav)
+            }.onFailure { msg = "File tidak bisa dibaca: ${it.message}" }
+        }
+    }
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) recording = true else msg = "Izin mikrofon ditolak" }
+
+    Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("ElevenLabs (opsional)", style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
+        Text(
+            "Suara paling natural untuk panggilan & bacakan jawaban, pengenal suara Scribe, kloning suara, dan tool agent " +
+                "(buat suara, efek suara, musik). Memakai kredit akun ElevenLabs-mu.",
+            style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
+        )
+        if (!hasKey) {
+            SoftTextField(
+                keyInput, { keyInput = it }, "API key ElevenLabs", placeholder = "sk_…", isSecret = true, monospace = true,
+                supportingText = "Buat di elevenlabs.io → Developers → API Keys. Disimpan terenkripsi di HP ini; dikirim ke VPS hanya saat agent memakainya."
+            )
+            SecondaryButton("Simpan & cek", icon = NineIcons.Key, loading = busy, enabled = keyInput.isNotBlank() && !busy, onClick = {
+                busy = true; msg = null
+                scope.launch {
+                    el.setKey(keyInput)
+                    runCatching { el.usage() }
+                        .onSuccess { usage = it; hasKey = true; keyInput = ""; msg = "Terhubung." }
+                        .onFailure { el.setKey(null); msg = "Key ditolak: ${it.message}" }
+                    busy = false
+                }
+            })
+        } else {
+            usage?.let { u ->
+                Text("Terhubung · paket ${u.tier} · kredit terpakai ${u.used} dari ${u.limit}",
+                    style = MaterialTheme.typography.bodySmall, color = NineColors.SecondaryText)
+            }
+            Text("Model suara", style = MaterialTheme.typography.labelMedium, color = NineColors.SecondaryText)
+            PillSegmented(
+                options = listOf(
+                    com.ninedroid.app.domain.voice.ElevenLabs.MODEL_CALL,
+                    com.ninedroid.app.domain.voice.ElevenLabs.MODEL_FLASH,
+                    com.ninedroid.app.domain.voice.ElevenLabs.MODEL_BEST
+                ),
+                selected = s.elevenModel, onSelect = { m -> c.settingsRepository.update { it.copy(elevenModel = m) } },
+                label = {
+                    when (it) {
+                        com.ninedroid.app.domain.voice.ElevenLabs.MODEL_FLASH -> "Hemat"
+                        com.ninedroid.app.domain.voice.ElevenLabs.MODEL_BEST -> "Terbaik"
+                        else -> "Ekspresif"
+                    }
+                }
+            )
+            Text(
+                when (s.elevenModel) {
+                    com.ninedroid.app.domain.voice.ElevenLabs.MODEL_FLASH -> "Flash v2.5: paling murah & cepat, tanpa ekspresi emosi."
+                    com.ninedroid.app.domain.voice.ElevenLabs.MODEL_BEST -> "v4: kualitas tertinggi, sedikit lebih lambat — cocok untuk bacakan jawaban panjang."
+                    else -> "v4 Turbo: cepat (±100 ms) dan mengikuti emosi maskot (senang, sedih, kaget, …). Disarankan untuk panggilan."
+                },
+                style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText
+            )
+            Text("Pilih suara (${voices.size})", style = MaterialTheme.typography.labelMedium, color = NineColors.SecondaryText)
+            voices.take(if (showAll) 100 else 8).forEach { v ->
+                val id = "el:${v.id}"
+                Row(
+                    Modifier.fillMaxWidth().clickable {
+                        c.settingsRepository.update { it.copy(voiceName = id, naturalVoice = true, elevenVoiceLabel = v.name) }
+                    }.padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(if (s.voiceName == id) "●" else "○", color = if (s.voiceName == id) NineColors.PrimaryText else NineColors.FaintText)
+                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                        Text(v.name, style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText)
+                        if (v.labels.isNotBlank() || v.category.isNotBlank())
+                            Text(listOf(v.category, v.labels).filter { it.isNotBlank() }.joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText, maxLines = 1)
+                    }
+                    GhostButton(if (playing == id) "…" else "Dengar", icon = NineIcons.Speaker, color = NineColors.TertiaryText, onClick = {
+                        if (playing != null) return@GhostButton
+                        playing = id
+                        scope.launch {
+                            runCatching { el.tts("Halo! Ini contoh suara ElevenLabs di 9droid. Terdengar natural, kan?", v.id, s.elevenModel) }
+                                .onSuccess { playBytes(context, it) { playing = null } }
+                                .onFailure { msg = it.message; playing = null }
+                        }
+                    })
+                    if (v.category == "cloned") GhostButton("Hapus", icon = NineIcons.Trash, color = NineColors.TertiaryText, onClick = {
+                        scope.launch {
+                            runCatching { el.deleteVoice(v.id) }.onFailure { msg = it.message }
+                            if (s.voiceName == id) c.settingsRepository.update { it.copy(voiceName = "id-ID-GadisNeural", elevenVoiceLabel = "") }
+                            reload++
+                        }
+                    })
+                }
+            }
+            if (voices.size > 8) GhostButton(if (showAll) "Tampilkan lebih sedikit" else "Lihat semua suara", onClick = { showAll = !showAll })
+            SwitchRow(
+                "Pengenal suara ElevenLabs Scribe",
+                "Ucapanmu di panggilan dikenali ElevenLabs (akurat, tanpa VPS). Memakai kredit per menit audio.",
+                s.elevenStt, { v -> c.settingsRepository.update { it.copy(elevenStt = v) } }, horizontalPadding = 0.dp
+            )
+            Text("Kloning suaramu di ElevenLabs (butuh paket berbayar; hanya suaramu sendiri atau orang yang mengizinkan)",
+                style = MaterialTheme.typography.labelMedium, color = NineColors.SecondaryText)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton("Rekam suaraku", icon = NineIcons.Mic, loading = busy, onClick = {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) recording = true
+                    else micPerm.launch(Manifest.permission.RECORD_AUDIO)
+                })
+                SecondaryButton("Unggah audio", icon = NineIcons.Upload, loading = busy, onClick = { pickAudio.launch("audio/*") })
+            }
+            GhostButton("Hapus API key", icon = NineIcons.Trash, color = NineColors.TertiaryText, onClick = {
+                el.setKey(null); hasKey = false; usage = null; voices = emptyList()
+                if (s.voiceName.startsWith("el:")) c.settingsRepository.update { it.copy(voiceName = "id-ID-GadisNeural", elevenVoiceLabel = "", elevenStt = false) }
+                msg = "API key dihapus."
+            })
+        }
+        msg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = NineColors.SecondaryText) }
+    }
+    if (recording) RecordVoiceDialog(onDismiss = { recording = false }) { wav -> recording = false; cloneFrom(wav) }
+}

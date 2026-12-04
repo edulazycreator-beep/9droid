@@ -91,7 +91,13 @@ data class AppSettings(
     /** Utamakan penyedia/API key yang paling cepat menjawab (diukur otomatis). */
     val preferFast: Boolean = false,
     /** Pertanyaan ringan dijawab lewat jalur cepat: tanpa tool & konteks berat. */
-    val fastPath: Boolean = true
+    val fastPath: Boolean = true,
+    /** Model ElevenLabs untuk panggilan & bacakan jawaban. */
+    val elevenModel: String = "eleven_v4_turbo",
+    /** Pengenal suara panggilan memakai ElevenLabs Scribe (bukan Whisper VPS/HP). */
+    val elevenStt: Boolean = false,
+    /** Nama suara ElevenLabs terpilih (untuk tampilan). */
+    val elevenVoiceLabel: String = ""
 )
 
 class SettingsRepository(context: Context) {
@@ -155,7 +161,10 @@ class SettingsRepository(context: Context) {
         sttVocab = prefs.getString(K_STT_VOCAB, "") ?: "",
         mascotIntro = prefs.getBoolean(K_MASCOT_INTRO, true),
         preferFast = prefs.getBoolean(K_PREFER_FAST, false),
-        fastPath = prefs.getBoolean(K_FAST_PATH, true)
+        fastPath = prefs.getBoolean(K_FAST_PATH, true),
+        elevenModel = prefs.getString(K_EL_MODEL, "eleven_v4_turbo") ?: "eleven_v4_turbo",
+        elevenStt = prefs.getBoolean(K_EL_STT, false),
+        elevenVoiceLabel = prefs.getString(K_EL_VOICE_LABEL, "") ?: ""
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -213,6 +222,9 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_MASCOT_INTRO, next.mascotIntro)
             .putBoolean(K_PREFER_FAST, next.preferFast)
             .putBoolean(K_FAST_PATH, next.fastPath)
+            .putString(K_EL_MODEL, next.elevenModel)
+            .putBoolean(K_EL_STT, next.elevenStt)
+            .putString(K_EL_VOICE_LABEL, next.elevenVoiceLabel)
             .apply()
         _settings.value = next
     }
@@ -270,5 +282,8 @@ class SettingsRepository(context: Context) {
         private const val K_MASCOT_INTRO = "mascot_intro"
         private const val K_PREFER_FAST = "prefer_fast"
         private const val K_FAST_PATH = "fast_path"
+        private const val K_EL_MODEL = "eleven_model"
+        private const val K_EL_STT = "eleven_stt"
+        private const val K_EL_VOICE_LABEL = "eleven_voice_label"
     }
 }

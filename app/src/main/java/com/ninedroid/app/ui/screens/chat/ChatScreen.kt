@@ -1439,6 +1439,10 @@ private fun AssistantMessage(
             AttachmentJson.decode(message.attachmentsJson).filter { it.kind == AttachmentKind.IMAGE }
         }
         images.forEach { GeneratedImage(it) }
+        val audios = remember(message.attachmentsJson) {
+            AttachmentJson.decode(message.attachmentsJson).filter { it.kind == AttachmentKind.FILE && it.mime.startsWith("audio/") }
+        }
+        audios.forEach { com.ninedroid.app.ui.components.GeneratedAudio(it) }
         val canvasAtts = remember(message.attachmentsJson) {
             AttachmentJson.decode(message.attachmentsJson).filter { CanvasTool.idFrom(it) != null }
         }

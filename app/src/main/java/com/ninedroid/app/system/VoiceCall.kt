@@ -91,8 +91,13 @@ class VoiceCall(
     private val vocab: () -> List<String>,
     private val onUserText: (String, Boolean) -> Unit,
     private val onAnswer: (String) -> Unit = {},
-    private val onApproval: (Boolean) -> Unit = {}
+    private val onApproval: (Boolean) -> Unit = {},
+    /** ElevenLabs (API key pengguna): suara "el:<voice_id>" dan pengenal suara Scribe. */
+    private val eleven: com.ninedroid.app.domain.voice.ElevenLabs? = null,
+    private val elevenModel: () -> String = { com.ninedroid.app.domain.voice.ElevenLabs.MODEL_CALL },
+    private val elevenStt: () -> Boolean = { false }
 ) {
+    private var scribe = false
     /** Agent sedang menunggu jawaban (pertanyaan atau izin) — ucapan berikutnya menjadi jawabannya. */
     private sealed class Ask {
         data class Question(val options: List<String>) : Ask()
@@ -145,6 +150,15 @@ class VoiceCall(
 
     fun start() {
         scope.launch {
+            if (elevenStt() && eleven?.hasKey() == true) {
+                // Pengenal suara ElevenLabs Scribe: rekam di HP, kirim langsung ke ElevenLabs (tanpa VPS).
+                scribe = true
+                vpsStt = true
+                _state.update { it.copy(engine = "ElevenLabs Scribe") }
+                startSpeaker()
+                listen()
+                return@launch
+            }
             val st = runCatching { if (api.isConnected()) api.rpc("GET", "/api/voice") else null }.getOrNull()
             val has = st?.get("stt")?.jsonPrimitive?.content == "true"
             val loaded = st?.get("stt_loaded")?.jsonPrimitive?.content == "true"
@@ -266,6 +280,7 @@ class VoiceCall(
         _state.update { it.copy(phase = Phase.TRANSCRIBING) }
         val wav = wavBytes(pcm, sr)
         val text = runCatching {
+            if (scribe) return@runCatching eleven!!.stt(wav).trim()
             api.rpc(
                 "POST", "/api/stt",
                 mapOf("audio" to Base64.encodeToString(wav, Base64.NO_WRAP), "lang" to "id", "words" to vocab())
@@ -277,6 +292,13 @@ class VoiceCall(
                 withContext(Dispatchers.Main) {
                     _state.update { it.copy(phase = Phase.LISTENING, engine = "Pengenal suara HP (Whisper sedang dimuat…)", error = "Ulangi ucapanmu — Whisper sedang dimuat") }
                     waitForWhisper()
+                    if (!speaking) listenWithRecognizer()
+                }
+            } else if (scribe && Regex("HTTP 40[123]").containsMatchIn(e.message.orEmpty())) {
+                // Key/kredit ElevenLabs bermasalah: pakai pengenal suara HP untuk sisa panggilan.
+                scribe = false; vpsStt = false
+                withContext(Dispatchers.Main) {
+                    _state.update { it.copy(phase = Phase.LISTENING, engine = "Pengenal suara HP", error = "ElevenLabs Scribe gagal: ${e.message?.take(90)}") }
                     if (!speaking) listenWithRecognizer()
                 }
             } else _state.update { it.copy(phase = Phase.LISTENING, error = "Gagal mengenali suara: ${e.message}") }
@@ -464,6 +486,21 @@ class VoiceCall(
 
     private suspend fun fetchAudio(text: String, tag: String?): Pair<ByteArray, String>? {
         if (!naturalVoice()) return null
+        val v = voiceName()
+        if (v.startsWith("el:")) {
+            val el = eleven
+            if (el != null && el.hasKey()) {
+                val model = elevenModel()
+                // Model v4/v3 mengerti tag audio ([happy], [sad], …); Flash memakai kecepatan saja.
+                val spoken = if (model == com.ninedroid.app.domain.voice.ElevenLabs.MODEL_FLASH) text
+                    else listOfNotNull(com.ninedroid.app.domain.voice.ElevenLabs.audioTag(tag), text).joinToString(" ")
+                val speed = VoiceTags.prosody(tag).first.removeSuffix("%").toFloatOrNull()?.let { 1f + it / 100f }
+                runCatching { return el.tts(spoken, v.removePrefix("el:"), model, speed) to "audio/mpeg" }
+                    .onFailure { warnFallback("suara ElevenLabs gagal (${it.message?.take(90)})") }
+            } else warnFallback("API key ElevenLabs belum diisi")
+            // Cadangan: suara natural VPS, lalu suara HP.
+            return if (api.isConnected()) api.ttsAudio(text, "id-ID-GadisNeural", "", "") else null
+        }
         if (!api.isConnected()) { warnFallback("VPS tidak tersambung"); return null }
         val (rate, pitch) = VoiceTags.prosody(tag)
         val audio = api.ttsAudio(text, voiceName(), rate, pitch)

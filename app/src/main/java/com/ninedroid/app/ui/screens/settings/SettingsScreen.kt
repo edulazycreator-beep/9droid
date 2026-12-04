@@ -390,6 +390,8 @@ fun SettingsScreen(
                 Divider(inset = 18.dp)
                 VoiceProfileRows()
                 Divider(inset = 18.dp)
+                ElevenLabsRows()
+                Divider(inset = 18.dp)
                 SwitchRow(
                     title = "Bacakan balasan otomatis",
                     subtitle = "Gunakan text-to-speech perangkat setelah agent selesai menjawab",

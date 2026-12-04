@@ -37,7 +37,12 @@ import java.util.concurrent.TimeUnit
  *
  * Token disimpan terenkripsi di [KeyVault], terpisah dari header server.
  */
-class McpOAuth(baseClient: OkHttpClient, private val vault: KeyVault) {
+class McpOAuth(
+    baseClient: OkHttpClient,
+    private val vault: KeyVault,
+    /** Alamat publik VPS Runner (https) — dipakai sebagai identitas klien CIMD bila server tidak mendukung pendaftaran otomatis. */
+    private val runnerBase: suspend () -> String? = { null }
+) {
 
     private val client = baseClient.newBuilder()
         .readTimeout(30, TimeUnit.SECONDS)
@@ -66,7 +71,8 @@ class McpOAuth(baseClient: OkHttpClient, private val vault: KeyVault) {
         val clientSecret: String? = null,
         val tokenEndpoint: String,
         val resource: String,
-        val createdAt: Long = System.currentTimeMillis()
+        val createdAt: Long = System.currentTimeMillis(),
+        val redirectUri: String = REDIRECT_URI
     )
 
     // -------------------------------------------------------------- token
@@ -122,9 +128,23 @@ class McpOAuth(baseClient: OkHttpClient, private val vault: KeyVault) {
         val asMeta = discoverAuthServer(issuer)
         val authorizeEndpoint = asMeta?.str("authorization_endpoint") ?: "${origin(issuer)}/authorize"
         val tokenEndpoint = asMeta?.str("token_endpoint") ?: "${origin(issuer)}/token"
-        val registration = asMeta?.str("registration_endpoint") ?: "${origin(issuer)}/register"
+        val registration = asMeta?.str("registration_endpoint")
+        val cimdSupported = (asMeta?.get("client_id_metadata_document_supported") as? JsonPrimitive)?.contentOrNull == "true"
 
-        val (clientId, clientSecret) = register(registration)
+        // Identitas klien: pendaftaran otomatis (DCR) bila ada; bila tidak (mis. ElevenLabs), dokumen identitas klien
+        // (CIMD) yang disajikan VPS Runner di https://<runner>/oauth/client.json.
+        var redirectUri = REDIRECT_URI
+        val (clientId, clientSecret) = if (cimdSupported && registration == null) {
+            cimd().also { redirectUri = it.third }.let { it.first to null }
+        } else {
+            try {
+                register(registration ?: "${origin(issuer)}/register")
+            } catch (e: IOException) {
+                val c = runCatching { cimd() }.getOrElse { ce -> throw IOException("${e.message} ${ce.message}") }
+                redirectUri = c.third
+                c.first to null
+            }
+        }
 
         val verifier = randomToken(48)
         val challenge = Base64.getUrlEncoder().withoutPadding()
@@ -135,13 +155,13 @@ class McpOAuth(baseClient: OkHttpClient, private val vault: KeyVault) {
             ?.joinToString(" ")
             ?.takeIf { it.isNotBlank() }
 
-        val pending = Pending(server.id, state, verifier, clientId, clientSecret, tokenEndpoint, resource)
+        val pending = Pending(server.id, state, verifier, clientId, clientSecret, tokenEndpoint, resource, redirectUri = redirectUri)
         vault.put(PENDING_KEY, LlmJson.encodeToString(Pending.serializer(), pending))
 
         val url = authorizeEndpoint.toHttpUrl().newBuilder()
             .addQueryParameter("response_type", "code")
             .addQueryParameter("client_id", clientId)
-            .addQueryParameter("redirect_uri", REDIRECT_URI)
+            .addQueryParameter("redirect_uri", redirectUri)
             .addQueryParameter("code_challenge", challenge)
             .addQueryParameter("code_challenge_method", "S256")
             .addQueryParameter("state", state)
@@ -169,7 +189,7 @@ class McpOAuth(baseClient: OkHttpClient, private val vault: KeyVault) {
         val form = FormBody.Builder()
             .add("grant_type", "authorization_code")
             .add("code", code)
-            .add("redirect_uri", REDIRECT_URI)
+            .add("redirect_uri", pending.redirectUri)
             .add("client_id", pending.clientId)
             .add("code_verifier", pending.verifier)
             .add("resource", pending.resource)
@@ -233,6 +253,16 @@ class McpOAuth(baseClient: OkHttpClient, private val vault: KeyVault) {
         return candidates.firstNotNullOfOrNull { getJson(it) }
     }
 
+    /** (client_id, -, redirect_uri) dari dokumen identitas klien di VPS Runner. */
+    private suspend fun cimd(): Triple<String, String?, String> {
+        val base = runnerBase()?.trimEnd('/')?.takeIf { it.startsWith("https://") }
+            ?: throw IOException("Server ini butuh identitas klien dari VPS Runner — hubungkan VPS Runner (alamat https) dulu, lalu login lagi.")
+        val id = "$base/oauth/client.json"
+        val doc = getJson(id)
+        if (doc?.str("client_id") != id) throw IOException("VPS Runner belum mendukung login ini — jalankan 9runner update di VPS, lalu login lagi.")
+        return Triple(id, null, "$base/oauth/callback")
+    }
+
     private fun register(endpoint: String): Pair<String, String?> {
         val body = buildJsonObject {
             put("client_name", "9droid")
@@ -254,8 +284,7 @@ class McpOAuth(baseClient: OkHttpClient, private val vault: KeyVault) {
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 throw IOException(
-                    "Server tidak mendukung pendaftaran klien otomatis (HTTP ${resp.code}). " +
-                        "Gunakan token/API key di kolom Header bila tersedia."
+                    "Server tidak mendukung pendaftaran klien otomatis (HTTP ${resp.code})."
                 )
             }
             val json = LlmJson.parseToJsonElement(text) as? JsonObject ?: throw IOException("Respons registrasi tidak valid")

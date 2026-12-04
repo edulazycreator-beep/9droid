@@ -51,7 +51,8 @@ class RemoteChat(
     private val github: GitHubApi,
     private val tools: com.ninedroid.app.data.repository.ToolsRepository,
     private val oauth: com.ninedroid.app.domain.agent.mcp.McpOAuth,
-    private val knowledge: com.ninedroid.app.domain.knowledge.KnowledgeStore
+    private val knowledge: com.ninedroid.app.domain.knowledge.KnowledgeStore,
+    private val elevenKey: () -> String? = { null }
 ) {
     private val prefs = context.getSharedPreferences("ninedroid_remote_chat", Context.MODE_PRIVATE)
     private val mutex = Mutex()
@@ -113,6 +114,9 @@ class RemoteChat(
                 input, false, history.lastOrNull { it.role == MessageRole.ASSISTANT && !it.isError }?.content
             )),
             "prefer_fast" to s.preferFast,
+            // Tool ElevenLabs di VPS (key hanya disimpan di memori run, tidak ditulis ke disk).
+            "elevenlabs_key" to elevenKey(),
+            "elevenlabs_voice" to s.voiceName.takeIf { it.startsWith("el:") }?.removePrefix("el:"),
             "memory_enabled" to s.memoryEnabled,
             "skills" to skills.all().map { mapOf("name" to it.name, "instructions" to it.instructions) },
             "mcp_servers" to withContext(Dispatchers.IO) { runCatching { mcpServersFor(agent) }.getOrDefault(emptyList()) },
@@ -197,6 +201,16 @@ class RemoteChat(
                     http.newCall(Request.Builder().url(url).header("ngrok-skip-browser-warning", "1").build()).execute().use { it.body!!.bytes() }
                 }
                 atts += attachments.saveGenerated(bytes, "image/png", im.str("prompt") ?: "gambar")
+            }
+        }
+        // Audio hasil tool elevenlabs di VPS.
+        for (au in run.objs("audio")) {
+            runCatching {
+                val url = api.rpc("GET", "/api/link", query = mapOf("ws" to au.str("ws").orEmpty(), "path" to au.str("path").orEmpty())).str("url")!!
+                val bytes = withContext(Dispatchers.IO) {
+                    http.newCall(Request.Builder().url(url).header("ngrok-skip-browser-warning", "1").build()).execute().use { it.body!!.bytes() }
+                }
+                atts += attachments.saveAudio(bytes, au.str("name") ?: "audio")
             }
         }
         // Kanvas.

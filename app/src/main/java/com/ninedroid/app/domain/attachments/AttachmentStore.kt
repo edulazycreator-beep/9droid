@@ -98,6 +98,16 @@ class AttachmentStore(context: Context) {
         Attachment(id, AttachmentKind.IMAGE, name, mime, file.absolutePath, file.length())
     }
 
+    /** Audio hasil tool (ElevenLabs): ditampilkan sebagai pemutar di bawah jawaban. */
+    suspend fun saveAudio(bytes: ByteArray, name: String, mime: String = "audio/mpeg"): Attachment = withContext(Dispatchers.IO) {
+        val id = UUID.randomUUID().toString()
+        val ext = if (mime.contains("wav")) "wav" else "mp3"
+        val file = File(dir, "$id.$ext")
+        file.writeBytes(bytes)
+        val clean = name.replace(Regex("[^A-Za-z0-9 _.-]"), "").trim().removeSuffix(".$ext").take(48).ifBlank { "audio" }
+        Attachment(id, AttachmentKind.FILE, "$clean.$ext", mime, file.absolutePath, file.length())
+    }
+
     /** File biner apa adanya (diolah agent di VPS Runner). */
     private fun importFile(uri: Uri, id: String, name: String, mime: String): Attachment {
         val ext = name.substringAfterLast('.', "bin").take(8)

@@ -30,7 +30,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -2275,6 +2275,100 @@ def tool_generate_image(a, run=None):
     raise RuntimeError(f"Gagal membuat gambar: {last}")
 
 
+EL_API = "https://api.elevenlabs.io"
+EL_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb"
+
+
+def _el(key: str, method: str, path: str, body=None, timeout: int = 240):
+    req = urllib.request.Request(EL_API + path, data=json.dumps(body).encode() if body is not None else None, method=method,
+                                 headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "*/*", "User-Agent": LLM_UA})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read(), r.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode(errors="replace")
+        try:
+            d = json.loads(raw).get("detail")
+            msg = (d.get("message") or d.get("status")) if isinstance(d, dict) else d
+        except Exception:
+            msg = raw[:200]
+        hint = {401: " (API key salah/kedaluwarsa)", 402: " (kredit/paket tidak cukup)", 429: " (terlalu banyak permintaan/kuota)"}.get(e.code, "")
+        raise RuntimeError(f"ElevenLabs HTTP {e.code}{hint}: {msg}")
+
+
+def _el_voices(key: str) -> list:
+    raw, _ = _el(key, "GET", "/v2/voices?page_size=100")
+    return json.loads(raw.decode()).get("voices") or []
+
+
+def tool_elevenlabs(a, run):
+    key = (run or {}).get("_el_key")
+    if not key:
+        return "API key ElevenLabs belum diisi di 9droid (Pengaturan → Suara → ElevenLabs)."
+    action = str(a.get("action") or "speak")
+    if action == "voices":
+        vs = _el_voices(key)
+        return "Suara di akun ElevenLabs:\n" + "\n".join(
+            f"- {v.get('name')} (voice_id {v.get('voice_id')}) · {v.get('category', '')} · "
+            + ", ".join(f"{k}: {x}" for k, x in (v.get("labels") or {}).items() if x)[:120] for v in vs[:60])
+    if action == "credits":
+        raw, _ = _el(key, "GET", "/v1/user/subscription")
+        d = json.loads(raw.decode())
+        return f"Paket {d.get('tier')}: terpakai {d.get('character_count')} dari {d.get('character_limit')} kredit; reset {d.get('next_character_count_reset_unix')}."
+    text = str(a.get("text") or a.get("prompt") or "").strip()
+    if not text:
+        raise ValueError("Isi 'text' (untuk speak) atau 'prompt' (untuk sound_effect/music)")
+    fmt = "?output_format=mp3_44100_128"
+    if action == "speak":
+        voice = str(a.get("voice") or (run or {}).get("el_voice") or EL_DEFAULT_VOICE)
+        if not re.fullmatch(r"[A-Za-z0-9]{16,40}", voice):  # nama suara → cari id-nya
+            match = [v for v in _el_voices(key) if voice.lower() in str(v.get("name", "")).lower()]
+            if not match:
+                raise ValueError(f"Suara '{voice}' tidak ditemukan. Pakai action=voices untuk melihat daftar.")
+            voice = match[0]["voice_id"]
+        body = {"text": text[:9500], "model_id": str(a.get("model") or "eleven_v4")}
+        if a.get("speed"):
+            body["voice_settings"] = {"speed": max(0.7, min(1.2, float(a["speed"])))}
+        audio, _ = _el(key, "POST", f"/v1/text-to-speech/{voice}{fmt}", body)
+    elif action == "sound_effect":
+        body = {"text": text[:450], "model_id": "eleven_text_to_sound_v3"}
+        if a.get("duration"):
+            body["duration_seconds"] = max(0.5, min(30.0, float(a["duration"])))
+        if a.get("loop"):
+            body["loop"] = True
+        audio, _ = _el(key, "POST", f"/v1/sound-generation{fmt}", body)
+    elif action == "music":
+        ms = int(float(a.get("duration") or 30) * 1000)
+        audio, _ = _el(key, "POST", f"/v1/music{fmt}", {"prompt": text[:2000], "music_length_ms": max(10_000, min(300_000, ms)),
+                                                     "model_id": "music_v2_5"}, timeout=400)
+    else:
+        raise ValueError("action harus speak, sound_effect, music, voices, atau credits")
+    ws = ws_name(a.get("workspace") or "audio")
+    slug = re.sub(r"[^a-z0-9]+", "-", text.lower())[:40].strip("-") or action
+    rel = f"audio/{time.strftime('%Y%m%d-%H%M%S')}-{slug}.mp3"
+    p = ws_path(ws) / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(audio)
+    if run is not None:
+        run.setdefault("audio", []).append({"ws": ws, "path": rel, "name": slug + ".mp3"})
+    return (f"Audio dibuat ({len(audio) // 1024} KB) dan akan tampil di chat sebagai pemutar. "
+            f"File: /work/{rel} (workspace {ws}) · {file_link(ws, rel)}")
+
+
+EL_DEF = {"name": "elevenlabs", "description": (
+    "Buat audio dengan ElevenLabs (memakai kredit akun pengguna): action=speak (teks → suara; boleh tag emosi seperti "
+    "[excited], [whispers], [laughs] di teks; voice = nama atau voice_id; model default eleven_v4), sound_effect (prompt → efek "
+    "suara, duration 0.5–30 dtk, loop), music (prompt → musik, duration detik), voices (daftar suara akun), credits (sisa kredit). "
+    "Hasil MP3 disimpan di workspace /work/audio/ dan tampil di chat. Jangan mengulang pembuatan tanpa diminta (setiap panggilan memakai kredit)."),
+    "inputSchema": {"type": "object", "properties": {
+        "action": {"type": "string", "enum": ["speak", "sound_effect", "music", "voices", "credits"]},
+        "text": {"type": "string", "description": "Teks yang dibacakan (speak)"},
+        "prompt": {"type": "string", "description": "Deskripsi efek suara/musik"},
+        "voice": {"type": "string"}, "model": {"type": "string"},
+        "speed": {"type": "number"}, "duration": {"type": "number"}, "loop": {"type": "boolean"}},
+        "required": ["action"]}}
+
+
 ENGINE_TOOL_DEFS = WEB_TOOL_DEFS + [
     {"name": "http_request", "description": "HTTP request ke API (GET/POST/PUT/PATCH/DELETE).",
      "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}, "method": {"type": "string"},
@@ -2343,6 +2437,8 @@ def risk_of(name: str, args: dict) -> str:
         return "write"
     if name == "workspace":
         return "write" if args.get("action") in ("import", "restore") else "none"
+    if name == "elevenlabs":
+        return "none" if args.get("action") in ("voices", "credits") else "write"  # memakai kredit
     if name in ("write_files", "build_android", "publish_preview", "service", "database", "schedule", "android_scaffold",
                 "generate_image", "http_request"):
         if name == "http_request" and str(args.get("method") or "GET").upper() == "GET":
@@ -2536,6 +2632,11 @@ def exec_tool(run, agent, name, args, depth, parent_step):
     if name == "generate_image":
         args["workspace"] = run["workspace"]
         return tool_generate_image(args, run)
+    if name == "elevenlabs":
+        args["workspace"] = run["workspace"]
+        if args.get("action") not in ("voices", "credits"):
+            run["_wrote"] = True
+        return tool_elevenlabs(args, run)
     if name == "update_todos":
         todos = args.get("todos") or []
         if isinstance(todos, str):
@@ -2615,9 +2716,13 @@ def tools_for(agent, depth, run):
                                  "android_scaffold", "update_todos", "canvas"}
     if run.get("image_endpoints"):
         names.add("generate_image")
+    if run.get("_el_key"):
+        names.add("elevenlabs")
     if depth == 0:
         names |= {"memory", "load_skill"} if run.get("memory_enabled", True) else {"load_skill"}
     defs = [d for d in TOOLS if d["name"] in names] + [d for d in ENGINE_TOOL_DEFS if d["name"] in names]
+    if "elevenlabs" in names:
+        defs.append(EL_DEF)
     if depth == 0:
         defs.append(ASK_DEF)
         if run.get("_knowledge"):
@@ -3025,10 +3130,11 @@ def start_chat_run(data: dict) -> dict:
         "workspace": ws_name(data.get("workspace") or "chat"), "approval_mode": data.get("approval_mode") or "auto",
         "auto_rounds": int(data.get("auto_rounds") or 0), "deep_think": bool(data.get("deep_think")),
         "fast": bool(data.get("fast")), "prefer_fast": bool(data.get("prefer_fast")),
+        "_el_key": str(data.get("elevenlabs_key") or "") or None, "el_voice": data.get("elevenlabs_voice"),
         "budget_usd": float(data.get("budget_usd") or 0), "cost_usd": 0.0,
         "skills": data.get("skills") or [], "memory_enabled": data.get("memory_enabled", True),
         "steps": [], "text": "", "pending": None, "usage": {"prompt": 0, "completion": 0}, "model": "",
-        "images": [], "memory_ops": [], "canvas_ops": [], "canvases": {c["id"]: c for c in data.get("canvases") or [] if c.get("id")},
+        "images": [], "audio": [], "memory_ops": [], "canvas_ops": [], "canvases": {c["id"]: c for c in data.get("canvases") or [] if c.get("id")},
         "_history": data.get("history") or [],
         "_knowledge": prepare_knowledge(data.get("knowledge")),
         "_mcp_map": build_mcp_map(data.get("mcp_servers") or []),
@@ -4432,7 +4538,30 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(202)
         return self._send(200, json.dumps(reply, ensure_ascii=False).encode(), "application/json")
 
+    def _public_base(self) -> str:
+        host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").split(",")[0].strip()
+        proto = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip()
+        if not proto:
+            proto = "http" if host.startswith(("127.0.0.1", "localhost")) else "https"
+        return f"{proto}://{host}"
+
     def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = urllib.parse.unquote(parsed.path)
+        # Login OAuth server MCP (mis. ElevenLabs) dengan "Client ID Metadata Document": alamat dokumen ini = client_id.
+        if path == "/oauth/client.json":
+            base = self._public_base()
+            doc = {"client_id": f"{base}/oauth/client.json", "client_name": "9droid",
+                   "client_uri": "https://github.com/edulazycreator-beep/9droid",
+                   "redirect_uris": [f"{base}/oauth/callback"],
+                   "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
+                   "token_endpoint_auth_method": "none"}
+            return self._send(200, json.dumps(doc).encode(), "application/json", headers={"Cache-Control": "public, max-age=300"})
+        if path == "/oauth/callback":
+            # Diteruskan ke aplikasi 9droid (kode sekali pakai, terikat PKCE di HP).
+            q = parsed.query
+            return self._send(302, b"", headers={"Location": "com.ninedroid.app://oauth/callback" + (f"?{q}" if q else ""),
+                                                 "Cache-Control": "no-store"})
         self._vhost()
         parsed = urllib.parse.urlparse(self.path)
         path = urllib.parse.unquote(parsed.path)

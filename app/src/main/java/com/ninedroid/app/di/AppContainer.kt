@@ -158,7 +158,7 @@ class AppContainer(context: Context) {
     val toolsRepository: ToolsRepository by lazy {
         ToolsRepository(database.customToolDao(), database.mcpServerDao())
     }
-    val mcpOAuth: McpOAuth by lazy { McpOAuth(okHttpClient, keyVault) }
+    val mcpOAuth: McpOAuth by lazy { McpOAuth(okHttpClient, keyVault) { runnerApi.conn()?.base } }
     val mcpClient: McpClient by lazy { McpClient(okHttpClient).also { it.oauth = mcpOAuth } }
     val attachmentStore: AttachmentStore by lazy { AttachmentStore(appContext) }
     val gitHubApi: GitHubApi by lazy { GitHubApi(okHttpClient, toolsRepository) }
@@ -179,7 +179,7 @@ class AppContainer(context: Context) {
         RemoteChat(
             appContext, runnerApi, okHttpClient, chatRepository, agentRepository, settingsRepository, agentOrchestrator,
             vpsTasks, skillStore, memoryStore, canvasStore, attachmentStore, gitHubApi,
-            toolsRepository, mcpOAuth, knowledgeStore
+            toolsRepository, mcpOAuth, knowledgeStore, elevenKey = { elevenLabs.key() }
         )
     }
     val runnerConnector: RunnerConnector by lazy {
@@ -192,10 +192,22 @@ class AppContainer(context: Context) {
 
     val summarizer: ConversationSummarizer by lazy { ConversationSummarizer(routerEngine) }
     val keyNotifier: KeyNotifier by lazy { KeyNotifier(appContext) }
+    val elevenLabs: com.ninedroid.app.domain.voice.ElevenLabs by lazy { com.ninedroid.app.domain.voice.ElevenLabs(okHttpClient, keyVault) }
     val tts: TtsController by lazy {
         TtsController(appContext).also { t ->
-            t.naturalEnabled = { settingsRepository.current.naturalVoice && runnerApi.health.value != com.ninedroid.app.domain.runner.RunnerApi.Health.DOWN }
-            t.natural = { text -> if (runnerApi.conn() == null) null else runnerApi.ttsMp3(text, settingsRepository.current.voiceName) }
+            t.naturalEnabled = {
+                val s = settingsRepository.current
+                s.naturalVoice && ((s.voiceName.startsWith("el:") && elevenLabs.hasKey()) ||
+                    runnerApi.health.value != com.ninedroid.app.domain.runner.RunnerApi.Health.DOWN)
+            }
+            t.natural = { text ->
+                val s = settingsRepository.current
+                if (s.voiceName.startsWith("el:") && elevenLabs.hasKey()) {
+                    // Bacakan jawaban dengan suara ElevenLabs; gagal → suara VPS/HP.
+                    runCatching { elevenLabs.tts(text, s.voiceName.removePrefix("el:"), s.elevenModel) }.getOrNull()
+                        ?: if (runnerApi.conn() == null) null else runnerApi.ttsMp3(text, "id-ID-GadisNeural")
+                } else if (runnerApi.conn() == null) null else runnerApi.ttsMp3(text, s.voiceName)
+            }
         }
     }
     val sharedInbox: SharedInbox = SharedInbox()
@@ -231,12 +243,16 @@ class AppContainer(context: Context) {
                 PhoneTool(appContext),
                 GitHubSaveImageTool(gitHubFiles),
                 GitHubCommitDiffTool(gitHubFiles, gitHubApi),
-                ImageTransformTool(attachmentStore)
+                ImageTransformTool(attachmentStore),
+                com.ninedroid.app.domain.agent.tools.ElevenLabsTool(elevenLabs, attachmentStore) {
+                    settingsRepository.current.voiceName.takeIf { it.startsWith("el:") }
+                }
             ),
             toolsRepository,
             mcpClient,
             okHttpClient,
-            imageAvailable = { routerEngine.hasImageModel() }
+            imageAvailable = { routerEngine.hasImageModel() },
+            elevenAvailable = { elevenLabs.hasKey() }
         )
     }
 
