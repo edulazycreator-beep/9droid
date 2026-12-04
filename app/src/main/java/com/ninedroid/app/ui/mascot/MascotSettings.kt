@@ -52,6 +52,18 @@ fun MascotSettingsRows() {
         }
     }
     Divider(inset = 18.dp)
+    Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Posisi maskot di chat", style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("corner" to "Pojok bawah", "top" to "Di samping nama agent", "hide_typing" to "Sembunyi saat mengetik").forEach { (k, label) ->
+                val on = s.mascotPosition == k
+                Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) NineColors.InverseText else NineColors.SecondaryText,
+                    modifier = Modifier.background(if (on) NineColors.PrimaryText else NineColors.Elevated, Radius.Pill)
+                        .clickable { repo.update { it.copy(mascotPosition = k) } }.padding(horizontal = 14.dp, vertical = 8.dp))
+            }
+        }
+    }
+    Divider(inset = 18.dp)
     SwitchRow(
         "Maskot 3D",
         "Robot 9droid 3D yang berekspresi sesuai kerja agent (berpikir, bekerja, bertanya, berhasil, sedih…). Mati = versi 2D ringan.",

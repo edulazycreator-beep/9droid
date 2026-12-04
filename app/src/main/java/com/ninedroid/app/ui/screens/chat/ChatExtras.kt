@@ -204,7 +204,7 @@ private fun CanvasCard(id: String) {
     ) {
         IconBadge(
             when (meta.type) {
-                "html" -> NineIcons.Eye
+                "html", "react" -> NineIcons.Eye
                 "code" -> NineIcons.File
                 else -> NineIcons.Edit
             }
@@ -213,7 +213,7 @@ private fun CanvasCard(id: String) {
         Column(Modifier.weight(1f)) {
             Text(meta.title, style = MaterialTheme.typography.titleSmall, color = NineColors.PrimaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                "Kanvas · " + when (meta.type) { "html" -> "Halaman web"; "code" -> "Kode ${meta.language}".trim(); else -> "Dokumen" } +
+                "Kanvas · " + when (meta.type) { "html" -> "Halaman web"; "react" -> "Artifact interaktif"; "code" -> "Kode ${meta.language}".trim(); else -> "Dokumen" } +
                     " · versi ${meta.versions}",
                 style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
             )
@@ -233,7 +233,7 @@ private fun CanvasViewer(store: CanvasStore, initial: CanvasStore.Meta, onDismis
     var editing by remember { mutableStateOf(false) }
     var draft by remember(content) { mutableStateOf(content) }
     // Halaman HTML langsung ditampilkan sebagai pratinjau; kodenya tetap ada di belakang.
-    var preview by remember { mutableStateOf(initial.type == "html") }
+    var preview by remember { mutableStateOf(initial.type == "html" || initial.type == "react") }
 
     Sheet(
         title = meta.title,
@@ -267,7 +267,7 @@ private fun CanvasViewer(store: CanvasStore, initial: CanvasStore.Meta, onDismis
         }
         if (!editing) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (meta.type == "html") SecondaryButton("Pratinjau", icon = NineIcons.Eye, onClick = { preview = true })
+                if (meta.type == "html" || meta.type == "react") SecondaryButton(if (meta.type == "react") "Jalankan" else "Pratinjau", icon = NineIcons.Eye, onClick = { preview = true })
                 SecondaryButton("Edit", icon = NineIcons.Edit, onClick = { editing = true })
                 GhostButton("Salin", icon = NineIcons.Copy, onClick = { clipboard.setText(AnnotatedString(content)) })
                 GhostButton("Bagikan", icon = NineIcons.Share, onClick = {
@@ -304,7 +304,10 @@ private fun CanvasViewer(store: CanvasStore, initial: CanvasStore.Meta, onDismis
             }
         }
     }
-    if (preview) HtmlPreviewDialog(html = content, onDismiss = { preview = false })
+    if (preview) HtmlPreviewDialog(
+        html = if (meta.type == "react") com.ninedroid.app.ui.components.ArtifactHtml.react(content) else content,
+        onDismiss = { preview = false }
+    )
 }
 
 // ---------------------------------------------------------------------

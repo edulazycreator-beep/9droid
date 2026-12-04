@@ -14,14 +14,15 @@ class CanvasTool(private val store: CanvasStore) : AgentTool {
     override val description =
         "Tampilkan hasil yang akan disimpan/diedit/dibagikan pengguna di layar Kanvas terpisah (bukan di chat): dokumen panjang " +
             "(artikel, proposal, surat, laporan → type=markdown), halaman/website/game HTML satu file (type=html, CSS & JS di dalam " +
-            "file), atau kode lengkap satu file (type=code + language). action=create untuk baru; action=update untuk mengganti " +
+            "file), artifact interaktif React (type=react: satu file `export default function App()`, boleh Tailwind & Chart.js via " +
+            "window.Chart, tanpa import pustaka lain — langsung jalan di aplikasi), atau kode lengkap satu file (type=code + language). action=create untuk baru; action=update untuk mengganti " +
             "seluruh isi (versi baru); action=edit untuk mengganti potongan old_text → new_text. Jawaban di chat cukup ringkasan singkat."
     override val parameters = Schema.obj(
         listOf("action"),
         "action" to Schema.string("create, update, atau edit", listOf("create", "update", "edit")),
         "id" to Schema.string("id kanvas (untuk update/edit)"),
         "title" to Schema.string("Judul singkat"),
-        "type" to Schema.string("Jenis isi", listOf("markdown", "html", "code")),
+        "type" to Schema.string("Jenis isi", listOf("markdown", "html", "react", "code")),
         "language" to Schema.string("Bahasa pemrograman bila type=code"),
         "content" to Schema.string("Isi lengkap (create/update)"),
         "old_text" to Schema.string("Teks persis yang diganti (edit)"),

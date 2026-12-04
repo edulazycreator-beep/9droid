@@ -1077,22 +1077,43 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
         val ctx = container.appContext
         val runTitle = "${agent.emoji} ${agent.name} bekerja"
         AgentRunService.start(ctx, runTitle, "Memulai…")
+        AgentRunService.onCancel = { viewModelScope.launch { stop() } }
         val listener = object : AgentListener {
             override fun onRoute(route: RouteInfo) =
                 local.update { it.copy(streaming = it.streaming.copy(route = route)) }
 
-            override fun onTextDelta(fullText: String) =
-                local.update { it.copy(streaming = it.streaming.copy(text = fullText)) }
+            // Layar diperbarui maks ±20x/detik (bukan tiap potongan kata) supaya chat tetap mulus & HP tidak panas.
+            @Volatile var pendingText: String? = null
+            @Volatile var pendingReasoning: String? = null
+            @Volatile var lastPush = 0L
+            var flushJob: kotlinx.coroutines.Job? = null
 
-            override fun onReasoningDelta(fullReasoning: String) =
-                local.update { it.copy(streaming = it.streaming.copy(reasoning = fullReasoning)) }
+            fun flush() {
+                val t = pendingText
+                val r = pendingReasoning
+                pendingText = null; pendingReasoning = null
+                lastPush = android.os.SystemClock.uptimeMillis()
+                local.update { s ->
+                    if (!s.streaming.active) s
+                    else s.copy(streaming = s.streaming.copy(text = t ?: s.streaming.text, reasoning = r ?: s.streaming.reasoning))
+                }
+            }
+
+            fun push() {
+                if (android.os.SystemClock.uptimeMillis() - lastPush >= 50) flush()
+                else if (flushJob?.isActive != true) flushJob = viewModelScope.launch { kotlinx.coroutines.delay(50); flush() }
+            }
+
+            override fun onTextDelta(fullText: String) { pendingText = fullText; push() }
+
+            override fun onReasoningDelta(fullReasoning: String) { pendingReasoning = fullReasoning; push() }
 
             override fun onStepsChanged(steps: List<AgentStep>) {
                 local.update { it.copy(streaming = it.streaming.copy(steps = steps)) }
                 val current = steps.lastOrNull { it.status == StepStatus.RUNNING } ?: steps.lastOrNull()
                 if (current != null) {
                     val child = current.children.lastOrNull()?.title
-                    AgentRunService.update(ctx, current.title + (child?.let { " › $it" } ?: ""))
+                    AgentRunService.update(ctx, "Langkah ${steps.size} · " + current.title + (child?.let { " › $it" } ?: ""))
                 }
             }
 

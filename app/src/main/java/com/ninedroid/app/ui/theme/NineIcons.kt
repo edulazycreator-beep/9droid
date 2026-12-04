@@ -253,6 +253,17 @@ object NineIcons {
         }
     }
 
+    val Phone: ImageVector by lazy {
+        icon("Phone") {
+            moveTo(6.5f, 4f); lineTo(9.5f, 4f); lineTo(11f, 8f); lineTo(9f, 9.5f)
+            curveTo(10f, 11.8f, 12.2f, 14f, 14.5f, 15f)
+            lineTo(16f, 13f); lineTo(20f, 14.5f); lineTo(20f, 17.5f)
+            curveTo(20f, 18.9f, 18.9f, 20f, 17.5f, 20f)
+            curveTo(10.6f, 19.6f, 4.4f, 13.4f, 4f, 6.5f)
+            curveTo(4f, 5.1f, 5.1f, 4f, 6.5f, 4f); close()
+        }
+    }
+
     val Paperclip: ImageVector by lazy {
         icon("Paperclip") {
             moveTo(15.5f, 7f)

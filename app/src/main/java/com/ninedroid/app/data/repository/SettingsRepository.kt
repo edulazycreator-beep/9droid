@@ -78,6 +78,8 @@ data class AppSettings(
     val mascot3d: Boolean = true,
     /** Kepala maskot mengikuti kemiringan HP. */
     val mascotGyro: Boolean = true,
+    /** Posisi maskot di chat: corner (pojok kanan bawah), top (di samping nama agent), hide_typing (sembunyi saat mengetik). */
+    val mascotPosition: String = "corner",
     /** Kurangi animasi (maskot diam, tanpa memantul). */
     val reduceMotion: Boolean = false,
     /** Maskot kecil di pojok chat. */
@@ -157,6 +159,7 @@ class SettingsRepository(context: Context) {
         fallbackGroupId = prefs.getString(K_FALLBACK_GROUP, null),
         mascot3d = prefs.getBoolean(K_MASCOT3D, true),
         mascotGyro = prefs.getBoolean(K_MASCOT_GYRO, true),
+        mascotPosition = prefs.getString(K_MASCOT_POS, "corner") ?: "corner",
         reduceMotion = prefs.getBoolean(K_REDUCE_MOTION, false),
         mascotInChat = prefs.getBoolean(K_MASCOT_CHAT, true),
         bargeIn = prefs.getBoolean(K_BARGE_IN, true),
@@ -218,6 +221,7 @@ class SettingsRepository(context: Context) {
             .putString(K_FALLBACK_GROUP, next.fallbackGroupId)
             .putBoolean(K_MASCOT3D, next.mascot3d)
             .putBoolean(K_MASCOT_GYRO, next.mascotGyro)
+            .putString(K_MASCOT_POS, next.mascotPosition)
             .putBoolean(K_REDUCE_MOTION, next.reduceMotion)
             .putBoolean(K_MASCOT_CHAT, next.mascotInChat)
             .putBoolean(K_BARGE_IN, next.bargeIn)
@@ -279,6 +283,7 @@ class SettingsRepository(context: Context) {
         private const val K_FALLBACK_GROUP = "fallback_group_id"
         private const val K_MASCOT3D = "mascot_3d"
         private const val K_MASCOT_GYRO = "mascot_gyro"
+        private const val K_MASCOT_POS = "mascot_position"
         private const val K_REDUCE_MOTION = "reduce_motion"
         private const val K_MASCOT_CHAT = "mascot_in_chat"
         private const val K_BARGE_IN = "barge_in"

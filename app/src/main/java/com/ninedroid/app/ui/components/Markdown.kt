@@ -312,14 +312,17 @@ object InlineMarkdown {
         if (!(url.startsWith("http://") || url.startsWith("https://") || url.startsWith("mailto:"))) {
             append(label); return
         }
+        val citation = label.trim().matches(Regex("\\d{1,2}"))
         withLink(
             LinkAnnotation.Url(
                 url = url,
                 styles = TextLinkStyles(
-                    style = SpanStyle(color = st.link, textDecoration = TextDecoration.Underline)
+                    style = if (citation) SpanStyle(color = st.link, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        baselineShift = androidx.compose.ui.text.style.BaselineShift.Superscript)
+                    else SpanStyle(color = st.link, textDecoration = TextDecoration.Underline)
                 )
             )
-        ) { append(label) }
+        ) { append(if (citation) "[${label.trim()}]" else label) }
     }
 }
 
@@ -472,7 +475,8 @@ fun MarkdownText(
                     style = MaterialTheme.typography.bodyLarge,
                     color = color
                 )
-                is MdBlock.Code -> CodeBlock(block.lang, block.code)
+                is MdBlock.Code -> if (block.lang.equals("mermaid", true) || block.lang.equals("chart", true)) VisualBlock(block.lang, block.code)
+                    else CodeBlock(block.lang, block.code)
                 is MdBlock.ListBlock -> MdList(block, inlineStyles, color)
                 is MdBlock.Quote -> MdQuote(block.text, inlineStyles)
                 is MdBlock.Table -> MdTable(block, inlineStyles, color)
@@ -594,9 +598,10 @@ fun CodeBlock(lang: String, code: String, modifier: Modifier = Modifier) {
         }
     }
     val highlighted = remember(code, lang) { SyntaxHighlighter.highlight(code, lang) }
-    val previewable = remember(code, lang) { isPreviewableHtml(lang, code) }
+    val react = remember(code, lang) { ArtifactHtml.isReact(lang, code) }
+    val previewable = remember(code, lang) { react || isPreviewableHtml(lang, code) }
     var preview by remember { mutableStateOf(false) }
-    if (preview) HtmlPreviewDialog(html = code, onDismiss = { preview = false })
+    if (preview) HtmlPreviewDialog(html = if (react) ArtifactHtml.react(code) else code, onDismiss = { preview = false })
     Column(
         modifier = modifier
             .fillMaxWidth()

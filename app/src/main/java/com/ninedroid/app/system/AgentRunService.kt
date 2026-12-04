@@ -33,6 +33,13 @@ class AgentRunService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_CANCEL) {
+            // Tombol "Hentikan" di notifikasi: hentikan pekerjaan agent.
+            runCatching { onCancel?.invoke() }
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_STOP) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -55,6 +62,11 @@ class AgentRunService : Service() {
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_TEXT = "text"
         private const val ACTION_STOP = "com.ninedroid.app.STOP_AGENT_SERVICE"
+        private const val ACTION_CANCEL = "com.ninedroid.app.CANCEL_AGENT_RUN"
+
+        /** Dipanggil saat pengguna menekan "Hentikan" di notifikasi progres. */
+        @Volatile
+        var onCancel: (() -> Unit)? = null
 
         @Volatile
         private var running = false
@@ -116,6 +128,11 @@ class AgentRunService : Service() {
                 .setSilent(true)
                 .setProgress(0, 0, true)
                 .setContentIntent(openApp(context))
+                .addAction(0, "Lihat", openApp(context))
+                .addAction(0, "Hentikan", PendingIntent.getService(
+                    context, 8, Intent(context, AgentRunService::class.java).setAction(ACTION_CANCEL),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                ))
                 .build()
 
         private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(

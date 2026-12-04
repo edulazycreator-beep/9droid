@@ -40,6 +40,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -403,6 +404,9 @@ fun ChatScreen(
     var showAgents by remember { mutableStateOf(false) }
     var showSessionMenu by remember { mutableStateOf(false) }
     var showVps by remember { mutableStateOf(false) }
+    var showResults by remember { mutableStateOf(false) }
+    val mascotPos = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication)
+        .container.settingsRepository.settings.collectAsState().value.mascotPosition
 
     Box(
         Modifier
@@ -423,13 +427,17 @@ fun ChatScreen(
                 onAgent = { showAgents = true },
                 onMore = { showSessionMenu = true },
                 onNewChat = actions.onNewChat,
-                showMore = state.currentSession != null || state.vpsActive
+                showMore = state.currentSession != null || state.vpsActive,
+                mascotMood = if (mascotPos == "top") com.ninedroid.app.ui.mascot.MascotMood.from(state) else null
             )
             Box(Modifier.weight(1f)) {
                 // Maskot memudar saat pesan digulir supaya tidak menutupi isi chat.
                 var scrolling by remember { mutableStateOf(false) }
                 MessageList(state = state, actions = actions, onScrolling = { scrolling = it })
-                com.ninedroid.app.ui.mascot.ChatMascot(state, Modifier.align(Alignment.BottomEnd), hidden = scrolling)
+                if (mascotPos != "top") com.ninedroid.app.ui.mascot.ChatMascot(
+                    state, Modifier.align(Alignment.BottomEnd),
+                    hidden = scrolling || (mascotPos == "hide_typing" && input.isNotEmpty())
+                )
             }
             Composer(value = input, state = state, actions = actions)
         }
@@ -469,9 +477,11 @@ fun ChatScreen(
         SessionMenu(
             session = state.currentSession, actions = actions,
             onVps = if (state.vpsActive) ({ showVps = true }) else null,
+            onResults = { showResults = true },
             onDismiss = { showSessionMenu = false }
         )
     }
+    if (showResults) ResultsSheet(state.messages, onFiles = actions.onFiles, onDismiss = { showResults = false })
     state.approval?.let { ApprovalDialog(it, actions.onApproval) }
     if (showVps) com.ninedroid.app.ui.screens.settings.VpsPanel(onDismiss = { showVps = false })
 }
@@ -486,7 +496,8 @@ private fun ChatTopBar(
     onAgent: () -> Unit,
     onMore: () -> Unit,
     onNewChat: () -> Unit,
-    showMore: Boolean = hasSession
+    showMore: Boolean = hasSession,
+    mascotMood: com.ninedroid.app.ui.mascot.MascotMood? = null
 ) {
     Row(
         Modifier
@@ -511,7 +522,8 @@ private fun ChatTopBar(
                         .background(NineColors.Elevated, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(agent?.emoji ?: "✦", style = MaterialTheme.typography.labelLarge)
+                    if (mascotMood != null) com.ninedroid.app.ui.mascot.Mascot2D(mascotMood, Modifier.size(26.dp))
+                    else Text(agent?.emoji ?: "✦", style = MaterialTheme.typography.labelLarge)
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -659,7 +671,9 @@ private fun HistorySheet(
 }
 
 @Composable
-private fun SessionMenu(session: ChatSessionEntity?, actions: ChatActions, onVps: (() -> Unit)?, onDismiss: () -> Unit) {
+private fun SessionMenu(
+    session: ChatSessionEntity?, actions: ChatActions, onVps: (() -> Unit)?, onDismiss: () -> Unit, onResults: () -> Unit = {}
+) {
     var renaming by remember { mutableStateOf(false) }
     var title by remember(session?.id) { mutableStateOf(session?.title.orEmpty()) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -710,6 +724,12 @@ private fun SessionMenu(session: ChatSessionEntity?, actions: ChatActions, onVps
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)
             )
+            if (session != null && !renaming) {
+                MenuRow(NineIcons.Download, "Hasil kerja chat ini") {
+                    onDismiss()
+                    onResults()
+                }
+            }
             if (onVps != null && !renaming) {
                 MenuRow(NineIcons.Server, "Panel VPS") {
                     onDismiss()
@@ -893,6 +913,8 @@ private fun DiffPreview(diff: String) {
 @Composable
 private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (Boolean) -> Unit = {}) {
     val listState = rememberLazyListState()
+    // Chat panjang: tampilkan 60 pesan terakhir dulu; yang lebih lama dimuat saat diminta.
+    var shown by remember(state.currentSession?.id) { mutableIntStateOf(60) }
     val mascotOn = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication)
         .container.settingsRepository.settings.collectAsState().value.mascotInChat
     LaunchedEffect(listState.isScrollInProgress) { onScrolling(listState.isScrollInProgress) }
@@ -925,7 +947,13 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
                 )
             }
         }
-        items(state.messages, key = { it.id }) { msg ->
+        if (state.messages.size > shown) {
+            item(key = "older") {
+                GhostButton("Muat ${minOf(60, state.messages.size - shown)} pesan sebelumnya", icon = NineIcons.History,
+                    onClick = { shown += 60 }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+        items(state.messages.takeLast(shown), key = { it.id }) { msg ->
             Box(Modifier.animateItem()) {
                 when (msg.role) {
                     MessageRole.USER -> UserBubble(msg, busy = streaming.active, actions = actions)
@@ -1063,6 +1091,21 @@ private fun EmptyChat(state: ChatUiState, actions: ChatActions) {
                     }
                 }
                 Spacer(Modifier.height(4.dp))
+                // Lanjutkan pekerjaan terakhir dengan satu ketukan.
+                state.sessions.firstOrNull { it.id != state.currentSession?.id }?.let { last ->
+                    Row(
+                        Modifier.fillMaxWidth().background(NineColors.Elevated, Radius.Panel)
+                            .clickable { actions.onOpenSession(last.id) }.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Lanjutkan chat terakhir", style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText)
+                            Text(last.title, style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                        Text("↩", style = MaterialTheme.typography.titleMedium, color = NineColors.TertiaryText)
+                    }
+                }
                 Text("Contoh", style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText)
                 EXAMPLE_PROMPTS.forEach { ex ->
                     Row(
@@ -1447,6 +1490,7 @@ private fun AssistantMessage(
             AttachmentJson.decode(message.attachmentsJson).filter { CanvasTool.idFrom(it) != null }
         }
         CanvasCards(canvasAtts)
+        if (!message.isError) WorkResultCards(message.content)
         val run = remember(message.content) { if (message.isError) null else ApkInstaller.findRun(message.content) }
         if (isLast && message.content.contains(ITERATION_LIMIT_MARKER)) {
             PrimaryButton("Lanjutkan", onClick = actions.onContinueTask, icon = NineIcons.Send, enabled = !busy)
@@ -1513,11 +1557,24 @@ private fun AssistantMessage(
 @Composable
 private fun StreamingMessage(streaming: StreamingState) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (streaming.steps.isNotEmpty()) {
+            // Satu baris status langsung: langkah yang sedang berjalan + jumlah langkah.
+            val current = streaming.steps.lastOrNull { it.status == com.ninedroid.app.domain.agent.StepStatus.RUNNING } ?: streaming.steps.last()
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("${current.title} · langkah ${streaming.steps.size}", style = MaterialTheme.typography.labelMedium,
+                    color = NineColors.SecondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = NineColors.SecondaryText,
+                    trackColor = NineColors.FaintText.copy(alpha = 0.2f))
+            }
+        }
         if (streaming.steps.isNotEmpty() || streaming.reasoning.isNotBlank()) {
             ReasoningCard(steps = streaming.steps, liveReasoning = streaming.reasoning, running = true)
         }
         if (streaming.text.isNotEmpty()) {
-            MarkdownText(streaming.text + " ●")
+            // Paragraf yang sudah selesai tidak di-parse ulang tiap kata baru; hanya ekornya.
+            val (stable, tail) = remember(streaming.text) { splitStable(streaming.text) }
+            if (stable.isNotEmpty()) MarkdownText(stable)
+            MarkdownText("$tail ●")
         } else if (streaming.steps.isEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 com.ninedroid.app.ui.mascot.Mascot2D(com.ninedroid.app.ui.mascot.MascotMood.THINKING, Modifier.size(24.dp))
@@ -1697,7 +1754,10 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                             actions.onSend()
                         }, filled = true)
                     }
-                    else -> IconCircleButton(NineIcons.Mic, "Bicara", actions.onVoice, tonal = true, tint = NineColors.SecondaryText)
+                    else -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        IconCircleButton(NineIcons.Phone, "Panggilan suara", actions.onVoiceMode, tonal = true, tint = NineColors.SecondaryText)
+                        IconCircleButton(NineIcons.Mic, "Dikte", actions.onVoice, tonal = true, tint = NineColors.SecondaryText)
+                    }
                 }
             }
         }
@@ -1708,7 +1768,39 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // Chip mode: ketuk untuk mengganti mode kerja dengan cepat.
+            var modeMenu by remember { mutableStateOf(false) }
+            val modeRepo = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container.settingsRepository
+            val ms by modeRepo.settings.collectAsState()
+            if (modeMenu) {
+                androidx.compose.material3.DropdownMenu(expanded = true, onDismissRequest = { modeMenu = false },
+                    containerColor = NineColors.Elevated) {
+                    @Composable
+                    fun toggle(label: String, on: Boolean, hint: String, click: () -> Unit) =
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text((if (on) "✓ " else "○ ") + label, style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText)
+                                    Text(hint, style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText)
+                                }
+                            },
+                            onClick = click
+                        )
+                    toggle("Kerjakan di VPS", ms.vpsMode, "Tetap jalan walau aplikasi ditutup") { modeRepo.update { it.copy(vpsMode = !it.vpsMode) } }
+                    toggle("Berpikir dalam", state.deepThink, "Lebih teliti, sedikit lebih lambat") { actions.onToggleThink() }
+                    toggle("Rencana dulu", state.planFirst, "Setujui rencana sebelum dijalankan") { actions.onTogglePlan() }
+                    toggle("Jalur cepat", ms.fastPath, "Pertanyaan ringan tanpa tool") { modeRepo.update { it.copy(fastPath = !it.fastPath) } }
+                    toggle("Utamakan tercepat", ms.preferFast, "Pilih penyedia paling cepat") { modeRepo.update { it.copy(preferFast = !it.preferFast) } }
+                    state.routerGroupName?.let {
+                        Text("Grup model: $it", style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    }
+                }
+            }
+            Row(
+                Modifier.clip(RoundedCornerShape(50)).clickable { modeMenu = true }.padding(horizontal = 6.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 // Titik kecil: hijau = dikerjakan di VPS, abu = di HP.
                 Box(
                     Modifier
@@ -1733,6 +1825,7 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                     style = MaterialTheme.typography.labelSmall,
                     color = NineColors.FaintText
                 )
+                Text(" ▾", style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText)
             }
             // Jumlah token baru ditampilkan saat mulai besar (mendekati peringkasan), agar baris ini tidak sesak.
             val label = if (tokens > 4_000) {
