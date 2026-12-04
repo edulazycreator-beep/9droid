@@ -3832,26 +3832,54 @@ def status_page() -> str:
         vals = [(h["tunnel"] if key is None else h.get("services", {}).get(key) == "running") for h in hist[-288:]]
         return f"{100 * sum(vals) / len(vals):.1f}%" if vals else "–"
 
-    def row(name, ok, extra=""):
-        dot = "#3DD68C" if ok else "#FF5A5F"
-        return (f'<div class="r"><span class="d" style="background:{dot}"></span><b>{_html.escape(name)}</b>'
-                f'<span class="m">{_html.escape(extra)}</span></div>')
-    rows = [row("Runner & tunnel", now["tunnel"], f"24 jam: {uptime()}")]
+    def badge(ok):
+        return f'<span class="badge {"ok" if ok else "error"}"><i aria-hidden="true"></i>{"Normal" if ok else "Gangguan"}</span>'
+
+    def metric(name, ok, value, detail):
+        return (f'<article class="metric"><div class="card-top"><h3>{_html.escape(name)}</h3>{badge(ok)}</div>'
+                f'<p class="value">{_html.escape(value)}</p><p class="muted">{_html.escape(detail)}</p></article>')
+
+    up = max(0, int(time.time() - _started_at))
+    healthy = now["tunnel"] and all(v == "running" for v in now["services"].values())
+    metrics = [metric("Runner & tunnel", now["tunnel"], uptime(), "Uptime 24 jam · berdasarkan sampel monitoring"),
+               metric("Waktu aktif runner", True, f"{up // 3600} jam {up % 3600 // 60} menit", "Sejak proses runner terakhir dinyalakan")]
+    services = []
     for n, st in now["services"].items():
-        rows.append(row(f"Layanan {n}", st == "running", f"{st} · 24 jam: {uptime(n)}"))
+        services.append(metric(n, st == "running", uptime(n), f"{st} · uptime 24 jam"))
+    websites = []
     for n in sites:
         url = f"https://{n}.{SITES_DOMAIN}" if SITES_DOMAIN else f"{public_url()}/p/{n}/"
-        rows.append(row(f"Website {n}", True, url))
-    up = int(time.time() - _started_at)
+        websites.append(f'<a class="website" href="{_html.escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">'
+                        f'<span class="site-icon" aria-hidden="true">↗</span><span class="site-body"><strong>{_html.escape(n)}</strong>'
+                        f'<span class="site-url">{_html.escape(url)}</span><span class="registered">Terpublikasi</span></span>'
+                        '<span class="arrow" aria-hidden="true">↗</span><span class="sr-only"> (buka tab baru)</span></a>')
+    stamp = time.strftime("%d %b %Y · %H:%M UTC", time.gmtime(now["t"]))
+    css = """
+    :root{color-scheme:dark;--bg:#09090b;--panel:#111114;--border:#27272c;--text:#f4f4f5;--muted:#a2a2ad;--red:#ff495c}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+    body:before{content:'';position:absolute;inset:0 0 auto;height:460px;pointer-events:none;background:radial-gradient(ellipse at 70% 0,rgba(222,32,55,.09),transparent 65%)}
+    a{color:inherit}main{position:relative;max-width:1120px;margin:auto;padding:0 32px 40px}header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:28px 0;border-bottom:1px solid var(--border)}
+    .brand{display:flex;gap:11px;align-items:center;font-size:20px;font-weight:750;letter-spacing:-.8px}.brand-mark{display:grid;place-items:center;width:32px;height:32px;border:1px solid #74303a;border-radius:9px;color:var(--red);background:#251216;font-size:19px;box-shadow:0 0 22px #ff334414}.brand small{font-size:12px;font-weight:500;letter-spacing:.02em;color:var(--muted);border-left:1px solid #3b3b42;padding-left:12px;margin-left:4px}
+    .refresh{font-size:12px;color:var(--muted)}.refresh span{color:var(--red);margin-right:5px}.intro{padding:40px 0 24px}.eyebrow{color:var(--red);font-size:11px;font-weight:750;letter-spacing:.17em;text-transform:uppercase;margin:0 0 10px}h1{font-size:clamp(30px,5vw,44px);line-height:1.15;letter-spacing:-1.6px;margin:0 0 12px;font-weight:650}.muted{color:var(--muted);margin:0;font-size:13px}
+    .overall{display:flex;align-items:center;gap:18px;border:1px solid #3b2a2e;border-radius:16px;padding:25px;background:linear-gradient(110deg,#1b1216,#111114 75%);box-shadow:0 0 38px #ff334405;margin-bottom:22px}.status-symbol{display:grid;place-items:center;flex-shrink:0;width:48px;height:48px;border-radius:50%;background:#242429;border:1px solid #424249;font-size:23px}.overall.error{border-color:#a53142}.overall.error .status-symbol{color:var(--red)}.overall h2{font-size:19px;line-height:1.4;letter-spacing:-.4px;margin:0 0 4px}.overall .live{margin-left:auto;color:var(--muted);font-size:11px;letter-spacing:.09em;white-space:nowrap}.live i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--red);box-shadow:0 0 12px #ff495c66;margin-right:7px}
+    .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.metric{padding:22px;border:1px solid var(--border);border-radius:14px;background:var(--panel);min-width:0}.card-top{display:flex;align-items:flex-start;gap:10px;justify-content:space-between}.card-top h3{font-size:13px;font-weight:550;color:#c7c7cf;margin:0;overflow-wrap:anywhere}.badge{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;font-size:10px;line-height:20px;border:1px solid #33333b;border-radius:20px;padding:0 8px;color:#d4d4db}.badge i{width:5px;height:5px;border-radius:50%;background:#d4d4db}.badge.error{color:#ff8290;border-color:#71303a}.badge.error i{background:var(--red)}.value{font-size:32px;font-weight:600;line-height:1.3;letter-spacing:-1px;margin:18px 0 6px}
+    section{margin-top:34px}.section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:15px}.section-heading h2{font-size:18px;font-weight:600;letter-spacing:-.4px;margin:0}.count{margin-left:9px;display:inline-block;vertical-align:middle;padding:1px 8px;font-size:11px;border:1px solid var(--border);border-radius:6px;color:var(--muted);letter-spacing:0}.section-heading p{font-size:12px;color:var(--muted);margin:0}.websites{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.website{display:flex;align-items:flex-start;gap:12px;padding:18px 16px;background:var(--panel);border:1px solid var(--border);border-radius:12px;text-decoration:none;min-width:0;transition:border-color .15s,background .15s}.website:hover{border-color:#8b3542;background:#191215}.website:focus-visible{outline:2px solid var(--red);outline-offset:4px}.site-icon{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;border:1px solid #313139;color:#bfbfc9;flex-shrink:0}.site-body{min-width:0;flex:1}.site-body strong{display:block;font-size:13px;font-weight:550;overflow-wrap:anywhere}.site-url{display:block;color:var(--muted);font-size:10px;margin-top:3px;overflow-wrap:anywhere}.registered{display:block;font-size:10px;color:#bebec8;margin-top:12px}.registered:before{content:'';display:inline-block;width:4px;height:4px;border-radius:50%;background:#bdbdc7;margin-right:6px}.arrow{color:#82828f;font-size:13px}.explanation{margin:13px 0 0;color:var(--muted);font-size:11px}footer{margin-top:36px;padding-top:20px;border-top:1px solid var(--border);display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:11px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+    @media(max-width:850px){.websites{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:560px){main{padding:0 20px 28px}header{padding:22px 0}.brand small{display:none}.refresh{font-size:10px}.intro{padding-top:30px}.overall{padding:20px 16px;gap:12px}.overall h2{font-size:16px}.overall .live{display:none}.status-symbol{width:38px;height:38px}.metrics{grid-template-columns:1fr}.metric{padding:20px}.value{font-size:30px;margin-top:14px}.websites{grid-template-columns:1fr}.section-heading{align-items:flex-start;flex-direction:column;gap:5px}.website{padding:18px}.site-url{font-size:11px}footer{flex-direction:column;gap:4px}}@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+    """
     return ("<!DOCTYPE html><html lang='id'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            "<meta http-equiv='refresh' content='60'><title>Status 9droid</title><style>"
-            "body{background:#0A0A0C;color:#E5E5E4;font:15px/1.5 system-ui,sans-serif;margin:0}"
-            "main{max-width:640px;margin:0 auto;padding:48px 22px}h1{color:#FAF8F9;font-weight:500;letter-spacing:-.02em;margin:0 0 4px}"
-            ".s{color:#8C8C91;margin-bottom:28px}.r{display:flex;align-items:center;gap:12px;background:#121315;border:1px solid #222325;"
-            "border-radius:14px;padding:14px 16px;margin-bottom:8px}.d{width:9px;height:9px;border-radius:50%}.m{margin-left:auto;color:#8C8C91;font-size:13px;text-align:right}"
-            "</style></head><body><main><h1>Status</h1>"
-            f"<div class='s'>{'Semua berjalan normal' if now['tunnel'] and all(v == 'running' for v in now['services'].values()) else 'Ada gangguan'}"
-            f" · runner menyala {up // 3600} jam · diperbarui tiap menit</div>{''.join(rows)}</main></body></html>")
+            "<meta http-equiv='refresh' content='60'><meta name='description' content='Status infrastruktur 9droid, uptime runner dan tunnel, serta direktori website yang terpublikasi.'>"
+            "<meta name='theme-color' content='#09090b'><meta property='og:title' content='Status 9droid'><meta property='og:description' content='Pantau status runner, tunnel, dan layanan 9droid.'>"
+            f"<title>Status 9droid</title><style>{css}</style></head><body><main>"
+            '<header><div class="brand"><span class="brand-mark" aria-hidden="true">9</span>9droid<small>STATUS</small></div><div class="refresh"><span aria-hidden="true">↻</span> Diperbarui tiap menit</div></header>'
+            '<div class="intro"><p class="eyebrow">System overview</p><h1>Status 9droid</h1><p class="muted">Kondisi infrastruktur dan website, dalam satu tempat.</p></div>'
+            f'<div class="overall {"" if healthy else "error"}" role="status"><span class="status-symbol" aria-hidden="true">{"✓" if healthy else "!"}</span><div><h2>{"Semua berjalan normal" if healthy else "Ada gangguan"}</h2>'
+            f'<p class="muted">{"Runner, tunnel, dan layanan terpantau normal." if healthy else "Sebagian infrastruktur memerlukan perhatian."}</p></div><span class="live"><i></i>MONITOR AKTIF</span></div>'
+            f'<div class="metrics">{"".join(metrics)}</div>'
+            + (f'<section aria-labelledby="services-title"><div class="section-heading"><h2 id="services-title">Layanan<span class="count">{len(services)}</span></h2></div><div class="metrics">{"".join(services)}</div></section>' if services else '')
+            + f'<section aria-labelledby="websites-title"><div class="section-heading"><h2 id="websites-title">Website<span class="count">{len(sites)}</span></h2><p>Direktori website terpublikasi</p></div><div class="websites">{"".join(websites) if websites else "<p class=muted>Belum ada website terpublikasi.</p>"}</div>'
+            '<p class="explanation">Terpublikasi berarti terdaftar di runner, bukan hasil pemeriksaan HTTP setiap website.</p></section>'
+            f'<footer><span>9droid · Status infrastruktur</span><span>Terakhir diperbarui: {_html.escape(stamp)}</span></footer></main></body></html>')
+
 
 
 def weekly_maintenance() -> str:
