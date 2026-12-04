@@ -42,8 +42,12 @@ warn() { printf '\033[1;33m! %s\033[0m\n' "$*"; }
 command -v apt-get >/dev/null || { echo "Butuh Ubuntu/Debian"; exit 1; }
 
 say "Memasang paket dasar (Docker, Python)…"
-apt-get update -qq </dev/null
-apt-get install -y -qq python3 python3-pip curl ca-certificates ufw openssl qrencode </dev/null >/dev/null
+# Ubuntu kadang sedang memasang pembaruan otomatis (unattended-upgrades): tunggu sampai selesai, jangan langsung gagal.
+if pgrep -x apt-get >/dev/null || pgrep -f unattended-upgr >/dev/null; then
+  echo "  ⏳ Ubuntu sedang memasang pembaruan sistem — menunggu sampai selesai (maks 15 menit)…"
+fi
+apt-get -o DPkg::Lock::Timeout=900 update -qq </dev/null
+apt-get -o DPkg::Lock::Timeout=900 install -y -qq python3 python3-pip curl ca-certificates ufw openssl qrencode </dev/null >/dev/null
 # Suara natural (TTS) untuk 9droid.
 pip3 install -q --break-system-packages --upgrade edge-tts >/dev/null 2>&1 || pip3 install -q --upgrade edge-tts >/dev/null 2>&1 || true
 # Mode panggilan: pengenal suara Whisper & kloning suara (OpenVoice V2, ONNX di CPU).
@@ -56,7 +60,7 @@ for p in edge-tts soundfile soxr onnxruntime faster-whisper; do
 done
 # AI lokal (CPU): venv terpisah supaya Python sistem tetap bersih. Sekali pasang ±3–6 menit; update berikutnya dilewati.
 say "Memasang AI lokal (OCR, hapus latar, pembersih rekaman, pencarian makna, gambar gratis)…"
-apt-get install -y -qq python3-venv tesseract-ocr tesseract-ocr-ind tesseract-ocr-eng poppler-utils ffmpeg </dev/null >/dev/null 2>&1 \
+apt-get -o DPkg::Lock::Timeout=900 install -y -qq python3-venv tesseract-ocr tesseract-ocr-ind tesseract-ocr-eng poppler-utils ffmpeg </dev/null >/dev/null 2>&1 \
   || echo "  ⚠️  Sebagian paket OCR/ffmpeg gagal dipasang"
 AI=/opt/9runner-ai; AI_REQ="3"
 if [ "$(cat $AI/.req 2>/dev/null)" != "$AI_REQ" ]; then
@@ -77,7 +81,7 @@ if [ "$(cat $AI/.req 2>/dev/null)" != "$AI_REQ" ]; then
   } >>/var/log/9runner-ai.log 2>&1 && echo "$AI_REQ" > "$AI/.req" \
     || echo "  ⚠️  AI lokal belum lengkap terpasang — lihat: tail -40 /var/log/9runner-ai.log (coba lagi: 9runner update)"
 fi
-command -v docker >/dev/null || apt-get install -y -qq docker.io </dev/null >/dev/null
+command -v docker >/dev/null || apt-get -o DPkg::Lock::Timeout=900 install -y -qq docker.io </dev/null >/dev/null
 systemctl enable --now docker >/dev/null 2>&1 || true
 
 say "Menyiapkan folder…"
@@ -196,7 +200,7 @@ UNIT
 elif [ -n "$DOMAIN" ]; then
   systemctl disable --now 9runner-cf >/dev/null 2>&1 || true
   say "Memasang HTTPS untuk $DOMAIN (Caddy)…"
-  apt-get install -y -qq caddy </dev/null >/dev/null
+  apt-get -o DPkg::Lock::Timeout=900 install -y -qq caddy </dev/null >/dev/null
   cat > /etc/caddy/Caddyfile <<CADDY
 $DOMAIN {
     encode gzip
