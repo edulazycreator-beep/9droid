@@ -81,7 +81,9 @@ jobs:
               -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}" \
               | python3 -c "import json,sys;r=json.load(sys.stdin)['result'];t=r['content'][0]['text'];print(t);sys.exit(1 if r['isError'] else 0)"
           }
+          sudo 9runner bersihkan; docker ps --format '{{.Names}}' | grep -E '^9(s|db)-' | xargs -r sudo docker rm -f >/dev/null; free -g
           curl -sf http://127.0.0.1:8787/api/ai -H "Authorization: Bearer $TOKEN"; echo
+          sudo /opt/9runner-ai/bin/python -V
           W=/srv/9runner/ws/ai; sudo mkdir -p $W
           sudo /opt/9runner-ai/bin/python - <<'PY'
           import numpy as np, soundfile as sf
@@ -98,7 +100,8 @@ jobs:
           call write_files '{"workspace":"ai","files":[{"path":"app/Login.kt","content":"fun masuk(email: String, sandi: String): Boolean {\n  return auth.signIn(email, sandi)\n}"},{"path":"app/Keranjang.kt","content":"fun totalBelanja(items: List<Item>): Long {\n  return items.sumOf { it.harga * it.jumlah }\n}"}]}'
           call semantic_search '{"workspace":"ai","query":"tempat menghitung total harga belanjaan"}' | tee /tmp/ss.txt || fail "semantic_search"
           sed -n 3p /tmp/ss.txt | grep -q Keranjang || fail "pencarian makna salah urutan"
-          call clean_audio '{"workspace":"ai","path":"bising.wav"}' || fail "clean_audio"
+          call clean_audio '{"workspace":"ai","path":"bising.wav"}' | tee /tmp/ca.txt || fail "clean_audio"
+          grep -q deepfilternet /tmp/ca.txt || echo "::warning::DeepFilterNet tidak aktif (pakai noisereduce)"
           sudo test -f $W/bising-bersih.wav || fail "hasil clean_audio tidak ada"
           call image_tools '{"workspace":"ai","action":"remove_bg","path":"bola.png"}' || fail "remove_bg"
           sudo /opt/9runner-ai/bin/python -c "from PIL import Image; im=Image.open('$W/bola-nobg.png'); print(im.mode, im.getpixel((5,5)), im.getpixel((200,200))); assert im.mode=='RGBA' and im.getpixel((5,5))[3] < 40 and im.getpixel((200,200))[3] > 200" || fail "latar tidak terhapus"

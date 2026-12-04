@@ -58,17 +58,21 @@ done
 say "Memasang AI lokal (OCR, hapus latar, pembersih rekaman, pencarian makna, gambar gratis)…"
 apt-get install -y -qq python3-venv tesseract-ocr tesseract-ocr-ind tesseract-ocr-eng poppler-utils ffmpeg </dev/null >/dev/null 2>&1 \
   || echo "  ⚠️  Sebagian paket OCR/ffmpeg gagal dipasang"
-AI=/opt/9runner-ai; AI_REQ="2"
+AI=/opt/9runner-ai; AI_REQ="3"
 if [ "$(cat $AI/.req 2>/dev/null)" != "$AI_REQ" ]; then
   {
-    { [ -x "$AI/bin/python" ] || python3 -m venv "$AI"; } \
-    && "$AI/bin/pip" install -q --upgrade pip \
+    # Python 3.11 (lewat uv) karena DeepFilterNet belum punya paket untuk Python 3.12 bawaan Ubuntu 24.04.
+    rm -rf "$AI"
+    { pip3 install -q --break-system-packages uv || pip3 install -q --break-system-packages --ignore-installed uv; } \
+      && UV_PYTHON_INSTALL_DIR=/opt/9runner-python uv venv -q --seed --python 3.11 "$AI" \
+      || python3 -m venv "$AI"
+    "$AI/bin/pip" install -q --upgrade pip \
     && "$AI/bin/pip" install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu \
-    && "$AI/bin/pip" install -q diffusers transformers accelerate safetensors sentence-transformers huggingface_hub \
-         "rembg[cpu]" noisereduce soundfile soxr gradio_client pillow numpy \
+    && "$AI/bin/pip" install -q "numpy<2" diffusers transformers accelerate safetensors sentence-transformers huggingface_hub \
+         "rembg[cpu]" noisereduce soundfile soxr gradio_client pillow \
     && {
-      # DeepFilterNet (opsional): tanpa dependensi agar torch tidak diganti; bila gagal, worker memakai noisereduce.
-      "$AI/bin/pip" install -q --no-deps deepfilternet deepfilterlib && "$AI/bin/pip" install -q loguru appdirs packaging requests || true
+      # DeepFilterNet (opsional): tanpa dependensi agar torch/numpy tidak diganti; bila gagal, worker memakai noisereduce.
+      "$AI/bin/pip" install -q --no-deps deepfilternet deepfilterlib && "$AI/bin/pip" install -q loguru appdirs "packaging<24" requests sympy || true
     }
   } >>/var/log/9runner-ai.log 2>&1 && echo "$AI_REQ" > "$AI/.req" \
     || echo "  ⚠️  AI lokal belum lengkap terpasang — lihat: tail -40 /var/log/9runner-ai.log (coba lagi: 9runner update)"
