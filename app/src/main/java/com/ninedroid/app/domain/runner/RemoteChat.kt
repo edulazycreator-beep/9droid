@@ -88,7 +88,7 @@ class RemoteChat(
             "legacy_workspace" to Workspaces.legacy(session.id),
             "agent" to mapOf(
                 "name" to agent.name, "emoji" to agent.emoji,
-                "system" to orchestrator.remoteSystemPrompt(agent, session.summary, session.id, deepThink) +
+                "system" to orchestrator.remoteSystemPrompt(agent, session.summary, session.id, deepThink, input) +
                     com.ninedroid.app.data.repository.ClaudeSkills.autoSkillBlock(input, skills),
                 "max_iterations" to agent.maxIterations.coerceIn(1, s.maxAgentIterations.coerceIn(1, 50)),
                 "temperature" to agent.temperature
@@ -115,6 +115,9 @@ class RemoteChat(
                 input, false, history.lastOrNull { it.role == MessageRole.ASSISTANT && !it.isError }?.content
             )),
             "prefer_fast" to s.preferFast,
+            "verify" to (s.workMode != "fast"),
+            // Gambar: tanpa model gambar di router → SD lokal gratis di VPS (otomatis).
+            "image_prefer" to if (s.workMode == "fast") "local" else "auto",
             // Tool ElevenLabs di VPS (key hanya disimpan di memori run, tidak ditulis ke disk).
             "elevenlabs_key" to elevenKey(),
             "elevenlabs_voice" to s.voiceName.takeIf { it.startsWith("el:") }?.removePrefix("el:"),

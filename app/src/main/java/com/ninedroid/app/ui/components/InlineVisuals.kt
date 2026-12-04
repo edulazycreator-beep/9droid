@@ -61,16 +61,16 @@ ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(
     }
 
     private fun shell(dark: Boolean, head: String, body: String) = """<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">$head
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script>function rep(){try{Android.height(Math.ceil(document.getElementById('v').getBoundingClientRect().height))}catch(e){}}</script>$head
 <style>html,body{margin:0;padding:0;background:${if (dark) "#16161a" else "#ffffff"};color:${if (dark) "#e8e8ea" else "#1a1a1e"};
 font-family:system-ui,sans-serif}#v{padding:10px}</style></head><body><div id="v">$body</div>
-<script>function rep(){try{Android.height(Math.ceil(document.getElementById('v').getBoundingClientRect().height))}catch(e){}}
-window.addEventListener('load',function(){setTimeout(rep,60);setTimeout(rep,600)});</script></body></html>"""
+<script>window.addEventListener('load',function(){setTimeout(rep,60);setTimeout(rep,600)});</script></body></html>"""
 
     fun mermaid(code: String, dark: Boolean) = shell(
         dark, "<script src=\"$MERMAID\"></script>",
         "<pre class=\"mermaid\">${code.replace("<", "&lt;")}</pre><script>mermaid.initialize({startOnLoad:false,theme:'${if (dark) "dark" else "neutral"}'});" +
-            "mermaid.run().then(function(){setTimeout(rep,50)}).catch(function(e){document.getElementById('v').innerText='Diagram tidak valid: '+e.message;rep()});</script>"
+            "mermaid.run().then(function(){setTimeout(rep,50);setTimeout(rep,400)},function(e){document.getElementById('v').innerText='Diagram tidak valid: '+e.message;rep()});</script>"
     )
 
     fun chart(json: String, dark: Boolean) = shell(

@@ -31,7 +31,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -2754,7 +2754,7 @@ def tool_android_scaffold(a):
 
 def tool_generate_image(a, run=None):
     eps = (run or {}).get("image_endpoints") or load_json(AGENT_CFG, {}).get("image_endpoints") or []
-    if not eps or a.get("engine") == "local":
+    if not eps or a.get("engine") == "local" or ((run or {}).get("image_prefer") == "local" and ai_available() and a.get("engine") != "api"):
         if not ai_available():
             raise ValueError("Tidak ada model gambar di router 9droid (dan AI lokal VPS belum terpasang — 9runner update).")
         out = tool_local_image(a)
@@ -3704,6 +3704,7 @@ def start_chat_run(data: dict) -> dict:
         "auto_rounds": int(data.get("auto_rounds") or 0), "deep_think": bool(data.get("deep_think")),
         "fast": bool(data.get("fast")), "prefer_fast": bool(data.get("prefer_fast")),
         "verify": data.get("verify", True) is not False,
+        "image_prefer": str(data.get("image_prefer") or "auto"),
         "_el_key": str(data.get("elevenlabs_key") or "") or None, "el_voice": data.get("elevenlabs_voice"),
         "budget_usd": float(data.get("budget_usd") or 0), "cost_usd": 0.0,
         "skills": data.get("skills") or [], "memory_enabled": data.get("memory_enabled", True),

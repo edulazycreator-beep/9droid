@@ -828,7 +828,21 @@ private fun AgentPicker(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                agents.forEach { a ->
+                // Asisten di atas; agent spesialis disembunyikan di bawah "Spesialis" (Asisten mendelegasikan ke mereka otomatis).
+                var showAll by remember { mutableStateOf(false) }
+                val main = agents.filter { it.isDefault || it.id == selectedId }
+                val rest = agents.filterNot { it in main }
+                Text("Asisten otomatis memilih spesialis yang tepat — pilih manual hanya bila perlu.",
+                    style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText,
+                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp))
+                if (rest.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth().clickable { showAll = !showAll }.padding(horizontal = 22.dp, vertical = 10.dp)) {
+                        Text("Spesialis (${rest.size})", style = MaterialTheme.typography.labelLarge, color = NineColors.SecondaryText,
+                            modifier = Modifier.weight(1f))
+                        Text(if (showAll) "Sembunyikan" else "Tampilkan", style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText)
+                    }
+                }
+                (main + if (showAll) rest else emptyList()).forEach { a ->
                     ChoiceRow(
                         title = a.name,
                         subtitle = "${a.toolList().size} tool · maks ${a.maxIterations} iterasi",
@@ -1786,10 +1800,21 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                                 onClick = click
                             )
                         toggle("Kerjakan di VPS", ms.vpsMode, "Tetap jalan walau aplikasi ditutup") { modeRepo.update { it.copy(vpsMode = !it.vpsMode) } }
-                        toggle("Berpikir dalam", state.deepThink, "Lebih teliti, sedikit lebih lambat") { actions.onToggleThink() }
-                        toggle("Rencana dulu", state.planFirst, "Setujui rencana sebelum dijalankan") { actions.onTogglePlan() }
-                        toggle("Jalur cepat", ms.fastPath, "Pertanyaan ringan tanpa tool") { modeRepo.update { it.copy(fastPath = !it.fastPath) } }
-                        toggle("Utamakan tercepat", ms.preferFast, "Pilih penyedia paling cepat") { modeRepo.update { it.copy(preferFast = !it.preferFast) } }
+                        // Tiga mode kerja (preset) menggantikan banyak saklar terpisah.
+                        fun setMode(m: String) {
+                            modeRepo.update {
+                                when (m) {
+                                    "fast" -> it.copy(workMode = m, fastPath = true, preferFast = true, planFirst = false, clarifyFirst = false)
+                                    "thorough" -> it.copy(workMode = m, fastPath = false, preferFast = false, planFirst = true, clarifyFirst = true)
+                                    else -> it.copy(workMode = "auto", fastPath = true, preferFast = false, planFirst = true, clarifyFirst = true)
+                                }
+                            }
+                            if (state.deepThink != (m == "thorough")) actions.onToggleThink()
+                            modeMenu = false
+                        }
+                        toggle("Otomatis", ms.workMode == "auto", "Menyesuaikan tugas — disarankan") { setMode("auto") }
+                        toggle("Cepat", ms.workMode == "fast", "Jawaban singkat, model tercepat, tanpa banyak tanya") { setMode("fast") }
+                        toggle("Teliti", ms.workMode == "thorough", "Berpikir dalam, rencana & verifikasi") { setMode("thorough") }
                         state.routerGroupName?.let {
                             Text("Grup model: $it", style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -1820,7 +1845,7 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                             com.ninedroid.app.domain.runner.RunnerApi.Health.DOWN -> "VPS putus — dikerjakan di HP"
                             com.ninedroid.app.domain.runner.RunnerApi.Health.OK -> "VPS"
                             else -> "VPS"
-                        }) + if (state.deepThink) " · berpikir dalam" else "",
+                        }) + when (ms.workMode) { "fast" -> " · Cepat"; "thorough" -> " · Teliti"; else -> "" },
                         style = MaterialTheme.typography.labelSmall,
                         color = NineColors.FaintText
                     )

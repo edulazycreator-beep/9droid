@@ -43,12 +43,62 @@ Bila gambar lebih jelas dari teks: alur/struktur/arsitektur → blok ```mermaid 
 data angka/tren/perbandingan → blok ```chart berisi JSON Chart.js {"type":"bar|line|pie","data":{...},"options":{...}} (JSON valid,
 tanpa fungsi). Keduanya tampil sebagai diagram/grafik di chat. Jangan dipakai untuk hal sederhana yang cukup dengan 1–2 kalimat."""
 
+    /**
+     * Semua aturan kerja dalam SATU blok ringkas (pengganti CLARIFY/PLAN/VERIFY/CITE/VISUAL yang terpisah-pisah):
+     * prompt lebih pendek → model lebih patuh, lebih cepat, lebih hemat token.
+     */
+    fun rules(ask: Boolean, plan: Boolean, tools: Boolean, web: Boolean): String = buildString {
+        append("\n\n[ATURAN KERJA]")
+        if (ask) {
+            append("\n• Tugas yang menghasilkan sesuatu (aplikasi, website, kode, dokumen, desain, riset): pahami dulu. Tanya lewat ask_user ")
+            append("(maks 3 pertanyaan per ronde, pilihan konkret + \"Terserah kamu\"); jangan tanyakan yang sudah jelas. Tutup dengan ringkasan ")
+            append("\"Yang saya pahami\" lalu minta konfirmasi lewat ask_user. Lewati untuk obrolan, perubahan kecil yang jelas, atau bila pengguna ")
+            append("bilang \"langsung saja\". Dipanggil agent lain: jangan bertanya, tulis asumsi.")
+            if (plan) append("\n• Tugas besar (banyak file, aplikasi/website baru, build/deploy): masukkan RENCANA bernomor 3–8 langkah ke ringkasan itu; " +
+                "jangan mengubah apa pun sebelum disetujui; lalu ikuti rencana & catat di update_todos.")
+            append("\n• Bertanya/minta persetujuan SELALU lewat ask_user, bukan teks biasa.")
+        }
+        if (tools) append("\n• Jangan bilang selesai tanpa bukti: jalankan/build/tes, buka halaman (browse), render dokumen lalu lihat. Laporan: hasil, " +
+            "bukti singkat, yang belum diverifikasi; sebut file/link sekali saja.")
+        if (web) append("\n• Info terkini: cari dengan web_search/web_fetch, jangan dari ingatan. Beri sitasi [n](URL) tepat setelah klaim + daftar " +
+            "\"Sumber\" di akhir; jangan mengarang URL.")
+        append("\n• Visual bila membantu: alur/struktur → blok ```mermaid; data angka → blok ```chart (JSON Chart.js valid). Hal sederhana cukup teks.")
+    }
+
+    private val STOP = setOf("yang", "dan", "untuk", "dengan", "dari", "ini", "itu", "atau", "akan", "bisa", "dalam", "pada", "saya", "kamu",
+        "buat", "buatkan", "tolong", "mau", "agar", "supaya", "lebih", "jadi", "the", "and", "for")
+
+    private fun words(t: String) = Regex("[a-z0-9]{3,}").findAll(t.lowercase()).map { it.value }.filter { it !in STOP }.toSet()
+
+    /** Skill paling relevan dengan permintaan (skor = kata yang cocok dengan nama & deskripsi skill). */
+    fun relevant(input: String, store: SkillStore?, n: Int = 5): List<Pair<SkillStore.Skill, Int>> {
+        val w = words(input)
+        if (w.isEmpty() || store == null) return emptyList()
+        return store.all().filterNot { it.name.startsWith("agen-") }.map { sk ->
+            val target = words(sk.name.replace('-', ' ') + " " + sk.description)
+            sk to w.count { word -> target.any { it.startsWith(word) || word.startsWith(it) } }
+        }.filter { it.second > 0 }.sortedByDescending { it.second }.take(n)
+    }
+
     private val DOC_RX = Regex("(?i)\\b(word|docx|excel|xlsx|spreadsheet|powerpoint|pptx|ppt|slide|presentasi|pdf|dokumen|laporan|proposal|surat|makalah)\\b")
 
     /** Tugas dokumen terdeteksi → skill "dokumen" (termasuk cek visual) langsung ditempel ke instruksi, tidak bergantung model memanggil load_skill. */
-    fun autoSkillBlock(input: String, store: SkillStore?): String =
-        if (DOC_RX.containsMatchIn(input)) store?.find("dokumen")?.let { "\n\n[Skill 'dokumen' — dimuat otomatis, WAJIB diikuti]\n" + it.instructions }.orEmpty()
-        else ""
+    fun autoSkillBlock(input: String, store: SkillStore?): String {
+        val pick = if (DOC_RX.containsMatchIn(input)) store?.find("dokumen")
+            else relevant(input, store, 1).firstOrNull()?.takeIf { it.second >= 2 }?.first
+        return pick?.let { "\n\n[Skill '${it.name}' — dimuat otomatis karena cocok dengan permintaan, ikuti]\n" + it.instructions }.orEmpty()
+    }
+
+    /** Daftar skill di prompt: hanya yang relevan (bukan semua ±34) + petunjuk untuk sisanya. */
+    fun skillList(input: String?, store: SkillStore?): String {
+        if (store == null) return ""
+        val all = store.all().filterNot { it.name.startsWith("agen-") }
+        val rel = input?.let { relevant(it, store, 5).map { p -> p.first } }.orEmpty()
+        val shown = rel.ifEmpty { all.filter { it.name in setOf("dokumen", "riset", "apk", "landing", "debugging", "analisis-data") } }
+        if (shown.isEmpty()) return ""
+        return shown.joinToString("\n") { "- ${it.name}: ${it.description}" } +
+            "\n(${all.size} skill lain tersedia — muat dengan load_skill bila namanya kamu ketahui cocok.)"
+    }
 
     val skills = listOf(
         SkillStore.Skill(

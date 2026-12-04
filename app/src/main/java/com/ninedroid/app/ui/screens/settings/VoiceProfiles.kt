@@ -137,8 +137,9 @@ fun VoiceProfileRows() {
         )
         var playing by remember { mutableStateOf<String?>(null) }
         val profiles = st?.objs("profiles").orEmpty()
-        val options = listOf("id-ID-GadisNeural" to "Gadis (wanita)", "id-ID-ArdiNeural" to "Ardi (pria)") +
-            profiles.map { "clone:${it.str("name")}" to "🎙 ${it.str("label")} (${it.str("seconds")?.substringBefore('.')} dtk)" }
+        // Tingkat suara: Gratis → Suaraku (kloning gratis di VPS) → Premium (ElevenLabs, di bawah). Cadangan otomatis ke tingkat gratis.
+        val options = listOf("id-ID-GadisNeural" to "Gadis (wanita) · gratis", "id-ID-ArdiNeural" to "Ardi (pria) · gratis") +
+            profiles.map { "clone:${it.str("name")}" to "🎙 ${it.str("label")} · suaraku, gratis (${it.str("seconds")?.substringBefore('.')} dtk)" }
         options.forEach { (id, label) ->
             Row(Modifier.fillMaxWidth().clickable { c.settingsRepository.update { it.copy(voiceName = id, naturalVoice = true) } }.padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -327,7 +328,7 @@ fun ElevenLabsRows() {
     val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) recording = true else msg = "Izin mikrofon ditolak" }
 
     Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("ElevenLabs (opsional)", style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
+        Text("Suara premium · ElevenLabs (opsional)", style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
         Text(
             "Suara paling natural untuk panggilan & bacakan jawaban, pengenal suara Scribe, kloning suara, dan tool agent " +
                 "(buat suara, efek suara, musik). Memakai kredit akun ElevenLabs-mu.",

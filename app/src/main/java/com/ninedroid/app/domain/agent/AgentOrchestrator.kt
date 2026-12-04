@@ -190,6 +190,7 @@ class AgentOrchestrator(
         )
         val toolSpecs = if (fast) emptyList() else allToolSpecs
         // Berpikir dalam otomatis hanya untuk tugas besar (buat aplikasi, debug, dsb.); pertanyaan biasa dijawab cepat.
+        if (topLevel) currentInput = userInput
         val effectiveDeep = !fast && (deepThink || (topLevel && !useLight && TaskClassifier.isHeavy(userInput)))
         // Pekerjaan latar (ringkasan) memakai model ringan bila ada, dengan grup agent sebagai cadangan.
         val utilityGroups = listOfNotNull(profile.lightRouterGroupId, settings.current.utilityGroupId, groupId).distinct()
@@ -700,13 +701,12 @@ class AgentOrchestrator(
             append(profile.systemPrompt.trim())
             // Skill standar kerja agent ini (agen-<nama>) + aturan tanya dulu sampai paham.
             skills?.playbookBlock(profile.name)?.let { append(it) }
-            if (AskUserTool.NAME in enabled && settings.current.clarifyFirst) {
-                append(com.ninedroid.app.data.repository.AgentPlaybooks.CLARIFY_RULE)
-                if (settings.current.planFirst) append(com.ninedroid.app.data.repository.ClaudeSkills.PLAN_RULE)
-            }
-            if (enabled.isNotEmpty()) append(com.ninedroid.app.data.repository.ClaudeSkills.VERIFY_RULE)
-            append(com.ninedroid.app.data.repository.ClaudeSkills.VISUAL_RULE)
-            if (enabled.any { it == "web_search" || it == "web_fetch" }) append(com.ninedroid.app.data.repository.ClaudeSkills.CITE_RULE)
+            append(com.ninedroid.app.data.repository.ClaudeSkills.rules(
+                ask = AskUserTool.NAME in enabled && settings.current.clarifyFirst,
+                plan = settings.current.planFirst,
+                tools = enabled.isNotEmpty(),
+                web = enabled.any { it == "web_search" || it == "web_fetch" }
+            ))
             if (enabled.isNotEmpty()) {
                 append("\nKamu memiliki akses ke tool: ").append(enabled.joinToString(", ")).append('.')
                 append(" Panggil tool hanya bila benar-benar diperlukan, gunakan hasilnya secara jujur, ")
@@ -727,7 +727,11 @@ class AgentOrchestrator(
     }
 
     /** System prompt lengkap untuk agent yang dijalankan di VPS (mode VPS). */
-    fun remoteSystemPrompt(profile: AgentProfileEntity, summary: String?, sessionId: String?, deepThink: Boolean): String {
+    /** Permintaan terakhir pengguna (untuk memilih skill yang relevan di prompt). */
+    @Volatile private var currentInput: String? = null
+
+    fun remoteSystemPrompt(profile: AgentProfileEntity, summary: String?, sessionId: String?, deepThink: Boolean, input: String? = null): String {
+        if (input != null) currentInput = input
         val names = setOf(WebSearchTool.NAME, AskUserTool.NAME, CanvasTool.NAME, LoadSkillTool.NAME)
         val useMemory = memory != null && settings.current.memoryEnabled
         return buildSystemPrompt(profile, (names + "shell").toList(), summary) +
@@ -751,10 +755,6 @@ class AgentOrchestrator(
             append("pahami tujuan sebenarnya, pertimbangkan beberapa pendekatan beserta kelemahannya, cari kasus tepi, ")
             append("verifikasi fakta/hitungan dengan tool bila bisa, lalu periksa ulang jawaban akhir sebelum dikirim.")
         }
-        if (WebSearchTool.NAME in enabled) {
-            append("\nUntuk informasi yang bisa berubah atau terbaru (berita, harga, versi, siapa menjabat), cari dulu dengan web_search, ")
-            append("baca sumber dengan web_fetch, lalu sebutkan URL sumber. Jangan mengandalkan ingatan untuk hal terkini.")
-        }
         if (AskUserTool.NAME in enabled && !settings.current.clarifyFirst) {
             append("\nBila permintaan untuk pekerjaan besar ambigu dan salah tebak mahal, tanyakan dulu dengan ask_user (pilihan singkat). ")
             append("Untuk hal kecil, putuskan sendiri dan sebutkan asumsimu.")
@@ -769,7 +769,7 @@ class AgentOrchestrator(
             }
         }
         if (LoadSkillTool.NAME in enabled) {
-            val list = skills?.promptList().orEmpty()
+            val list = com.ninedroid.app.data.repository.ClaudeSkills.skillList(currentInput, skills)
             if (list.isNotBlank()) {
                 append("\n\nSkill tersedia (muat dengan load_skill bila tugas cocok; pengguna juga bisa memanggil /nama):\n").append(list)
             }

@@ -47,7 +47,7 @@ data class AppSettings(
     /** Gaya jawaban global: default, ringkas, penjelasan, formal, santai. */
     val responseStyle: String = "default",
     /** Semua chat dikerjakan agent di VPS Runner (tetap jalan walau aplikasi ditutup). */
-    val vpsMode: Boolean = false,
+    val vpsMode: Boolean = true,
     /** Izin tindakan: ask (tanya dulu), auto (otomatis kecuali yang merusak), full (selalu otomatis). */
     val approvalMode: String = "ask",
     /** Chat yang diberi izin otomatis penuh lewat dialog izin. */
@@ -101,7 +101,9 @@ data class AppSettings(
     /** Nama suara ElevenLabs terpilih (untuk tampilan). */
     val elevenVoiceLabel: String = "",
     /** Tugas besar: agent menyusun rencana & minta persetujuan dulu. */
-    val planFirst: Boolean = true
+    val planFirst: Boolean = true,
+    /** Mode kerja: auto (menyesuaikan tugas), fast (cepat & singkat), thorough (teliti: berpikir dalam, rencana, verifikasi). */
+    val workMode: String = "auto"
 )
 
 class SettingsRepository(context: Context) {
@@ -142,7 +144,7 @@ class SettingsRepository(context: Context) {
         searchProvider = prefs.getString(K_SEARCH, "auto") ?: "auto",
         memoryEnabled = prefs.getBoolean(K_MEMORY, true),
         responseStyle = prefs.getString(K_STYLE, "default") ?: "default",
-        vpsMode = prefs.getBoolean(K_VPS_MODE, false),
+        vpsMode = prefs.getBoolean(K_VPS_MODE, true),
         approvalMode = prefs.getString(K_APPROVAL, "ask") ?: "ask",
         autoApproveSessions = prefs.getStringSet(K_AUTO_SESS, emptySet())?.toSet() ?: emptySet(),
         budgetPerReplyUsd = prefs.getFloat(K_BUDGET, 0f),
@@ -170,7 +172,8 @@ class SettingsRepository(context: Context) {
         elevenModel = prefs.getString(K_EL_MODEL, "eleven_v4_turbo") ?: "eleven_v4_turbo",
         elevenStt = prefs.getBoolean(K_EL_STT, false),
         elevenVoiceLabel = prefs.getString(K_EL_VOICE_LABEL, "") ?: "",
-        planFirst = prefs.getBoolean(K_PLAN_FIRST, true)
+        planFirst = prefs.getBoolean(K_PLAN_FIRST, true),
+        workMode = prefs.getString(K_WORK_MODE, "auto") ?: "auto"
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -233,6 +236,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_EL_STT, next.elevenStt)
             .putString(K_EL_VOICE_LABEL, next.elevenVoiceLabel)
             .putBoolean(K_PLAN_FIRST, next.planFirst)
+            .putString(K_WORK_MODE, next.workMode)
             .apply()
         _settings.value = next
     }
@@ -295,5 +299,6 @@ class SettingsRepository(context: Context) {
         private const val K_EL_STT = "eleven_stt"
         private const val K_EL_VOICE_LABEL = "eleven_voice_label"
         private const val K_PLAN_FIRST = "plan_first"
+        private const val K_WORK_MODE = "work_mode"
     }
 }

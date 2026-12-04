@@ -39,18 +39,9 @@ fun SpeedRows() {
     var testing by remember { mutableStateOf(false) }
     var lines by remember { mutableStateOf<List<String>>(emptyList()) }
 
-    SwitchRow(
-        "Utamakan yang tercepat",
-        "Pilih API key/penyedia yang paling cepat memberi kata pertama (diukur otomatis tiap jawaban). Cadangan tetap jalan.",
-        s.preferFast, { v -> c.settingsRepository.update { it.copy(preferFast = v) } }, horizontalPadding = 18.dp
-    )
-    Divider(inset = 18.dp)
-    SwitchRow(
-        "Jalur cepat untuk pertanyaan ringan",
-        "Sapaan & pertanyaan pengetahuan singkat (\"apa itu…\", \"kenapa…\") dijawab langsung tanpa tool — jauh lebih cepat.",
-        s.fastPath, { v -> c.settingsRepository.update { it.copy(fastPath = v) } }, horizontalPadding = 18.dp
-    )
-    Divider(inset = 18.dp)
+    Text("Kecepatan diatur lewat mode Otomatis / Cepat / Teliti di chip bawah kolom ketik.",
+        style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText,
+        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
     Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Uji kecepatan", style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
         Text(
