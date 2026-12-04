@@ -85,7 +85,7 @@ jobs:
           call read_file '{"workspace":"kanvas","path":"surat.docx"}' | tee /tmp/rf.txt
           grep -q "1 halaman" /tmp/rf.txt && grep -q "GAMBAR 1" /tmp/rf.txt && grep -q "Lamaran" /tmp/rf.txt || { echo "::error::read_file dokumen gagal"; exit 1; }
           H="Authorization: Bearer $TOKEN"
-          curl -sf "http://127.0.0.1:8787/api/thumb?ws=kanvas&path=surat.docx" -H "$H" | head -c 8 | od -c | grep -q PNG || { echo "::error::thumb"; exit 1; }
+          curl -sf "http://127.0.0.1:8787/api/thumb?ws=kanvas&path=surat.docx" -H "$H" | head -c 4 | tail -c 3 | grep -q PNG || { echo "::error::thumb"; exit 1; }
           curl -sf "http://127.0.0.1:8787/api/render?ws=kanvas&path=surat.docx" -H "$H" | head -c 5 | grep -q "%PDF" || { echo "::error::render"; exit 1; }
           curl -sf "http://127.0.0.1:8787/api/versions?ws=kanvas&path=situs/index.html" -H "$H" | tee /tmp/v.json; echo
           LIVE=$(python3 -c "import json;print(json.load(open('/tmp/v.json'))['live'])")
