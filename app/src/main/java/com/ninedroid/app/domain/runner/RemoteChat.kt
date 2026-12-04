@@ -88,7 +88,8 @@ class RemoteChat(
             "legacy_workspace" to Workspaces.legacy(session.id),
             "agent" to mapOf(
                 "name" to agent.name, "emoji" to agent.emoji,
-                "system" to orchestrator.remoteSystemPrompt(agent, session.summary, session.id, deepThink),
+                "system" to orchestrator.remoteSystemPrompt(agent, session.summary, session.id, deepThink) +
+                    com.ninedroid.app.data.repository.ClaudeSkills.autoSkillBlock(input, skills),
                 "max_iterations" to agent.maxIterations.coerceIn(1, s.maxAgentIterations.coerceIn(1, 50)),
                 "temperature" to agent.temperature
             ),

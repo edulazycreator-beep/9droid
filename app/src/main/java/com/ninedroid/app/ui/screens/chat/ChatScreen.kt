@@ -844,12 +844,28 @@ private fun AgentPicker(
 
 @Composable
 private fun ApprovalDialog(pending: PendingApproval, onChoice: (ApprovalChoice) -> Unit) {
-    Dialog(onDismissRequest = { onChoice(ApprovalChoice.DENY) }) {
+    val maxH = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.82f).dp
+    // Isi aksi ditampilkan SEKALI: perintah shell apa adanya, atau detail lain bila bukan perintah.
+    val body = remember(pending) {
+        val d = pending.request.detail
+        runCatching {
+            (kotlinx.serialization.json.Json.parseToJsonElement(d) as? kotlinx.serialization.json.JsonObject)
+                ?.let { o -> (o["command"] ?: o["code"] ?: o["content"]) as? kotlinx.serialization.json.JsonPrimitive }?.content
+        }.getOrNull() ?: d
+    }
+    val headline = remember(pending) { pending.request.summary.lineSequence().firstOrNull().orEmpty().take(160) }
+    Dialog(
+        onDismissRequest = { onChoice(ApprovalChoice.DENY) },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Column(
             Modifier
-                .widthIn(max = 420.dp)
+                .padding(horizontal = 18.dp)
+                .widthIn(max = 440.dp)
+                .fillMaxWidth()
+                .heightIn(max = maxH)
                 .background(NineColors.Elevated, Radius.Panel)
-                .padding(24.dp),
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -857,45 +873,35 @@ private fun ApprovalDialog(pending: PendingApproval, onChoice: (ApprovalChoice) 
                 Spacer(Modifier.width(10.dp))
                 Text("Izinkan aksi ini?", style = MaterialTheme.typography.titleLarge, color = NineColors.PrimaryText)
             }
-            Text(
-                "Agent ingin menjalankan tool yang dapat mengubah data di luar aplikasi.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = NineColors.TertiaryText
-            )
-            Column(
+            Text(headline, style = MaterialTheme.typography.bodyMedium, color = NineColors.SecondaryText, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
+            // Isi bisa di-scroll; tombol di bawah selalu terlihat.
+            Box(
                 Modifier
+                    .weight(1f, fill = false)
                     .fillMaxWidth()
                     .background(NineColors.CodeGround, Radius.Field)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp)
             ) {
-                Text(pending.request.summary, style = MaterialTheme.typography.labelLarge, color = NineColors.PrimaryText)
-                if (pending.request.isDiff) {
-                    DiffPreview(pending.request.detail)
-                } else {
-                    Text(
-                        pending.request.detail,
-                        style = CodeStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize),
-                        maxLines = 10,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                if (pending.request.isDiff) DiffPreview(pending.request.detail)
+                else Text(body, style = CodeStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize), color = NineColors.PrimaryText)
             }
             val haptics = LocalHapticFeedback.current
-            PrimaryButton("Izinkan sekali", onClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                onChoice(ApprovalChoice.ALLOW_ONCE)
-            }, modifier = Modifier.fillMaxWidth())
-            val scope = pending.request.scope
-            if (scope != null) {
-                SecondaryButton(
-                    "Selalu izinkan untuk ${scope.substringAfter(':')}",
-                    onClick = { onChoice(ApprovalChoice.ALLOW_SCOPE) },
-                    modifier = Modifier.fillMaxWidth()
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton("Tolak", onClick = { onChoice(ApprovalChoice.DENY) }, modifier = Modifier.weight(1f))
+                PrimaryButton("Izinkan sekali", onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onChoice(ApprovalChoice.ALLOW_ONCE)
+                }, modifier = Modifier.weight(1f))
             }
-            SecondaryButton("Izinkan selama sesi ini", onClick = { onChoice(ApprovalChoice.ALLOW_SESSION) }, modifier = Modifier.fillMaxWidth())
-            GhostButton("Tolak", onClick = { onChoice(ApprovalChoice.DENY) }, color = NineColors.TertiaryText, modifier = Modifier.align(Alignment.CenterHorizontally))
+            Column(Modifier.align(Alignment.CenterHorizontally), horizontalAlignment = Alignment.CenterHorizontally) {
+                pending.request.scope?.let { scope ->
+                    GhostButton("Selalu izinkan untuk ${scope.substringAfter(':')}", onClick = { onChoice(ApprovalChoice.ALLOW_SCOPE) },
+                        color = NineColors.TertiaryText)
+                }
+                GhostButton("Izinkan selama sesi ini", onClick = { onChoice(ApprovalChoice.ALLOW_SESSION) }, color = NineColors.TertiaryText)
+            }
         }
     }
 }
@@ -1300,7 +1306,9 @@ private fun AssistantMenu(
     isLast: Boolean,
     routerGroups: Map<String, String>,
     actions: ChatActions,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onSpeak: () -> Unit = {},
+    meta: String? = null
 ) {
     var pickGroup by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = onDismiss) {
@@ -1331,6 +1339,14 @@ private fun AssistantMenu(
                         color = NineColors.TertiaryText,
                         modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
                     )
+                }
+                meta?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText,
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
+                }
+                if (!message.isError) MenuRow(NineIcons.Speaker, "Bacakan") {
+                    onSpeak()
+                    onDismiss()
                 }
                 MenuRow(NineIcons.Refresh, "Buat ulang jawaban") {
                     actions.onRegenerate(message.id, null)
@@ -1445,7 +1461,14 @@ private fun AssistantMessage(
     }
     var shown by remember(message.id, variants.size) { mutableIntStateOf(variants.size) }
     val old = variants.getOrNull(shown)
-    if (menu) AssistantMenu(message, isLast, routerGroups, actions, onDismiss = { menu = false })
+    if (menu) AssistantMenu(message, isLast, routerGroups, actions, onDismiss = { menu = false },
+        onSpeak = { actions.onSpeak(message) },
+        meta = if (message.providerName != null || message.keyAlias != null) buildString {
+            append(listOfNotNull(message.providerName, message.keyAlias).joinToString(" · "))
+            val tokens = message.promptTokens + message.completionTokens
+            if (tokens > 0) append(" · ").append(formatTokens(tokens.toLong())).append(" token")
+            if (message.costMicros > 0) append(" · ").append(PricingCatalog.formatUsd(message.costMicros))
+        } else null)
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
     val steps = remember(message.stepsJson) { AgentSteps.decode(message.stepsJson) }
@@ -1492,7 +1515,12 @@ private fun AssistantMessage(
             }
             val body = old?.content ?: message.content
             val isPlan = old == null && body.contains(PLAN_MARKER)
-            SelectionContainer { MarkdownText(body.replace(PLAN_MARKER, "").trimEnd()) }
+            // Link yang sudah tampil sebagai kartu "Hasil kerja" tidak diulang di teks.
+            val shownBody = remember(body, message.isError) {
+                val b = body.replace(PLAN_MARKER, "").trimEnd()
+                if (message.isError) b else WorkResults.stripCardLines(b)
+            }
+            SelectionContainer { MarkdownText(shownBody) }
             if (isPlan && isLast && !busy) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PrimaryButton("Jalankan rencana", icon = NineIcons.Send, onClick = {
@@ -1537,21 +1565,8 @@ private fun AssistantMessage(
             SecondaryButton("Pasang APK", icon = NineIcons.Download, onClick = { actions.onInstallApk(runRepo, runId) })
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (showMeta && (message.providerName != null || message.keyAlias != null)) {
-                MetaLine(
-                    text = buildString {
-                        append(listOfNotNull(message.providerName, message.keyAlias).joinToString(" · "))
-                        val tokens = message.promptTokens + message.completionTokens
-                        if (tokens > 0) append(" · ").append(formatTokens(tokens.toLong())).append(" tok")
-                        if (message.costMicros > 0) append(" · ").append(PricingCatalog.formatUsd(message.costMicros))
-                    },
-                    icon = NineIcons.Router,
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
-            if (!message.isError) {
+            Spacer(Modifier.weight(1f))
+            if (!message.isError && speaking) {
                 IconCircleButton(
                     if (speaking) NineIcons.Stop else NineIcons.Speaker,
                     if (speaking) "Hentikan" else "Dengarkan",
@@ -1572,7 +1587,7 @@ private fun AssistantMessage(
             if (isLast && !message.isError) {
                 IconCircleButton(NineIcons.Refresh, "Buat ulang", { actions.onRegenerate(message.id, null) }, size = 34.dp, iconSize = 15.dp, tint = NineColors.FaintText)
             }
-            if (!message.isError) FeedbackButtons(message, isLast && !busy, actions)
+            if (!message.isError && isLast) FeedbackButtons(message, !busy, actions)
             IconCircleButton(NineIcons.More, "Lainnya", { menu = true }, size = 34.dp, iconSize = 15.dp, tint = NineColors.FaintText, enabled = !busy)
         }
     }
@@ -1624,6 +1639,13 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
     val tokens = state.contextTokens + TokenEstimator.estimate(value)
     Column(Modifier.fillMaxWidth()) {
         state.question?.let { QuestionCard(it, actions.onAnswer) }
+        if (state.question == null && !streaming && value.isEmpty()) {
+            val last = state.messages.lastOrNull()
+            val quick = remember(last?.id, last?.content) {
+                if (last != null && last.role != MessageRole.USER && !last.isError) textQuestionOptions(last.content) else emptyList()
+            }
+            if (quick.isNotEmpty()) QuickReplies(quick) { actions.onSendText(it) }
+        }
         SlashSuggestions(value, state.skills) { actions.onInputChange(it) }
         AnimatedVisibility(
             visible = state.attachments.isNotEmpty() || state.importingAttachment,
@@ -1666,80 +1688,18 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                 }
             }
         }
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 14.dp, top = 6.dp)
+                .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp)
                 .background(NineColors.Surface, RoundedCornerShape(26.dp))
-                .padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.Bottom
+                .padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 6.dp)
         ) {
-            // Satu tombol ＋ untuk lampiran & mode berpikir (seperti Claude) agar kolom input tetap bersih.
-            var plusMenu by remember { mutableStateOf(false) }
-            Box {
-                IconCircleButton(NineIcons.Plus, "Tambah", { plusMenu = true }, enabled = !streaming, tint = NineColors.TertiaryText)
-                if (state.deepThink || state.planFirst) {
-                    Box(
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 8.dp, end = 8.dp)
-                            .size(7.dp)
-                            .background(NineColors.PrimaryText, CircleShape)
-                    )
-                }
-            }
-            if (plusMenu) {
-                Dialog(onDismissRequest = { plusMenu = false }) {
-                    Column(
-                        Modifier
-                            .widthIn(max = 400.dp)
-                            .background(NineColors.Elevated, Radius.Panel)
-                            .padding(vertical = 14.dp)
-                    ) {
-                        MenuRow(NineIcons.Paperclip, "Lampirkan foto atau file") {
-                            plusMenu = false
-                            actions.onAttach()
-                        }
-                        val settingsRepo = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container.settingsRepository
-                        val learn = settingsRepo.settings.collectAsState().value.learnMode
-                        MenuRow(NineIcons.Sparkle, if (learn) "Mode belajar: aktif" else "Mode belajar (jelaskan langkahnya)") {
-                            settingsRepo.update { it.copy(learnMode = !it.learnMode) }
-                            plusMenu = false
-                        }
-                        MenuRow(NineIcons.Folder, "File proyek (VPS)") {
-                            plusMenu = false
-                            actions.onFiles()
-                        }
-                        MenuRow(NineIcons.History, "Jadwalkan pesan ini…") {
-                            plusMenu = false
-                            actions.onSchedule()
-                        }
-                        MenuRow(NineIcons.Speaker, "Mode suara (ngobrol bolak-balik)") {
-                            plusMenu = false
-                            actions.onVoiceMode()
-                        }
-                        MenuRow(NineIcons.Sliders, if (state.planFirst) "Rencanakan dulu: aktif" else "Rencanakan dulu (setujui sebelum dijalankan)") {
-                            actions.onTogglePlan()
-                            plusMenu = false
-                        }
-                        MenuRow(NineIcons.Bolt, if (state.deepThink) "Berpikir dalam: aktif (ketuk untuk cepat)" else "Berpikir lebih dalam") {
-                            actions.onToggleThink()
-                            plusMenu = false
-                        }
-                        Text(
-                            if (state.vpsActive) "Dikerjakan di VPS — tetap jalan walau aplikasi ditutup." else "Dikerjakan di HP ini.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NineColors.TertiaryText,
-                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-            }
             Box(
                 Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .heightIn(min = 44.dp)
-                    .padding(start = 2.dp, top = 11.dp, bottom = 11.dp)
+                    .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 4.dp)
             ) {
                 if (value.isEmpty()) {
                     Text(
@@ -1756,107 +1716,148 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            Spacer(Modifier.width(4.dp))
-            AnimatedContent(
-                targetState = when {
-                    streaming && value.isNotBlank() -> 3
-                    streaming -> 2
-                    canSend -> 1
-                    else -> 0
-                },
-                transitionSpec = { (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut()) },
-                label = "composerAction"
-            ) { mode ->
-                when (mode) {
-                    // Saat agent bekerja: ketik petunjuk lalu "Arahkan" — pekerjaan tidak dihentikan.
-                    3 -> IconCircleButton(NineIcons.Sparkle, "Arahkan agent", actions.onSteer, filled = true)
-                    2 -> IconCircleButton(NineIcons.Stop, "Hentikan", actions.onStop, tonal = true, tint = NineColors.PrimaryText)
-                    1 -> {
-                        val haptics = LocalHapticFeedback.current
-                        IconCircleButton(NineIcons.Send, "Kirim", {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            actions.onSend()
-                        }, filled = true)
+            // Baris bawah (ala Claude): ＋ · chip mode · token  …  dikte/panggilan/kirim
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                // Satu tombol ＋ untuk lampiran & mode berpikir (seperti Claude) agar kolom input tetap bersih.
+                var plusMenu by remember { mutableStateOf(false) }
+                Box {
+                    IconCircleButton(NineIcons.Plus, "Tambah", { plusMenu = true }, enabled = !streaming, tint = NineColors.TertiaryText)
+                    if (state.deepThink || state.planFirst) {
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 8.dp, end = 8.dp)
+                                .size(7.dp)
+                                .background(NineColors.PrimaryText, CircleShape)
+                        )
                     }
-                    else -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        IconCircleButton(NineIcons.Phone, "Panggilan suara", actions.onVoiceMode, tonal = true, tint = NineColors.SecondaryText)
-                        IconCircleButton(NineIcons.Mic, "Dikte", actions.onVoice, tonal = true, tint = NineColors.SecondaryText)
+                }
+                if (plusMenu) {
+                    Dialog(onDismissRequest = { plusMenu = false }) {
+                        Column(
+                            Modifier
+                                .widthIn(max = 400.dp)
+                                .background(NineColors.Elevated, Radius.Panel)
+                                .padding(vertical = 14.dp)
+                        ) {
+                            MenuRow(NineIcons.Paperclip, "Lampirkan foto atau file") {
+                                plusMenu = false
+                                actions.onAttach()
+                            }
+                            val settingsRepo = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container.settingsRepository
+                            val learn = settingsRepo.settings.collectAsState().value.learnMode
+                            MenuRow(NineIcons.Sparkle, if (learn) "Mode belajar: aktif" else "Mode belajar (jelaskan langkahnya)") {
+                                settingsRepo.update { it.copy(learnMode = !it.learnMode) }
+                                plusMenu = false
+                            }
+                            MenuRow(NineIcons.Folder, "File proyek (VPS)") {
+                                plusMenu = false
+                                actions.onFiles()
+                            }
+                            MenuRow(NineIcons.History, "Jadwalkan pesan ini…") {
+                                plusMenu = false
+                                actions.onSchedule()
+                            }
+                            Text(
+                                if (state.vpsActive) "Dikerjakan di VPS — tetap jalan walau aplikasi ditutup." else "Dikerjakan di HP ini.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NineColors.TertiaryText,
+                                modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+                // Chip mode: ketuk untuk mengganti mode kerja dengan cepat.
+                var modeMenu by remember { mutableStateOf(false) }
+                val modeRepo = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container.settingsRepository
+                val ms by modeRepo.settings.collectAsState()
+                if (modeMenu) {
+                    androidx.compose.material3.DropdownMenu(expanded = true, onDismissRequest = { modeMenu = false },
+                        containerColor = NineColors.Elevated) {
+                        @Composable
+                        fun toggle(label: String, on: Boolean, hint: String, click: () -> Unit) =
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text((if (on) "✓ " else "○ ") + label, style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText)
+                                        Text(hint, style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText)
+                                    }
+                                },
+                                onClick = click
+                            )
+                        toggle("Kerjakan di VPS", ms.vpsMode, "Tetap jalan walau aplikasi ditutup") { modeRepo.update { it.copy(vpsMode = !it.vpsMode) } }
+                        toggle("Berpikir dalam", state.deepThink, "Lebih teliti, sedikit lebih lambat") { actions.onToggleThink() }
+                        toggle("Rencana dulu", state.planFirst, "Setujui rencana sebelum dijalankan") { actions.onTogglePlan() }
+                        toggle("Jalur cepat", ms.fastPath, "Pertanyaan ringan tanpa tool") { modeRepo.update { it.copy(fastPath = !it.fastPath) } }
+                        toggle("Utamakan tercepat", ms.preferFast, "Pilih penyedia paling cepat") { modeRepo.update { it.copy(preferFast = !it.preferFast) } }
+                        state.routerGroupName?.let {
+                            Text("Grup model: $it", style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                        }
+                    }
+                }
+                Row(
+                    Modifier.clip(RoundedCornerShape(50)).clickable { modeMenu = true }.padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Titik kecil: hijau = dikerjakan di VPS, abu = di HP.
+                    Box(
+                        Modifier
+                            .size(6.dp)
+                            .background(
+                                when {
+                                    !state.vpsActive -> NineColors.FaintText
+                                    state.vpsHealth == com.ninedroid.app.domain.runner.RunnerApi.Health.DOWN -> NineColors.StatusError
+                                    state.vpsHealth == com.ninedroid.app.domain.runner.RunnerApi.Health.OK -> NineColors.StatusActive
+                                    else -> NineColors.StatusCooldown
+                                },
+                                CircleShape
+                            )
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        (if (state.planFirst) "Rencana dulu · " else "") + (if (!state.vpsActive) "HP" else when (state.vpsHealth) {
+                            com.ninedroid.app.domain.runner.RunnerApi.Health.DOWN -> "VPS putus — dikerjakan di HP"
+                            com.ninedroid.app.domain.runner.RunnerApi.Health.OK -> "VPS"
+                            else -> "VPS"
+                        }) + if (state.deepThink) " · berpikir dalam" else "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NineColors.FaintText
+                    )
+                    Text(" ▾", style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText)
+                }
+                // Jumlah token baru ditampilkan saat mulai besar (mendekati peringkasan), agar baris ini tidak sesak.
+                Spacer(Modifier.weight(1f))
+                if (tokens > 4_000) Text("~${TokenEstimator.format(tokens)} token" + if (tokens > ConversationSummarizer.THRESHOLD_TOKENS) " · diringkas" else "",
+                    style = MaterialTheme.typography.labelSmall.tabular(), color = NineColors.FaintText, modifier = Modifier.padding(end = 6.dp))
+                AnimatedContent(
+                    targetState = when {
+                        streaming && value.isNotBlank() -> 3
+                        streaming -> 2
+                        canSend -> 1
+                        else -> 0
+                    },
+                    transitionSpec = { (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut()) },
+                    label = "composerAction"
+                ) { mode ->
+                    when (mode) {
+                        // Saat agent bekerja: ketik petunjuk lalu "Arahkan" — pekerjaan tidak dihentikan.
+                        3 -> IconCircleButton(NineIcons.Sparkle, "Arahkan agent", actions.onSteer, filled = true)
+                        2 -> IconCircleButton(NineIcons.Stop, "Hentikan", actions.onStop, tonal = true, tint = NineColors.PrimaryText)
+                        1 -> {
+                            val haptics = LocalHapticFeedback.current
+                            IconCircleButton(NineIcons.Send, "Kirim", {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                actions.onSend()
+                            }, filled = true)
+                        }
+                        else -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            IconCircleButton(NineIcons.Phone, "Panggilan suara", actions.onVoiceMode, tonal = true, tint = NineColors.SecondaryText)
+                            IconCircleButton(NineIcons.Mic, "Dikte", actions.onVoice, tint = NineColors.SecondaryText)
+                        }
                     }
                 }
             }
-        }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 30.dp, top = 6.dp, bottom = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Chip mode: ketuk untuk mengganti mode kerja dengan cepat.
-            var modeMenu by remember { mutableStateOf(false) }
-            val modeRepo = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container.settingsRepository
-            val ms by modeRepo.settings.collectAsState()
-            if (modeMenu) {
-                androidx.compose.material3.DropdownMenu(expanded = true, onDismissRequest = { modeMenu = false },
-                    containerColor = NineColors.Elevated) {
-                    @Composable
-                    fun toggle(label: String, on: Boolean, hint: String, click: () -> Unit) =
-                        androidx.compose.material3.DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text((if (on) "✓ " else "○ ") + label, style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText)
-                                    Text(hint, style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText)
-                                }
-                            },
-                            onClick = click
-                        )
-                    toggle("Kerjakan di VPS", ms.vpsMode, "Tetap jalan walau aplikasi ditutup") { modeRepo.update { it.copy(vpsMode = !it.vpsMode) } }
-                    toggle("Berpikir dalam", state.deepThink, "Lebih teliti, sedikit lebih lambat") { actions.onToggleThink() }
-                    toggle("Rencana dulu", state.planFirst, "Setujui rencana sebelum dijalankan") { actions.onTogglePlan() }
-                    toggle("Jalur cepat", ms.fastPath, "Pertanyaan ringan tanpa tool") { modeRepo.update { it.copy(fastPath = !it.fastPath) } }
-                    toggle("Utamakan tercepat", ms.preferFast, "Pilih penyedia paling cepat") { modeRepo.update { it.copy(preferFast = !it.preferFast) } }
-                    state.routerGroupName?.let {
-                        Text("Grup model: $it", style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                    }
-                }
-            }
-            Row(
-                Modifier.clip(RoundedCornerShape(50)).clickable { modeMenu = true }.padding(horizontal = 6.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Titik kecil: hijau = dikerjakan di VPS, abu = di HP.
-                Box(
-                    Modifier
-                        .size(6.dp)
-                        .background(
-                            when {
-                                !state.vpsActive -> NineColors.FaintText
-                                state.vpsHealth == com.ninedroid.app.domain.runner.RunnerApi.Health.DOWN -> NineColors.StatusError
-                                state.vpsHealth == com.ninedroid.app.domain.runner.RunnerApi.Health.OK -> NineColors.StatusActive
-                                else -> NineColors.StatusCooldown
-                            },
-                            CircleShape
-                        )
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    (if (state.planFirst) "Rencana dulu · " else "") + (if (!state.vpsActive) "HP" else when (state.vpsHealth) {
-                        com.ninedroid.app.domain.runner.RunnerApi.Health.DOWN -> "VPS putus — dikerjakan di HP"
-                        com.ninedroid.app.domain.runner.RunnerApi.Health.OK -> "VPS"
-                        else -> "VPS"
-                    }) + if (state.deepThink) " · berpikir dalam" else "",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = NineColors.FaintText
-                )
-                Text(" ▾", style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText)
-            }
-            // Jumlah token baru ditampilkan saat mulai besar (mendekati peringkasan), agar baris ini tidak sesak.
-            val label = if (tokens > 4_000) {
-                "~${TokenEstimator.format(tokens)} token konteks" +
-                    if (tokens > ConversationSummarizer.THRESHOLD_TOKENS) " · akan diringkas" else ""
-            } else " "
-            Text(label, style = MaterialTheme.typography.labelSmall.tabular(), color = NineColors.FaintText)
         }
     }
 }

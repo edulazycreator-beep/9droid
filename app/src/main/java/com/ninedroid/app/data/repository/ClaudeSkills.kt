@@ -22,7 +22,10 @@ bila harus menyimpang dari rencana, jelaskan alasannya. Tugas kecil & jelas: lan
 [VERIFIKASI SEBELUM BILANG SELESAI]
 Jangan menyatakan berhasil tanpa bukti. Setelah membuat/mengubah sesuatu: jalankan atau build kodenya, buka halaman web (browse)
 dan lihat screenshot-nya, render dokumen lalu lihat hasilnya, pastikan link yang kamu berikan hidup. Bila gagal, perbaiki dulu.
-Di laporan akhir sebutkan bukti singkatnya (mis. "build sukses", "halaman tampil benar di HP") dan apa yang BELUM diverifikasi."""
+Di laporan akhir sebutkan bukti singkatnya (mis. "build sukses", "halaman tampil benar di HP") dan apa yang BELUM diverifikasi.
+Laporan ringkas: sebut nama file/hasil sekali saja dan cantumkan link-nya sekali (aplikasi menampilkannya sebagai kartu) — jangan
+mengulang path atau link yang sama di beberapa tempat.
+Bila perlu bertanya atau minta persetujuan, SELALU pakai tool ask_user (dengan pilihan), jangan menulis pertanyaan sebagai teks biasa."""
 
     /** Saat memakai hasil web: sitasi bernomor yang bisa diketuk. */
     const val CITE_RULE = """
@@ -39,6 +42,13 @@ mengarang URL; klaim yang tidak didukung sumber jangan diberi nomor. Kutipan lan
 Bila gambar lebih jelas dari teks: alur/struktur/arsitektur → blok ```mermaid (flowchart/sequenceDiagram, label pendek);
 data angka/tren/perbandingan → blok ```chart berisi JSON Chart.js {"type":"bar|line|pie","data":{...},"options":{...}} (JSON valid,
 tanpa fungsi). Keduanya tampil sebagai diagram/grafik di chat. Jangan dipakai untuk hal sederhana yang cukup dengan 1–2 kalimat."""
+
+    private val DOC_RX = Regex("(?i)\\b(word|docx|excel|xlsx|spreadsheet|powerpoint|pptx|ppt|slide|presentasi|pdf|dokumen|laporan|proposal|surat|makalah)\\b")
+
+    /** Tugas dokumen terdeteksi → skill "dokumen" (termasuk cek visual) langsung ditempel ke instruksi, tidak bergantung model memanggil load_skill. */
+    fun autoSkillBlock(input: String, store: SkillStore?): String =
+        if (DOC_RX.containsMatchIn(input)) store?.find("dokumen")?.let { "\n\n[Skill 'dokumen' — dimuat otomatis, WAJIB diikuti]\n" + it.instructions }.orEmpty()
+        else ""
 
     val skills = listOf(
         SkillStore.Skill(

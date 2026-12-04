@@ -68,6 +68,8 @@ fun VpsStatusCard() {
     }
     if (connected != true) return
     val version = info?.str("version")
+    val needsAction = (version != null && older(version, RUNNER_WANTED)) || ai?.bool("installed") == false || msg != null
+    if (!needsAction) return
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(top = 12.dp).background(NineColors.Surface, Radius.Panel)) {
         Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row {

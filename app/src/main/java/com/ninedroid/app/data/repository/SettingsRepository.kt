@@ -79,7 +79,7 @@ data class AppSettings(
     /** Kepala maskot mengikuti kemiringan HP. */
     val mascotGyro: Boolean = true,
     /** Posisi maskot di chat: corner (pojok kanan bawah), top (di samping nama agent), hide_typing (sembunyi saat mengetik). */
-    val mascotPosition: String = "corner",
+    val mascotPosition: String = "top",
     /** Kurangi animasi (maskot diam, tanpa memantul). */
     val reduceMotion: Boolean = false,
     /** Maskot kecil di pojok chat. */
@@ -159,7 +159,7 @@ class SettingsRepository(context: Context) {
         fallbackGroupId = prefs.getString(K_FALLBACK_GROUP, null),
         mascot3d = prefs.getBoolean(K_MASCOT3D, true),
         mascotGyro = prefs.getBoolean(K_MASCOT_GYRO, true),
-        mascotPosition = prefs.getString(K_MASCOT_POS, "corner") ?: "corner",
+        mascotPosition = prefs.getString(K_MASCOT_POS, "top") ?: "top",
         reduceMotion = prefs.getBoolean(K_REDUCE_MOTION, false),
         mascotInChat = prefs.getBoolean(K_MASCOT_CHAT, true),
         bargeIn = prefs.getBoolean(K_BARGE_IN, true),

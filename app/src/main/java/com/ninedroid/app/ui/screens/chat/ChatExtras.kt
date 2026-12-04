@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -65,53 +66,99 @@ internal fun QuestionCard(q: PendingQuestion, onAnswer: (String?) -> Unit) {
     val question = q.question
     val picked = remember(question) { mutableStateListOf<String>() }
     var other by remember(question) { mutableStateOf("") }
+    var writing by remember(question) { mutableStateOf(question.options.isEmpty()) }
+    val maxH = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.5f).dp
     Column(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 6.dp)
             .background(NineColors.Surface, Radius.Panel)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(vertical = 12.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconBadge(NineIcons.Chat, size = 30.dp)
-            Spacer(Modifier.width(10.dp))
-            Text(question.question, style = MaterialTheme.typography.titleSmall, color = NineColors.PrimaryText, modifier = Modifier.weight(1f))
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (question.multiple) "9droid bertanya · boleh pilih lebih dari satu" else "9droid bertanya",
+                style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText, modifier = Modifier.weight(1f))
+            GhostButton("Lewati", onClick = { onAnswer(null) }, color = NineColors.FaintText)
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            question.options.forEach { opt ->
+        Text(question.question, style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        Column(Modifier.heightIn(max = maxH).verticalScroll(rememberScrollState()).padding(top = 6.dp)) {
+            question.options.forEachIndexed { i, opt ->
                 val selected = opt in picked
-                Box(
+                Row(
                     Modifier
-                        .background(if (selected) NineColors.InverseGround else NineColors.Elevated, Radius.Pill)
+                        .fillMaxWidth()
                         .pressable {
-                            if (question.multiple) {
-                                if (selected) picked.remove(opt) else picked.add(opt)
-                            } else {
-                                onAnswer(opt)
-                            }
+                            if (question.multiple) { if (selected) picked.remove(opt) else picked.add(opt) } else onAnswer(opt)
                         }
-                        .padding(horizontal = 14.dp, vertical = 9.dp)
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        opt,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) NineColors.InverseText else NineColors.PrimaryText
-                    )
+                    Box(
+                        Modifier.size(26.dp).background(if (selected) NineColors.InverseGround else NineColors.Elevated, Radius.Pill),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(if (selected) "✓" else "${i + 1}", style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) NineColors.InverseText else NineColors.SecondaryText)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(opt, style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText, modifier = Modifier.weight(1f))
                 }
             }
-        }
-        SoftTextField(value = other, onValueChange = { other = it }, label = "Atau tulis jawaban sendiri", singleLine = false, maxLines = 3)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            PrimaryButton(
-                "Jawab",
-                enabled = other.isNotBlank() || picked.isNotEmpty(),
-                onClick = {
-                    val parts = picked.toList() + listOfNotNull(other.trim().takeIf { it.isNotEmpty() })
-                    onAnswer(parts.joinToString("; "))
+            // Jawaban sendiri
+            if (!writing) {
+                Row(
+                    Modifier.fillMaxWidth().pressable { writing = true }.padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(26.dp).background(NineColors.Elevated, Radius.Pill), contentAlignment = Alignment.Center) {
+                        Text("✎", style = MaterialTheme.typography.labelMedium, color = NineColors.SecondaryText)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text("Tulis jawaban lain…", style = MaterialTheme.typography.bodyLarge, color = NineColors.TertiaryText)
                 }
+            } else {
+                SoftTextField(value = other, onValueChange = { other = it }, label = "Jawabanmu", singleLine = false, maxLines = 4,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            }
+        }
+        if (question.multiple || writing) {
+            PrimaryButton(
+                if (question.multiple && picked.isNotEmpty()) "Kirim (${picked.size})" else "Kirim",
+                enabled = other.isNotBlank() || picked.isNotEmpty(),
+                onClick = { onAnswer((picked.toList() + listOfNotNull(other.trim().takeIf { it.isNotEmpty() })).joinToString("; ")) },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth()
             )
-            GhostButton("Lewati", onClick = { onAnswer(null) }, color = NineColors.TertiaryText)
+        }
+    }
+}
+
+/**
+ * Agent bertanya lewat TEKS biasa (tanpa ask_user) dengan pilihan bernomor/berpoin di akhir jawaban →
+ * tampilkan tombol jawaban cepat di atas kolom ketik.
+ */
+internal fun textQuestionOptions(text: String): List<String> {
+    val lines = text.trimEnd().lines().takeLast(16)
+    if (lines.none { it.trimEnd().endsWith("?") }) return emptyList()
+    val rx = Regex("""^\s*(?:\d{1,2}[.)]|[-•*]|[a-dA-D][.)])\s+(.{1,90})$""")
+    val opts = lines.mapNotNull { rx.find(it)?.groupValues?.get(1) }
+        .map { it.replace(Regex("""\*\*|__|`"""), "").replace(Regex("""\s*[—–:-]\s.*$"""), "").trim() }
+        .filter { it.length in 1..60 }
+    return if (opts.size in 2..6) opts.distinct() else emptyList()
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun QuickReplies(options: List<String>, onPick: (String) -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        options.forEach { opt ->
+            Box(
+                Modifier.background(NineColors.Surface, Radius.Pill).pressable { onPick(opt) }.padding(horizontal = 14.dp, vertical = 9.dp)
+            ) { Text(opt, style = MaterialTheme.typography.labelLarge, color = NineColors.PrimaryText) }
         }
     }
 }

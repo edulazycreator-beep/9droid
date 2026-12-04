@@ -203,7 +203,8 @@ class AgentOrchestrator(
         messages += LlmMessage.System(
             if (fast) buildSystemPrompt(profile, emptyList(), summary) + claudeLikeNotes(emptySet(), false, sessionId, false) + timeNote()
             else buildSystemPrompt(profile, resolved.tools.keys.toList(), summary) + knowledgeNote +
-                claudeLikeNotes(resolved.tools.keys, useMemory, sessionId, effectiveDeep) + timeNote()
+                claudeLikeNotes(resolved.tools.keys, useMemory, sessionId, effectiveDeep) +
+                (if (topLevel) com.ninedroid.app.data.repository.ClaudeSkills.autoSkillBlock(userInput, skills) else "") + timeNote()
         )
         val recent = history
             .filter { !it.isError && (it.content.isNotBlank() || it.attachmentsJson != "[]") }

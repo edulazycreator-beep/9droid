@@ -72,6 +72,19 @@ object WorkResults {
         return out.values.toList()
     }
 
+    /** Hapus baris yang isinya hanya link ke hasil yang sudah tampil sebagai kartu (mis. "📥 [Unduh laporan](url)"). */
+    fun stripCardLines(text: String): String {
+        val urls = extract(text).map { it.url }.toSet()
+        if (urls.isEmpty()) return text
+        return text.lines().filterNot { line ->
+            val found = URL_RX.findAll(line).map { it.value.trimEnd('.', ',', ';', ':', '!', '?', '*', '_') }.toList()
+            if (found.isEmpty() || !found.all { it in urls } || line.contains('`')) return@filterNot false
+            val rest = line.replace(Regex("""\[([^\]]*)]\([^)]*\)"""), "").let { r -> URL_RX.replace(r, "") }
+                .replace(Regex("""[\s*_>#:•\-–—|()\[\]]"""), "")
+            rest.length <= 12   // hanya emoji/label pendek tersisa → baris link murni
+        }.joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trimEnd()
+    }
+
     fun icon(k: WorkResult.Kind): ImageVector = when (k) {
         WorkResult.Kind.WEB -> NineIcons.Eye
         WorkResult.Kind.APK -> NineIcons.Download
