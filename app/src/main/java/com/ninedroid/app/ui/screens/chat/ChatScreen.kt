@@ -297,88 +297,112 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
         if (p.startVoice) startVoice()
     }
 
-    ChatScreen(
-        state = state,
-        input = input,
-        snackbar = snackbar,
-        actions = ChatActions(
-            onInputChange = { input = it },
-            onSend = {
-                viewModel.send(input)
-                input = ""
-            },
-            onStop = viewModel::stop,
-            onSchedule = { scheduling = true },
-            onFiles = { showFiles = true },
-            onSteer = {
-                viewModel.steer(input)
-                input = ""
-                scope.launch { snackbar.showSnackbar("Arahan dikirim — dipakai di langkah berikutnya") }
-            },
-            onRetry = { viewModel.retryLast() },
-            onRetryLocal = { viewModel.retryLast(forceLocal = true) },
-            onSendText = { viewModel.send(it) },
-            onTogglePlan = viewModel::togglePlanFirst,
-            onShareLink = { id ->
-                scope.launch {
-                    snackbar.showSnackbar("Membuat link…")
-                    runCatching { viewModel.shareLink(id) }.onSuccess { url ->
-                        context.startActivity(
-                            Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, url) }, "Bagikan link percakapan")
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }.onFailure { snackbar.showSnackbar("Gagal membuat link: ${it.message}") }
-                }
-            },
-            onVoiceMode = {
-                if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
-                    android.content.pm.PackageManager.PERMISSION_GRANTED) callOpen = true
-                else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
-            },
-            onVoiceModeLegacy = {
-                voiceMode = true
-                scope.launch { snackbar.showSnackbar("Mode suara: bicara, jawaban dibacakan. Batalkan pendengar untuk berhenti.") }
-                startVoice()
-            },
-            onNewChatInFolder = viewModel::newChatInFolder,
-            onDeleteMessage = viewModel::deleteMessage,
-            onNewChat = viewModel::newChat,
-            onOpenSession = viewModel::openSession,
-            onDeleteSession = viewModel::deleteSession,
-            onRenameSession = viewModel::renameSession,
-            onTogglePin = viewModel::togglePin,
-            onExportSession = { id ->
-                exportTarget = id
-                val title = state.sessions.firstOrNull { it.id == id }?.title ?: "chat"
-                exportDoc.launch(title.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifBlank { "chat" } + ".md")
-            },
-            onSearch = viewModel::search,
-            onSelectAgent = viewModel::selectAgent,
-            onOpenKeys = onOpenKeys,
-            onAttach = { pickFiles.launch(arrayOf("*/*")) },
-            onRemoveAttachment = viewModel::removeAttachment,
-            onVoice = startVoice,
-            onSpeak = viewModel::toggleSpeak,
-            onApproval = viewModel::respondApproval,
-            onEditMessage = viewModel::editAndResend,
-            onRegenerate = viewModel::regenerate,
-            onBranch = viewModel::branchFrom,
-            onInstallApk = viewModel::installApk,
-            onContinueTask = { viewModel.send("Lanjutkan tugas dari progres terakhir di atas sampai selesai.") },
-            onAnnotated = viewModel::replaceWithAnnotated,
-            onAnswer = viewModel::answerQuestion,
-            onToggleThink = viewModel::toggleDeepThink,
-            onGoal = { g ->
-                val agent = g.agentName?.let { n -> state.agents.firstOrNull { it.name.equals(n, true) } }
-                    ?: state.agents.firstOrNull { it.isDefault }
-                agent?.let { viewModel.selectAgent(it.id) }
-                input = g.prompt
-                if (g.agentName != null && agent?.name?.equals(g.agentName, true) != true) {
-                    scope.launch { snackbar.showSnackbar("Agent ${g.agentName} belum ada; memakai agent default.") }
-                }
+    // Kanvas file: link file/pratinjau runner di chat dibuka di dalam aplikasi; terbuka otomatis saat dokumen selesai dibuat.
+    val settingsNow by container.settingsRepository.settings.collectAsState()
+    FileCanvasHost(busy = state.streaming.active) { text ->
+        if (state.streaming.active) viewModel.steer(text) else viewModel.send(text)
+    }
+    val latestState by androidx.compose.runtime.rememberUpdatedState(state)
+    var wasActive by remember { mutableStateOf(false) }
+    LaunchedEffect(state.streaming.active) {
+        if (wasActive && !state.streaming.active && settingsNow.autoCanvas) {
+            kotlinx.coroutines.delay(700)
+            val last = latestState.messages.lastOrNull { it.role != com.ninedroid.app.data.model.MessageRole.USER && !it.isError }
+            last?.let { m ->
+                WorkResults.extract(m.content).asSequence()
+                    .mapNotNull { FileCanvas.targetFor(it.url) as? CanvasTarget.WsFile }
+                    .firstOrNull { FileCanvas.ext(it.name) in FileCanvas.DOC_EXT }
+                    ?.let { FileCanvas.open.value = it }
             }
+        }
+        wasActive = state.streaming.active
+    }
+    val systemUri = androidx.compose.ui.platform.LocalUriHandler.current
+    val canvasUri = remember(systemUri) { FileCanvas.uriHandler(systemUri) }
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides canvasUri) {
+        ChatScreen(
+            state = state,
+            input = input,
+            snackbar = snackbar,
+            actions = ChatActions(
+                onInputChange = { input = it },
+                onSend = {
+                    viewModel.send(input)
+                    input = ""
+                },
+                onStop = viewModel::stop,
+                onSchedule = { scheduling = true },
+                onFiles = { showFiles = true },
+                onSteer = {
+                    viewModel.steer(input)
+                    input = ""
+                    scope.launch { snackbar.showSnackbar("Arahan dikirim — dipakai di langkah berikutnya") }
+                },
+                onRetry = { viewModel.retryLast() },
+                onRetryLocal = { viewModel.retryLast(forceLocal = true) },
+                onSendText = { viewModel.send(it) },
+                onTogglePlan = viewModel::togglePlanFirst,
+                onShareLink = { id ->
+                    scope.launch {
+                        snackbar.showSnackbar("Membuat link…")
+                        runCatching { viewModel.shareLink(id) }.onSuccess { url ->
+                            context.startActivity(
+                                Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, url) }, "Bagikan link percakapan")
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }.onFailure { snackbar.showSnackbar("Gagal membuat link: ${it.message}") }
+                    }
+                },
+                onVoiceMode = {
+                    if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED) callOpen = true
+                    else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+                },
+                onVoiceModeLegacy = {
+                    voiceMode = true
+                    scope.launch { snackbar.showSnackbar("Mode suara: bicara, jawaban dibacakan. Batalkan pendengar untuk berhenti.") }
+                    startVoice()
+                },
+                onNewChatInFolder = viewModel::newChatInFolder,
+                onDeleteMessage = viewModel::deleteMessage,
+                onNewChat = viewModel::newChat,
+                onOpenSession = viewModel::openSession,
+                onDeleteSession = viewModel::deleteSession,
+                onRenameSession = viewModel::renameSession,
+                onTogglePin = viewModel::togglePin,
+                onExportSession = { id ->
+                    exportTarget = id
+                    val title = state.sessions.firstOrNull { it.id == id }?.title ?: "chat"
+                    exportDoc.launch(title.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifBlank { "chat" } + ".md")
+                },
+                onSearch = viewModel::search,
+                onSelectAgent = viewModel::selectAgent,
+                onOpenKeys = onOpenKeys,
+                onAttach = { pickFiles.launch(arrayOf("*/*")) },
+                onRemoveAttachment = viewModel::removeAttachment,
+                onVoice = startVoice,
+                onSpeak = viewModel::toggleSpeak,
+                onApproval = viewModel::respondApproval,
+                onEditMessage = viewModel::editAndResend,
+                onRegenerate = viewModel::regenerate,
+                onBranch = viewModel::branchFrom,
+                onInstallApk = viewModel::installApk,
+                onContinueTask = { viewModel.send("Lanjutkan tugas dari progres terakhir di atas sampai selesai.") },
+                onAnnotated = viewModel::replaceWithAnnotated,
+                onAnswer = viewModel::answerQuestion,
+                onToggleThink = viewModel::toggleDeepThink,
+                onGoal = { g ->
+                    val agent = g.agentName?.let { n -> state.agents.firstOrNull { it.name.equals(n, true) } }
+                        ?: state.agents.firstOrNull { it.isDefault }
+                    agent?.let { viewModel.selectAgent(it.id) }
+                    input = g.prompt
+                    if (g.agentName != null && agent?.name?.equals(g.agentName, true) != true) {
+                        scope.launch { snackbar.showSnackbar("Agent ${g.agentName} belum ada; memakai agent default.") }
+                    }
+                }
+            )
         )
-    )
+    }
     if (callOpen) {
         DisposableEffect(Unit) {
             viewModel.voiceCall = true

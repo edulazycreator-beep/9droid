@@ -84,6 +84,8 @@ data class AppSettings(
     val reduceMotion: Boolean = false,
     /** Maskot kecil di pojok chat. */
     val mascotInChat: Boolean = true,
+    /** Buka kanvas file otomatis saat agent selesai membuat dokumen. */
+    val autoCanvas: Boolean = true,
     /** Mode panggilan: pengguna bisa memotong saat 9droid bicara. */
     val bargeIn: Boolean = true,
     /** Kamus kata khusus untuk pengenal suara (nama proyek, merek, istilah). */
@@ -164,6 +166,7 @@ class SettingsRepository(context: Context) {
         mascotPosition = prefs.getString(K_MASCOT_POS, "top") ?: "top",
         reduceMotion = prefs.getBoolean(K_REDUCE_MOTION, false),
         mascotInChat = prefs.getBoolean(K_MASCOT_CHAT, true),
+        autoCanvas = prefs.getBoolean(K_AUTO_CANVAS, true),
         bargeIn = prefs.getBoolean(K_BARGE_IN, true),
         sttVocab = prefs.getString(K_STT_VOCAB, "") ?: "",
         mascotIntro = prefs.getBoolean(K_MASCOT_INTRO, true),
@@ -227,6 +230,7 @@ class SettingsRepository(context: Context) {
             .putString(K_MASCOT_POS, next.mascotPosition)
             .putBoolean(K_REDUCE_MOTION, next.reduceMotion)
             .putBoolean(K_MASCOT_CHAT, next.mascotInChat)
+            .putBoolean(K_AUTO_CANVAS, next.autoCanvas)
             .putBoolean(K_BARGE_IN, next.bargeIn)
             .putString(K_STT_VOCAB, next.sttVocab)
             .putBoolean(K_MASCOT_INTRO, next.mascotIntro)
@@ -290,6 +294,7 @@ class SettingsRepository(context: Context) {
         private const val K_MASCOT_POS = "mascot_position"
         private const val K_REDUCE_MOTION = "reduce_motion"
         private const val K_MASCOT_CHAT = "mascot_in_chat"
+        private const val K_AUTO_CANVAS = "auto_canvas"
         private const val K_BARGE_IN = "barge_in"
         private const val K_STT_VOCAB = "stt_vocab"
         private const val K_MASCOT_INTRO = "mascot_intro"

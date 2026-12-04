@@ -72,6 +72,28 @@ jobs:
           LINK=$(echo "$OUT" | grep -o 'http[^ ]*\.apk' | head -1 | sed 's#https://[^/]*#http://127.0.0.1:8787#')
           curl -sf -o app.apk "$LINK" && ls -la app.apk
           docker run --rm -v "$PWD:/x" 9runner-ws apksigner verify --print-certs /x/app.apk | head -3
+      - name: Lihat dokumen tanpa terbit (read_file, kanvas, browse lokal)
+        run: |
+          TOKEN=$(sudo sed -n 's/^RUNNER_TOKEN=//p' /etc/9runner/env)
+          call() {
+            curl -sf -m 600 -X POST http://127.0.0.1:8787/mcp -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+              -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}" \
+              | python3 -c "import json,sys;r=json.load(sys.stdin)['result'];c=r['content'];print(c[0]['text'][:1500]);print('GAMBAR', sum(1 for x in c if x.get('type')=='image'));sys.exit(1 if r['isError'] else 0)"
+          }
+          call write_files '{"workspace":"kanvas","files":[{"path":"surat.txt","content":"Surat Lamaran\nDengan hormat, saya pelamar."},{"path":"situs/index.html","content":"<h1>Halo Kanvas</h1>"}]}'
+          call shell '{"workspace":"kanvas","command":"soffice --headless --convert-to docx surat.txt >/dev/null 2>&1; ls -la surat.docx"}'
+          call read_file '{"workspace":"kanvas","path":"surat.docx"}' | tee /tmp/rf.txt
+          grep -q "1 halaman" /tmp/rf.txt && grep -q "GAMBAR 1" /tmp/rf.txt && grep -q "Lamaran" /tmp/rf.txt || { echo "::error::read_file dokumen gagal"; exit 1; }
+          H="Authorization: Bearer $TOKEN"
+          curl -sf "http://127.0.0.1:8787/api/thumb?ws=kanvas&path=surat.docx" -H "$H" | head -c 8 | od -c | grep -q PNG || { echo "::error::thumb"; exit 1; }
+          curl -sf "http://127.0.0.1:8787/api/render?ws=kanvas&path=surat.docx" -H "$H" | head -c 5 | grep -q "%PDF" || { echo "::error::render"; exit 1; }
+          curl -sf "http://127.0.0.1:8787/api/versions?ws=kanvas&path=situs/index.html" -H "$H" | tee /tmp/v.json; echo
+          LIVE=$(python3 -c "import json;print(json.load(open('/tmp/v.json'))['live'])")
+          curl -sf "$(echo "$LIVE" | sed 's#^https\?://[^/]*#http://127.0.0.1:8787#')" | grep -q "Halo Kanvas" || { echo "::error::live kanvas"; exit 1; }
+          call browse '{"workspace":"kanvas","url":"situs"}' | tee /tmp/br.txt
+          grep -q "Halo Kanvas" /tmp/br.txt || { echo "::error::browse lokal"; exit 1; }
+          ls /srv/9runner/preview 2>/dev/null | grep -q . && echo "(preview lama ada)" || echo "Tidak ada situs yang diterbitkan ✓"
+
       - name: AI lokal (OCR, pencarian makna, pembersih rekaman, hapus latar, gambar gratis, Hugging Face)
         run: |
           TOKEN=$(sudo sed -n 's/^RUNNER_TOKEN=//p' /etc/9runner/env)

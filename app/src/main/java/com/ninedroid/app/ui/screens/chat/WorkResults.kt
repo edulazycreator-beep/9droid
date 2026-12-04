@@ -98,16 +98,30 @@ object WorkResults {
 private fun ResultRow(r: WorkResult) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    // File runner & website dibuka di kanvas aplikasi; APK/repo tetap ke aplikasi luar.
+    val target = remember(r.url) {
+        when (r.kind) {
+            WorkResult.Kind.APK, WorkResult.Kind.REPO -> null
+            WorkResult.Kind.WEB -> FileCanvas.targetFor(r.url) ?: CanvasTarget.WebPage(r.url)
+            else -> FileCanvas.targetFor(r.url)
+        }
+    }
+    val doc = (target as? CanvasTarget.WsFile)?.takeIf { FileCanvas.ext(it.name) in FileCanvas.DOC_EXT }
     Row(
         Modifier.fillMaxWidth().background(NineColors.Elevated, Radius.Panel)
-            .clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(r.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+            .clickable {
+                if (target != null) FileCanvas.open.value = target
+                else runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(r.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Icon(WorkResults.icon(r.kind), null, tint = NineColors.SecondaryText, modifier = Modifier.size(20.dp))
+        if (doc != null) CanvasThumb(doc)
+        else Icon(if (target != null && r.kind != WorkResult.Kind.WEB) NineIcons.Eye else WorkResults.icon(r.kind), null,
+            tint = NineColors.SecondaryText, modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f)) {
-            Text(r.kind.title, style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText)
+            Text(r.kind.title + if (target != null) " · ketuk untuk buka di kanvas" else "", style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText)
             Text(r.label, style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         GhostButton("Salin", icon = NineIcons.Copy, color = NineColors.TertiaryText, onClick = { clipboard.setText(AnnotatedString(r.url)) })
@@ -132,15 +146,29 @@ fun ResultsSheet(messages: List<MessageEntity>, onFiles: () -> Unit, onDismiss: 
     val all = remember(messages) {
         messages.filter { it.role != MessageRole.USER }.reversed().flatMap { WorkResults.extract(it.content) }.distinctBy { it.url }
     }
+    // Kanvas catatan/kode/artifact buatan agent ikut tampil di panel yang sama.
+    val canvases = remember(messages) {
+        messages.reversed().flatMap { com.ninedroid.app.domain.attachments.AttachmentJson.decode(it.attachmentsJson) }
+            .filter { com.ninedroid.app.domain.agent.tools.CanvasTool.idFrom(it) != null }
+            .distinctBy { com.ninedroid.app.domain.agent.tools.CanvasTool.idFrom(it) }
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = NineColors.PageGround) {
         Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Hasil kerja chat ini", style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText, modifier = Modifier.weight(1f))
                 GhostButton("File proyek", icon = NineIcons.Folder, onClick = { onDismiss(); onFiles() })
             }
-            if (all.isEmpty()) Text("Belum ada website, APK, repo, atau file yang dihasilkan di chat ini.",
+            if (all.isEmpty() && canvases.isEmpty()) Text("Belum ada website, APK, repo, kanvas, atau file yang dihasilkan di chat ini.",
                 style = MaterialTheme.typography.bodyMedium, color = NineColors.TertiaryText)
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) { items(all, key = { it.url }) { ResultRow(it) } }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(all, key = { it.url }) { ResultRow(it) }
+                if (canvases.isNotEmpty()) item(key = "_canvas") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Kanvas", style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText, modifier = Modifier.padding(top = 6.dp))
+                        CanvasCards(canvases)
+                    }
+                }
+            }
         }
     }
 }

@@ -59,6 +59,14 @@ fun AgentBrainRows() {
     )
     Divider(inset = 18.dp)
     com.ninedroid.app.ui.components.SwitchRow(
+        "Buka kanvas file otomatis",
+        "Saat agent selesai membuat dokumen (Word, PDF, Excel, slide), langsung dibuka di kanvas — tanpa link website.",
+        settings.autoCanvas,
+        { v -> container.settingsRepository.update { it.copy(autoCanvas = v) } },
+        horizontalPadding = 18.dp
+    )
+    Divider(inset = 18.dp)
+    com.ninedroid.app.ui.components.SwitchRow(
         "Pilih agent otomatis",
         "Chat baru dengan Asisten dialihkan ke agent spesialis yang cocok (Android, Web, Gambar, Riset, Kode)",
         settings.autoAgent,

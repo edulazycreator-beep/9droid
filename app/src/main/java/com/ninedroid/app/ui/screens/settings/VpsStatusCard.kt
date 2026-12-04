@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
 /** Versi runner minimal yang dibutuhkan APK ini. */
-const val RUNNER_WANTED = "1.8.0"
+const val RUNNER_WANTED = "1.9.0"
 
 private fun older(v: String?, want: String): Boolean {
     val a = v?.split('.')?.mapNotNull { it.toIntOrNull() } ?: return true

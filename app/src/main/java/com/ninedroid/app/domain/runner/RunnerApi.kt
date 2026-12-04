@@ -87,6 +87,21 @@ class RunnerApi(baseClient: OkHttpClient, private val tools: ToolsRepository) {
 
     private fun json(o: Map<String, Any?>): RequestBody = toJson(o).toString().toRequestBody(JSON)
 
+    /** Isi biner dari endpoint runner (kanvas file: /api/render, /api/thumb, /api/raw). */
+    suspend fun bytes(path: String, query: Map<String, String>): ByteArray = withContext(Dispatchers.IO) {
+        val c = conn() ?: throw IOException("VPS Runner belum terhubung")
+        val url = (c.base + path).toHttpUrl().newBuilder().apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
+        val req = Request.Builder().url(url).header("Authorization", "Bearer ${c.token}").build()
+        client.newCall(req).execute().use { r ->
+            val body = r.body?.bytes() ?: ByteArray(0)
+            if (!r.isSuccessful) {
+                val msg = runCatching { (LlmJson.parseToJsonElement(String(body)) as? JsonObject)?.str("error") }.getOrNull()
+                throw IOException(if (r.code == 404 && msg == null) "Runner versi lama — jalankan 9runner update di VPS." else msg ?: "HTTP ${r.code}")
+            }
+            body
+        }
+    }
+
     suspend fun rawCall(method: String, path: String, query: Map<String, String>, body: Map<String, Any?>?): JsonObject =
         call(method, path, query, body?.let { json(it) })
 

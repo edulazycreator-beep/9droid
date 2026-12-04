@@ -100,7 +100,13 @@ fun ProjectFilesSheet(sessionId: String?, onDismiss: () -> Unit, onMention: (Str
         }.onFailure { err = it.message }
     }
 
-    fun view(w: String, p: String) = scope.launch {
+    fun view(w: String, p: String) {
+        // Semua file dibuka di kanvas: dokumen dirender, gambar/kode/tabel/web tampil langsung, plus versi & "minta ubah".
+        FileCanvas.show(w, p)
+    }
+
+    @Suppress("unused")
+    fun viewText(w: String, p: String) = scope.launch {
         runCatching {
             val r = api.rpc("GET", "/api/file", query = mapOf("ws" to w, "path" to p))
             if (r.bool("binary")) openLink(w, p) else viewing = p to (r.str("text").orEmpty() + if (r.bool("truncated")) "\n…(terpotong)" else "")

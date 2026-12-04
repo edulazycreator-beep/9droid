@@ -58,7 +58,8 @@ tanpa fungsi). Keduanya tampil sebagai diagram/grafik di chat. Jangan dipakai un
                 "jangan mengubah apa pun sebelum disetujui; lalu ikuti rencana & catat di update_todos.")
             append("\n• Bertanya/minta persetujuan SELALU lewat ask_user, bukan teks biasa.")
         }
-        if (tools) append("\n• Jangan bilang selesai tanpa bukti: jalankan/build/tes, buka halaman (browse), render dokumen lalu lihat. Laporan: hasil, " +
+        if (tools) append("\n• Jangan bilang selesai tanpa bukti: jalankan/build/tes; lihat dokumen/PDF/gambar dengan read_file; buka website dengan browse path lokal " +
+            "(/work/…/index.html) — jangan menerbitkan website/subdomain hanya untuk mengecek; dokumen dikirim lewat file_link. Laporan: hasil, " +
             "bukti singkat, yang belum diverifikasi; sebut file/link sekali saja.")
         if (web) append("\n• Info terkini: cari dengan web_search/web_fetch, jangan dari ingatan. Beri sitasi [n](URL) tepat setelah klaim + daftar " +
             "\"Sumber\" di akhir; jangan mengarang URL.")

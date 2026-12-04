@@ -18,6 +18,31 @@ out_dir = a.get("out_dir", "/work/_shots")
 want_shot = bool(a.get("screenshot", True))
 os.makedirs(out_dir, exist_ok=True)
 
+# File lokal (/work/...): dilayani server HTTP sementara di container — tanpa menerbitkan apa pun.
+# Akar server = folder file itu, jadi path absolut seperti /assets/app.js tetap jalan.
+if url.startswith("file://"):
+    url = url[len("file://"):]
+if url.startswith("/"):
+    import functools
+    import http.server
+    import threading
+    import urllib.parse
+    target = os.path.realpath(url)
+    if os.path.isdir(target):
+        target = os.path.join(target, "index.html")
+    if not os.path.isfile(target):
+        print(json.dumps({"error": f"File tidak ada: {url}"}))
+        sys.exit(1)
+
+    class _Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    root = os.path.dirname(target)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=root))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}/" + urllib.parse.quote(os.path.basename(target))
+
 result = {"url": url, "console_errors": [], "steps": []}
 with sync_playwright() as p:
     browser = p.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage"])

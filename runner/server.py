@@ -31,7 +31,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.8.1"
+VERSION = "1.9.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -232,9 +232,18 @@ def free_memory() -> dict:
 
 
 def idle_reaper() -> None:
+    last_sites = 0.0
     while True:
         time.sleep(120)
         now = time.time()
+        if now - last_sites > 3600:
+            last_sites = now
+            try:
+                gone = cleanup_temp_sites()
+                if gone:
+                    print(f"situs sementara dibersihkan: {', '.join(gone)}", file=sys.stderr, flush=True)
+            except Exception:
+                pass
         # Container yang menyala sejak sebelum runner restart belum tercatat — mulai hitung idle-nya sekarang.
         if not NO_DOCKER:
             for name in docker("ps", "--filter", "name=^9r-", "--filter", "label=9runner.rev", "--format", "{{.Names}}").stdout.split():
@@ -405,12 +414,13 @@ TOOLS = [
     },
     {
         "name": "read_file",
-        "description": "Baca file teks dari workspace (bernomor baris). File panjang: pakai offset & limit.",
+        "description": ("Baca/LIHAT file di workspace. Teks & kode: bernomor baris (file panjang: offset & limit). Gambar (png/jpg/webp): dilampirkan supaya kamu bisa melihatnya. PDF & dokumen Office (docx/xlsx/pptx/odt/…): halaman dirender jadi gambar + teksnya — pakai ini untuk mengecek hasil dokumen buatanmu, JANGAN menerbitkan website hanya untuk melihat file."),
         "inputSchema": {"type": "object", "properties": {
             "workspace": WS_PROP,
             "path": {"type": "string"},
             "offset": {"type": "integer", "description": "Baris awal (mulai 1)"},
             "limit": {"type": "integer", "description": "Jumlah baris (default 400)"},
+            "pages": {"type": "string", "description": "PDF/dokumen: halaman yang dilihat, mis. '1-3' atau '2' (default 1-3, maks 5 sekaligus)"},
         }, "required": ["path"]},
         "annotations": {"readOnlyHint": True},
     },
@@ -461,7 +471,9 @@ TOOLS = [
     {
         "name": "publish_preview",
         "description": ("Publikasikan folder website statis (berisi index.html) ke URL publik instan "
-                        "<runner>/p/<name>/ — untuk preview sebelum GitHub Pages."),
+                        "<runner>/p/<name>/ — HANYA bila pengguna butuh link website (mis. minta dibagikan/dibuka orang lain). "
+                        "Untuk mengecek hasil sendiri pakai browse path lokal; untuk dokumen/PDF pakai read_file. "
+                        "Jangan pernah menerbitkan dokumen (docx/pdf) jadi website — kirim file_link saja."),
         "inputSchema": {"type": "object", "properties": {
             "workspace": WS_PROP,
             "path": {"type": "string", "description": "Folder berisi index.html (mis. 'situs' atau 'dist')"},
@@ -552,9 +564,11 @@ TOOLS = [
         "name": "browse",
         "description": ("Buka halaman web dengan Chromium sungguhan (JavaScript jalan): baca teks halaman yang gagal dibaca "
                         "web_fetch, isi form/klik lewat steps, dan ambil screenshot versi HP atau desktop — screenshot "
-                        "dikirim ke kamu untuk DILIHAT. Pakai untuk memeriksa tampilan website buatanmu sebelum melapor."),
+                        "dikirim ke kamu untuk DILIHAT. Pakai untuk memeriksa tampilan website buatanmu sebelum melapor. "
+                        "url boleh path lokal (mis. /work/situs/index.html atau folder 'situs') — dibuka langsung tanpa diterbitkan; "
+                        "untuk mengecek JANGAN publish_preview dulu."),
         "inputSchema": {"type": "object", "properties": {
-            "url": {"type": "string"},
+            "url": {"type": "string", "description": "https://… atau path lokal di workspace (/work/situs/index.html)"},
             "device": {"type": "string", "enum": ["mobile", "desktop"], "description": "Default mobile"},
             "full_page": {"type": "boolean", "description": "Screenshot satu halaman penuh (untuk file link)"},
             "steps": {"type": "array", "description": "Opsional, berurutan: {click: selector} | {click_text: 'Masuk'} | {fill: [selector, teks]} | {select: [selector, nilai]} | {check: selector} | {hover: selector} | {press: 'Enter'} | {wait: ms} | {scroll: px} | {goto: url}. Hasil memuat daftar elemen yang bisa diklik/diisi untuk langkah berikutnya.",
@@ -670,6 +684,8 @@ def tool_read_file(a):
     target = safe_join(base, str(a.get("path", "")))
     if not target.is_file():
         raise ValueError(f"File tidak ditemukan di workspace '{ws}': {a.get('path')}" + elsewhere_hint(ws, str(a.get("path") or "")))
+    if target.suffix.lower() in DOC_EXT:
+        return view_document(ws, target, str(a.get("pages") or ""))
     if target.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
         # Gambar (mis. render dokumen/screenshot) dikirim ke model supaya bisa DILIHAT dan diperiksa.
         raw = target.read_bytes()
@@ -1121,6 +1137,7 @@ def tool_file_link(a):
     target = safe_join(base, str(a.get("path", "")))
     if not target.is_file():
         raise ValueError("File tidak ditemukan")
+    remember_version(ws, target)
     return f"{target.name}: {file_link(ws, str(target.relative_to(base)))}"
 
 
@@ -1203,6 +1220,9 @@ def tool_publish_preview(a):
         name = asked or ws
     sites[key] = name
     save_json(SITES_FILE, sites)
+    meta = load_json(SITES_META, {})
+    meta.setdefault(name, {"created": int(time.time()), "delivered": False})
+    save_json(SITES_META, meta)
     dest = PREVIEW_DIR / name
     tmp = PREVIEW_DIR / f".{name}.tmp"
     shutil.rmtree(tmp, ignore_errors=True)
@@ -1215,6 +1235,43 @@ def tool_publish_preview(a):
 
 
 SITES_FILE = DATA / "sites.json"
+SITES_META = DATA / "sites_meta.json"
+TEMP_SITE_RX = re.compile(r"(^|-)(prev|preview|pratinjau|test|tes|cek|check|tmp|temp|draft)(-|\d|$)")
+
+
+def mark_delivered(text: str) -> None:
+    """Situs yang alamatnya muncul di jawaban akhir dianggap dipakai pengguna → tidak ikut dibersihkan."""
+    meta = load_json(SITES_META, {})
+    changed = False
+    for name, m in meta.items():
+        hit = f"/p/{name}/" in text or (bool(SITES_DOMAIN) and f"{name}.{SITES_DOMAIN}" in text)
+        if not m.get("delivered") and hit:
+            m["delivered"] = True
+            changed = True
+    if changed:
+        save_json(SITES_META, meta)
+
+
+def cleanup_temp_sites(max_age: int = 86400) -> list:
+    """Hapus situs sementara (nama *-prev/-preview/-test/…) buatan agen yang tidak pernah dikirim ke pengguna, setelah 24 jam."""
+    meta = load_json(SITES_META, {})
+    sites = load_json(SITES_FILE, {})
+    removed = []
+    now = time.time()
+    for name, m in list(meta.items()):
+        if m.get("delivered") or not TEMP_SITE_RX.search(name) or now - m.get("created", now) < max_age:
+            continue
+        if any(d.get("target") == name for d in load_json(DOMAINS_FILE, {}).values()):
+            continue
+        shutil.rmtree(PREVIEW_DIR / name, ignore_errors=True)
+        for k in [k for k, v in sites.items() if v == name]:
+            sites.pop(k)
+        meta.pop(name)
+        removed.append(name)
+    if removed:
+        save_json(SITES_FILE, sites)
+        save_json(SITES_META, meta)
+    return removed
 
 
 def published_sites(ws: str) -> list:
@@ -1266,6 +1323,159 @@ def host_path(ws: str, container_path: str) -> Path:
         return UPLOAD_DIR / container_path[len("/uploads/"):]
     rel = container_path[len("/work/"):] if container_path.startswith("/work/") else container_path
     return ws_path(ws) / rel
+
+
+# ---------------------------------------------------------------------------
+# Melihat dokumen tanpa menerbitkan apa pun: Office → PDF (LibreOffice di container) → gambar halaman (poppler).
+# Dipakai read_file (mata agen) dan kanvas file di aplikasi (/api/render, /api/thumb).
+# ---------------------------------------------------------------------------
+OFFICE_EXT = {".docx", ".doc", ".odt", ".rtf", ".xlsx", ".xls", ".ods", ".pptx", ".ppt", ".odp"}
+DOC_EXT = OFFICE_EXT | {".pdf"}
+RENDER_DIR = DATA / "render"
+VERSIONS_DIR = DATA / "versions"
+_render_lock = threading.Lock()
+
+
+def _file_key(ws: str, target: Path) -> str:
+    st = target.stat()
+    return hashlib.sha1(f"{ws}|{target}|{st.st_mtime_ns}|{st.st_size}".encode()).hexdigest()[:20]
+
+
+def exec_raw(ws: str, argv: list, timeout: int = 180) -> subprocess.CompletedProcess:
+    ensure_container(ws)
+    if NO_DOCKER:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, cwd=str(ws_path(ws)))
+    return subprocess.run(["docker", "exec", "-w", "/work", container_name(ws), *argv], capture_output=True, text=True, timeout=timeout)
+
+
+def doc_pdf(ws: str, target: Path) -> Path:
+    """PDF untuk file ini (cache per isi file). PDF asli dikembalikan apa adanya."""
+    if target.suffix.lower() == ".pdf":
+        return target
+    if target.suffix.lower() not in OFFICE_EXT:
+        raise ValueError(f"Tidak bisa dirender: {target.name}")
+    RENDER_DIR.mkdir(parents=True, exist_ok=True)
+    out = RENDER_DIR / f"{_file_key(ws, target)}.pdf"
+    if out.is_file():
+        return out
+    with _render_lock:  # LibreOffice berat & tidak suka jalan paralel
+        if out.is_file():
+            return out
+        base = ws_path(ws).resolve()
+        tmp_rel = f".9droid-render/{secrets.token_hex(4)}"
+        tmp_host = base / tmp_rel
+        tmp_host.mkdir(parents=True, exist_ok=True)
+        try:
+            if NO_DOCKER:
+                src, outdir = str(target), str(tmp_host)
+            else:
+                if base not in target.resolve().parents:
+                    raise ValueError("File harus berada di workspace")
+                src, outdir = "/work/" + str(target.resolve().relative_to(base)), f"/work/{tmp_rel}"
+            r = exec_raw(ws, ["soffice", f"-env:UserInstallation=file:///tmp/lo-{secrets.token_hex(3)}", "--headless",
+                              "--convert-to", "pdf", "--outdir", outdir, src], timeout=180)
+            made = list(tmp_host.glob("*.pdf"))
+            if not made:
+                raise RuntimeError("Konversi ke PDF gagal: " + clip((r.stderr or r.stdout or "").strip(), 600))
+            shutil.move(str(made[0]), out)
+        finally:
+            shutil.rmtree(tmp_host, ignore_errors=True)
+            try:
+                (base / ".9droid-render").rmdir()
+            except OSError:
+                pass
+        # Cache kecil saja: simpan 80 render terakhir.
+        old = sorted(RENDER_DIR.glob("*"), key=lambda f: f.stat().st_mtime)[:-80]
+        for f in old:
+            f.unlink(missing_ok=True)
+    return out
+
+
+def pdf_pages(pdf: Path) -> int:
+    try:
+        r = subprocess.run(["pdfinfo", str(pdf)], capture_output=True, text=True, timeout=30)
+        m = re.search(r"(?m)^Pages:\s+(\d+)", r.stdout)
+        return int(m.group(1)) if m else 0
+    except (OSError, subprocess.TimeoutExpired):
+        return 0
+
+
+def pdf_page_image(pdf: Path, page: int, width: int = 1200, fmt: str = "jpeg") -> bytes:
+    RENDER_DIR.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha1(f"{pdf}|{pdf.stat().st_mtime_ns}|{page}|{width}|{fmt}".encode()).hexdigest()[:20]
+    ext = "jpg" if fmt == "jpeg" else "png"
+    out = RENDER_DIR / f"{key}.{ext}"
+    if not out.is_file():
+        stem = RENDER_DIR / f"{key}-tmp"
+        subprocess.run(["pdftoppm", f"-{fmt}", "-f", str(page), "-l", str(page), "-scale-to", str(width),
+                        "-singlefile", str(pdf), str(stem)], check=True, capture_output=True, timeout=120)
+        Path(f"{stem}.{ext}").rename(out)
+    return out.read_bytes()
+
+
+def _parse_pages(spec: str, total: int, limit: int = 5) -> list:
+    spec = (spec or "1-3").replace(" ", "")
+    m = re.fullmatch(r"(\d+)(?:-(\d+))?", spec)
+    a, b = (int(m.group(1)), int(m.group(2) or m.group(1))) if m else (1, 3)
+    a = max(1, min(a, total or 1))
+    b = max(a, min(b, total or a, a + limit - 1))
+    return list(range(a, b + 1))
+
+
+def view_document(ws: str, target: Path, pages: str = "") -> dict:
+    t0 = time.time()
+    pdf = doc_pdf(ws, target)
+    total = pdf_pages(pdf)
+    pick = _parse_pages(pages, total)
+    images = [{"mime": "image/jpeg", "data": base64.b64encode(pdf_page_image(pdf, p, 1100)).decode()} for p in pick]
+    try:
+        txt = subprocess.run(["pdftotext", "-layout", "-f", str(pick[0]), "-l", str(pick[-1]), str(pdf), "-"],
+                             capture_output=True, text=True, timeout=60).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        txt = ""
+    remember_version(ws, target)
+    more = f" Halaman lain: pages='{pick[-1] + 1}-{min(total, pick[-1] + 5)}'." if total > pick[-1] else ""
+    head = (f"{target.name}: {total} halaman — halaman {pick[0]}" + (f"–{pick[-1]}" if len(pick) > 1 else "") +
+            f" dilampirkan sebagai gambar ({time.time() - t0:.1f} dtk).{more}")
+    return {"text": head + ("\n\n--- teks ---\n" + clip(txt, 12000) if txt else "\n(Tidak ada teks — mungkin hasil scan; pakai ocr)"),
+            "images": images}
+
+
+def remember_version(ws: str, target: Path, keep: int = 10) -> None:
+    """Simpan salinan file (bila isinya berubah) supaya kanvas di aplikasi bisa menampilkan v1, v2, …"""
+    try:
+        if not target.is_file() or target.stat().st_size > 30_000_000:
+            return
+        rel = str(target.resolve().relative_to(ws_path(ws).resolve()))
+        d = VERSIONS_DIR / ws / hashlib.sha1(rel.encode()).hexdigest()[:16]
+        d.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha1(target.read_bytes()).hexdigest()[:10]
+        vers = sorted(d.glob("*-*" + target.suffix))
+        if vers and vers[-1].name.split("-", 1)[1].startswith(digest):
+            return
+        shutil.copy2(target, d / f"{int(time.time() * 1000)}-{digest}{target.suffix}")
+        (d / "path.txt").write_text(rel)
+        for f in vers[:-(keep - 1)] if len(vers) >= keep else []:
+            f.unlink(missing_ok=True)
+    except (OSError, ValueError):
+        pass
+
+
+def file_versions(ws: str, target: Path) -> list:
+    rel = str(target.resolve().relative_to(ws_path(ws).resolve()))
+    d = VERSIONS_DIR / ws / hashlib.sha1(rel.encode()).hexdigest()[:16]
+    vers = sorted(d.glob("*-*" + target.suffix)) if d.is_dir() else []
+    return [{"id": f.name, "time": int(int(f.name.split("-", 1)[0]) / 1000), "size": f.stat().st_size} for f in vers]
+
+
+def version_file(ws: str, target: Path, vid: str) -> Path:
+    rel = str(target.resolve().relative_to(ws_path(ws).resolve()))
+    if not re.fullmatch(r"\d+-[0-9a-f]+\.[A-Za-z0-9]+", vid or ""):
+        raise ValueError("versi tidak dikenal")
+    f = VERSIONS_DIR / ws / hashlib.sha1(rel.encode()).hexdigest()[:16] / vid
+    if not f.is_file():
+        raise ValueError("versi tidak ada")
+    return f
 
 
 # ---------------------------------------------------------------------------
@@ -1672,8 +1882,17 @@ def run_eval(data: dict):
 def tool_browse(a):
     ws = ws_name(a.get("workspace"))
     url = str(a.get("url") or "").strip()
+    local = None
     if not re.match(r"^https?://", url):
-        raise ValueError("url harus diawali http(s)://")
+        # File lokal di workspace: dibuka langsung di container, tidak perlu publish_preview.
+        rel = url[len("file://"):] if url.startswith("file://") else url
+        try:
+            local = safe_join(ws_path(ws), rel)
+        except ValueError:
+            local = None
+        if local is None or not (local.is_file() or (local / "index.html").is_file()):
+            raise ValueError("url harus http(s)://… atau path file/folder di workspace (mis. /work/situs/index.html)")
+        url = "/work/" + str(local.resolve().relative_to(ws_path(ws).resolve())) if not NO_DOCKER else str(local)
     args = {
         "url": url, "device": a.get("device") or "mobile", "wait_ms": a.get("wait_ms") or 1200,
         "full_page": bool(a.get("full_page")), "steps": a.get("steps") or [],
@@ -2937,7 +3156,8 @@ CORE_RUNNER = ["shell", "job_status", "write_files", "read_file", "list_files", 
                "semantic_search", "ocr", "image_tools", "clean_audio", "local_image", "huggingface"]
 
 VERIFY_NUDGE = ("[Pemeriksaan otomatis 9droid] Sebelum melapor selesai, VERIFIKASI hasilmu dengan bukti nyata: jalankan/build/tes "
-                "kode yang diubah, buka halaman web dengan browse bila ada, baca ulang file penting, pastikan link yang kamu berikan hidup. "
+                "kode yang diubah, lihat dokumen/PDF/gambar dengan read_file (tampil sebagai gambar), buka website dengan browse "
+                "memakai path lokal (/work/…/index.html), pastikan link yang kamu berikan hidup. Jangan publish_preview hanya untuk mengecek. "
                 "Perbaiki bila ada masalah. Bila sudah terverifikasi dengan bukti sebelumnya, jangan ulangi — langsung tulis laporan akhir. "
                 "Laporan akhir: apa yang dibuat/diubah, bukti verifikasi singkat (mis. 'build sukses', 'halaman tampil'), lalu link/hasil.")
 
@@ -2948,6 +3168,9 @@ VPS_CHAT_NOTE = """
 - Komputer: container Linux per workspace (/work permanen; lampiran pengguna di /uploads) dengan git, gh (GitHub CLI, sudah login lewat GH_TOKEN bila tersedia), Node 22, Python, JDK 17 + Android SDK, ffmpeg.
 - GitHub di mode ini lewat shell: `git clone https://github.com/OWNER/REPO`, edit dengan write_files, lalu `git add -A && git commit -m ... && git push`; repo baru: `gh repo create NAMA --public --clone`; status Actions: `gh run list -R OWNER/REPO`; GitHub Pages: `gh api -X POST repos/OWNER/REPO/pages -f source[branch]=main -f source[path]=/`. Tool github_* versi HP tidak ada di sini — pakai git/gh.
 - Aplikasi Android: android_scaffold → kode → build_android (APK ditandatangani kunci tetap) → kirim link APK.
+- Melihat hasil sendiri: read_file langsung menampilkan gambar, PDF, dan docx/xlsx/pptx sebagai gambar halaman; browse menerima path
+  lokal (/work/situs/index.html). Tidak perlu menerbitkan website/subdomain untuk mengecek — publish_preview hanya bila pengguna
+  butuh link. Dokumen dikirim dengan file_link (pengguna membukanya di kanvas aplikasi).
 - Website: tulis file → publish_preview (atau GitHub Pages) → PERIKSA dengan browse (mobile & desktop) sebelum melapor.
 - Memberi file ke pengguna (PDF, Excel, APK, gambar…): SELALU pakai URL https dari file_link, contoh [Unduh laporan.pdf](https://…/dl/…). Jangan menulis path /work/… atau sandbox:/… sebagai link — pengguna tidak bisa membukanya."""
 
@@ -3652,6 +3875,14 @@ def chat_run_thread(run):
             run["error"] = str(e) + " — progres disimpan; ketik 'lanjutkan' untuk meneruskan."
     update_notes(run)
     _drop_unused_snapshot(run)
+    try:
+        final = str(run.get("text") or "")
+        mark_delivered(final)
+        for m in re.finditer(r"/dl/[0-9a-f]{24}/([^/\s)]+)/([^\s)\]\"']+)", final):
+            w, rel = ws_name(urllib.parse.unquote(m.group(1))), urllib.parse.unquote(m.group(2))
+            remember_version(w, safe_join(ws_path(w), rel))
+    except Exception:
+        pass
     try:
         if run.get("session_id") and run.get("status") == "done" and not run.get("_eval"):
             CHATLOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -4736,6 +4967,33 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
         if b"\x00" in raw[:4000]:
             return 200, {"binary": True, "size": target.stat().st_size}
         return 200, {"text": raw.decode(errors="replace"), "size": target.stat().st_size, "truncated": target.stat().st_size > 300_000}
+    if path in ("/api/render", "/api/thumb", "/api/raw") and method == "GET":
+        # Kanvas file di aplikasi: dokumen → PDF (tanpa terbit), thumbnail halaman 1, atau file asli / versi lama.
+        ws = ws_name(q("ws", "default"))
+        target = safe_join(ws_path(ws), q("path"))
+        if not target.is_file():
+            return 404, {"error": "file tidak ada"}
+        remember_version(ws, target)
+        src = version_file(ws, target, q("v")) if q("v") else target
+        if path == "/api/raw":
+            return 200, {"_raw": src.read_bytes(), "_ctype": MIME.get(src.suffix.lower(), "application/octet-stream")}
+        if src.suffix.lower() not in DOC_EXT:
+            return 400, {"error": "bukan dokumen"}
+        pdf = doc_pdf(ws, src)
+        if path == "/api/render":
+            return 200, {"_raw": pdf.read_bytes(), "_ctype": "application/pdf"}
+        return 200, {"_raw": pdf_page_image(pdf, 1, int(q("w", "480")), "png"), "_ctype": "image/png"}
+    if path == "/api/versions" and method == "GET":
+        ws = ws_name(q("ws", "default"))
+        target = safe_join(ws_path(ws), q("path"))
+        if not target.is_file():
+            return 404, {"error": "file tidak ada"}
+        remember_version(ws, target)
+        sub = str(target.parent.resolve().relative_to(ws_path(ws).resolve()))
+        key = f"{ws}/{'' if sub == '.' else sub}".rstrip("/")
+        return 200, {"versions": file_versions(ws, target),
+                     "live": f"{public_url()}/live/{sign('live:' + key)}/{key}/{urllib.parse.quote(target.name)}",
+                     "pages": pdf_pages(doc_pdf(ws, target)) if target.suffix.lower() == ".pdf" else None}
     if path == "/api/find" and method == "GET":
         return 200, {"hits": find_files(ws_name(q("ws", "default")), q("q"), q("all") == "1", 80)}
     if path == "/api/snapshots" and method == "GET":
