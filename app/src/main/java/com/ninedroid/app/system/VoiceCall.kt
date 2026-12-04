@@ -98,6 +98,8 @@ class VoiceCall(
     private val elevenStt: () -> Boolean = { false }
 ) {
     private var scribe = false
+    /** Alasan ElevenLabs dimatikan untuk sisa panggilan (kredit habis / key tidak berlaku). */
+    private var elevenOff: String? = null
     /** Agent sedang menunggu jawaban (pertanyaan atau izin) — ucapan berikutnya menjadi jawabannya. */
     private sealed class Ask {
         data class Question(val options: List<String>) : Ask()
@@ -134,7 +136,7 @@ class VoiceCall(
     // Antrean bicara: audio tiap kalimat mulai diambil saat kalimat masuk antrean (prefetch), diputar berurutan.
     private class Item(val text: String, val tag: String?, val audio: kotlinx.coroutines.Deferred<Pair<ByteArray, String>?>)
     private val queue = Channel<Item>(Channel.UNLIMITED)
-    private val fetchLimit = kotlinx.coroutines.sync.Semaphore(3)
+    private val fetchLimit = kotlinx.coroutines.sync.Semaphore(2)
     private var speakJob: Job? = null
     private var player: MediaPlayer? = null
     private var visualizer: Visualizer? = null
@@ -294,11 +296,12 @@ class VoiceCall(
                     waitForWhisper()
                     if (!speaking) listenWithRecognizer()
                 }
-            } else if (scribe && Regex("HTTP 40[123]").containsMatchIn(e.message.orEmpty())) {
-                // Key/kredit ElevenLabs bermasalah: pakai pengenal suara HP untuk sisa panggilan.
+            } else if (scribe && (e as? com.ninedroid.app.domain.voice.ElevenLabsException)?.fatal == true) {
+                // Kredit/key ElevenLabs bermasalah: pakai pengenal suara HP untuk sisa panggilan.
                 scribe = false; vpsStt = false
+                elevenOff = e.message
                 withContext(Dispatchers.Main) {
-                    _state.update { it.copy(phase = Phase.LISTENING, engine = "Pengenal suara HP", error = "ElevenLabs Scribe gagal: ${e.message?.take(90)}") }
+                    _state.update { it.copy(phase = Phase.LISTENING, engine = "Pengenal suara HP", error = "Pengenal suara ElevenLabs dimatikan untuk panggilan ini — ${e.message}") }
                     if (!speaking) listenWithRecognizer()
                 }
             } else _state.update { it.copy(phase = Phase.LISTENING, error = "Gagal mengenali suara: ${e.message}") }
@@ -489,14 +492,19 @@ class VoiceCall(
         val v = voiceName()
         if (v.startsWith("el:")) {
             val el = eleven
-            if (el != null && el.hasKey()) {
+            if (elevenOff != null) {
+                // Sudah gagal karena kredit/key: langsung pakai cadangan tanpa menunggu ElevenLabs lagi.
+            } else if (el != null && el.hasKey()) {
                 val model = elevenModel()
                 // Model v4/v3 mengerti tag audio ([happy], [sad], …); Flash memakai kecepatan saja.
                 val spoken = if (model == com.ninedroid.app.domain.voice.ElevenLabs.MODEL_FLASH) text
                     else listOfNotNull(com.ninedroid.app.domain.voice.ElevenLabs.audioTag(tag), text).joinToString(" ")
                 val speed = VoiceTags.prosody(tag).first.removeSuffix("%").toFloatOrNull()?.let { 1f + it / 100f }
                 runCatching { return el.tts(spoken, v.removePrefix("el:"), model, speed) to "audio/mpeg" }
-                    .onFailure { warnFallback("suara ElevenLabs gagal (${it.message?.take(90)})") }
+                    .onFailure { e ->
+                        if ((e as? com.ninedroid.app.domain.voice.ElevenLabsException)?.fatal == true) elevenOff = e.message
+                        warnFallback("suara ElevenLabs gagal — ${e.message?.take(220)}")
+                    }
             } else warnFallback("API key ElevenLabs belum diisi")
             // Cadangan: suara natural VPS, lalu suara HP.
             return if (api.isConnected()) api.ttsAudio(text, "id-ID-GadisNeural", "", "") else null
@@ -517,7 +525,7 @@ class VoiceCall(
     private fun warnFallback(why: String) {
         if (warnedFallback) return
         warnedFallback = true
-        _state.update { it.copy(error = "Memakai suara HP: $why") }
+        _state.update { it.copy(error = "Memakai suara cadangan: $why") }
     }
 
     private suspend fun playAudio(audio: Pair<ByteArray, String>) {

@@ -21,6 +21,12 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+/** Error dari ElevenLabs; [status] mis. "quota_exceeded", "missing_permissions", "invalid_api_key". */
+class ElevenLabsException(val code: Int, val status: String?, message: String) : IOException(message) {
+    /** Kredit habis / key tidak berlaku: percuma dicoba lagi di panggilan yang sama. */
+    val fatal: Boolean get() = code == 401 || code == 402 || status == "quota_exceeded"
+}
+
 /**
  * Klien REST ElevenLabs memakai API key milik pengguna (disimpan terenkripsi di KeyVault).
  * Dipakai untuk suara panggilan & bacakan jawaban, pengenal suara (Scribe), kloning suara, dan tool agent.
@@ -130,15 +136,20 @@ class ElevenLabs(baseClient: OkHttpClient, private val vault: KeyVault) {
         if (!r.isSuccessful) {
             val j = runCatching { LlmJson.parseToJsonElement(bytes.decodeToString()) as? JsonObject }.getOrNull()
             val detail = j?.get("detail")
+            val status = (detail as? JsonObject)?.s("status")
             val msg = (detail as? JsonObject)?.let { it.s("message") ?: it.s("status") } ?: (detail as? JsonPrimitive)?.contentOrNull
-                ?: bytes.decodeToString().take(160)
-            val hint = when (r.code) {
-                401 -> " — API key salah atau tidak punya izin"
-                402 -> " — kredit/paket tidak cukup"
-                429 -> " — terlalu banyak permintaan / kuota habis"
-                else -> ""
+                ?: bytes.decodeToString().take(200)
+            val text = when {
+                status == "quota_exceeded" || msg.contains("quota", true) ->
+                    "Kredit ElevenLabs tidak cukup ($msg). Cek sisa kredit akun & batas kredit API key di elevenlabs.io → Developers → API Keys."
+                status == "missing_permissions" ->
+                    "API key ElevenLabs belum diberi izin untuk fitur ini ($msg). Ubah izin key di elevenlabs.io → Developers → API Keys."
+                r.code == 401 -> "API key ElevenLabs salah atau sudah dihapus ($msg)."
+                r.code == 402 -> "Fitur ini butuh paket ElevenLabs berbayar ($msg)."
+                r.code == 429 -> "ElevenLabs menolak karena terlalu banyak permintaan bersamaan ($msg)."
+                else -> "ElevenLabs HTTP ${r.code}: $msg"
             }
-            throw IOException("ElevenLabs HTTP ${r.code}$hint: $msg")
+            throw ElevenLabsException(r.code, status, text)
         }
         bytes
     }

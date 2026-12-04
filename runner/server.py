@@ -30,7 +30,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.6.1"
+VERSION = "1.6.2"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -2287,12 +2287,18 @@ def _el(key: str, method: str, path: str, body=None, timeout: int = 240):
             return r.read(), r.headers.get("Content-Type", "")
     except urllib.error.HTTPError as e:
         raw = e.read().decode(errors="replace")
+        status = None
         try:
             d = json.loads(raw).get("detail")
+            status = d.get("status") if isinstance(d, dict) else None
             msg = (d.get("message") or d.get("status")) if isinstance(d, dict) else d
         except Exception:
             msg = raw[:200]
-        hint = {401: " (API key salah/kedaluwarsa)", 402: " (kredit/paket tidak cukup)", 429: " (terlalu banyak permintaan/kuota)"}.get(e.code, "")
+        if status == "quota_exceeded" or "quota" in str(msg).lower():
+            raise RuntimeError(f"Kredit ElevenLabs tidak cukup ({msg}). Jangan dicoba ulang; beri tahu pengguna untuk cek kredit/batas kredit API key.")
+        if status == "missing_permissions":
+            raise RuntimeError(f"API key ElevenLabs belum diberi izin untuk fitur ini ({msg}).")
+        hint = {401: " (API key salah/dihapus)", 402: " (butuh paket berbayar)", 429: " (terlalu banyak permintaan bersamaan)"}.get(e.code, "")
         raise RuntimeError(f"ElevenLabs HTTP {e.code}{hint}: {msg}")
 
 

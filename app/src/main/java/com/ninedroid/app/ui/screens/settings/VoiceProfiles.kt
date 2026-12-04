@@ -352,6 +352,16 @@ fun ElevenLabsRows() {
             usage?.let { u ->
                 Text("Terhubung · paket ${u.tier} · kredit terpakai ${u.used} dari ${u.limit}",
                     style = MaterialTheme.typography.bodySmall, color = NineColors.SecondaryText)
+                val left = u.limit - u.used
+                if (u.limit > 0 && left < u.limit / 20) {
+                    val reset = if (u.resetUnix > 0) java.text.SimpleDateFormat("d MMM", java.util.Locale("id", "ID"))
+                        .format(java.util.Date(u.resetUnix * 1000)) else "bulan depan"
+                    Text(
+                        "Sisa kredit tinggal $left — suara & pengenal ElevenLabs akan gagal dan 9droid memakai suara cadangan. " +
+                            "Kredit direset $reset. Cek juga batas kredit API key di elevenlabs.io → Developers → API Keys.",
+                        style = MaterialTheme.typography.bodySmall, color = NineColors.StatusError
+                    )
+                }
             }
             Text("Model suara", style = MaterialTheme.typography.labelMedium, color = NineColors.SecondaryText)
             PillSegmented(
