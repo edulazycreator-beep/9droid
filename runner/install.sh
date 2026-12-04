@@ -62,7 +62,7 @@ done
 say "Memasang AI lokal (OCR, hapus latar, pembersih rekaman, pencarian makna, gambar gratis)…"
 apt-get -o DPkg::Lock::Timeout=900 install -y -qq python3-venv tesseract-ocr tesseract-ocr-ind tesseract-ocr-eng poppler-utils ffmpeg </dev/null >/dev/null 2>&1 \
   || echo "  ⚠️  Sebagian paket OCR/ffmpeg gagal dipasang"
-AI=/opt/9runner-ai; AI_REQ="3"
+AI=/opt/9runner-ai; AI_REQ="4"
 if [ "$(cat $AI/.req 2>/dev/null)" != "$AI_REQ" ]; then
   {
     # Python 3.11 (lewat uv) karena DeepFilterNet belum punya paket untuk Python 3.12 bawaan Ubuntu 24.04.
@@ -77,6 +77,8 @@ if [ "$(cat $AI/.req 2>/dev/null)" != "$AI_REQ" ]; then
     && {
       # DeepFilterNet (opsional): tanpa dependensi agar torch/numpy tidak diganti; bila gagal, worker memakai noisereduce.
       "$AI/bin/pip" install -q --no-deps deepfilternet deepfilterlib && "$AI/bin/pip" install -q loguru appdirs "packaging<24" requests sympy || true
+      # OpenVINO (opsional): gambar lokal beberapa kali lebih cepat di CPU; bila gagal, pakai PyTorch biasa.
+      "$AI/bin/pip" install -q "optimum-intel[openvino]" || true
     }
   } >>/var/log/9runner-ai.log 2>&1 && echo "$AI_REQ" > "$AI/.req" \
     || echo "  ⚠️  AI lokal belum lengkap terpasang — lihat: tail -40 /var/log/9runner-ai.log (coba lagi: 9runner update)"
@@ -134,6 +136,14 @@ fi
 # Hemat RAM: daemon Gradle mati sendiri setelah 10 menit menganggur, daemon Kotlin dibatasi.
 GPF="$DATA/cache/gradle/gradle.properties"
 grep -q '^org.gradle.daemon.idletimeout=' "$GPF" || echo 'org.gradle.daemon.idletimeout=600000' >> "$GPF"
+# Configuration cache: lewati tahap "menyusun proyek" di build berikutnya; masalah hanya jadi peringatan (tidak menggagalkan build).
+grep -q '^org.gradle.configuration-cache=' "$GPF" || printf 'org.gradle.configuration-cache=true\norg.gradle.configuration-cache.problems=warn\n' >> "$GPF"
+# Pengaman memori: zram (RAM terkompresi) supaya build + model AI bersamaan tidak membuat proses dimatikan sistem.
+if ! swapon --show 2>/dev/null | grep -q zram; then
+  apt-get -o DPkg::Lock::Timeout=900 install -y -qq zram-tools </dev/null >/dev/null 2>&1 \
+    && printf 'ALGO=zstd\nPERCENT=25\nPRIORITY=100\n' > /etc/default/zramswap \
+    && systemctl restart zramswap >/dev/null 2>&1 || echo "  ⚠️  zram tidak bisa diaktifkan (abaikan bila VPS tidak mendukung)"
+fi
 grep -q '^kotlin.daemon.jvmargs=' "$GPF" || echo 'kotlin.daemon.jvmargs=-Xmx1536m' >> "$GPF"
 # Container workspace yang tidak dipakai 30 menit dimatikan (dulu 120).
 sed -i 's/^RUNNER_IDLE_STOP_MIN=120$/RUNNER_IDLE_STOP_MIN=30/' "$ETC/env"

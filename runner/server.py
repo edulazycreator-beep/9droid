@@ -31,7 +31,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -557,7 +557,7 @@ TOOLS = [
             "url": {"type": "string"},
             "device": {"type": "string", "enum": ["mobile", "desktop"], "description": "Default mobile"},
             "full_page": {"type": "boolean", "description": "Screenshot satu halaman penuh (untuk file link)"},
-            "steps": {"type": "array", "description": "Opsional, berurutan: {click: selector} | {fill: [selector, teks]} | {press: 'Enter'} | {wait: ms} | {scroll: px} | {goto: url}",
+            "steps": {"type": "array", "description": "Opsional, berurutan: {click: selector} | {click_text: 'Masuk'} | {fill: [selector, teks]} | {select: [selector, nilai]} | {check: selector} | {hover: selector} | {press: 'Enter'} | {wait: ms} | {scroll: px} | {goto: url}. Hasil memuat daftar elemen yang bisa diklik/diisi untuk langkah berikutnya.",
                       "items": {"type": "object"}},
             "wait_ms": {"type": "integer", "description": "Tunggu setelah halaman siap (default 1200)"},
             "screenshot": {"type": "boolean", "description": "Default true"},
@@ -1341,11 +1341,12 @@ def _rel(ws: str, hp: Path) -> str:
 def tool_semantic_search(a):
     ws = ws_name(a.get("workspace"))
     sub = str(a.get("path") or ".").strip() or "."
-    root = _ai_path(ws, sub) if sub not in (".", "/work", "/work/") else ws_path(ws)
+    whole = sub in (".", "/work", "/work/")
+    root = ws_path(ws) if whole else _ai_path(ws, sub)
     query = str(a.get("query") or "").strip()
     if not query:
         raise ValueError("query wajib — jelaskan apa yang dicari dengan kalimat biasa")
-    key = re.sub(r"[^a-z0-9_-]+", "_", f"{ws}__{sub}".lower())[:120]
+    key = index_key(ws) if whole else index_key(ws, sub)
     t0 = time.time()
     res = ai_call("search", {"root": str(root), "index": str(INDEX_DIR / f"{key}.pkl"), "query": query, "top_k": a.get("top_k") or 8})
     hits = res.get("hits") or []
@@ -1430,7 +1431,7 @@ def tool_local_image(a):
     dst = ws_path(ws) / rel
     res = ai_call("txt2img", {"prompt": prompt, "output": str(dst), "model": a.get("model") or "sd-turbo",
                               "width": a.get("width"), "height": a.get("height"), "steps": a.get("steps"), "seed": a.get("seed")})
-    return {"text": (f"Gambar dibuat di VPS ({res['model']}, {res['size'][0]}×{res['size'][1]}, {res['steps']} langkah, "
+    return {"text": (f"Gambar dibuat di VPS ({res['model']} · {res.get('engine') or '-'}, {res['size'][0]}×{res['size'][1]}, {res['steps']} langkah, "
                      f"{res['seconds']} dtk, seed {res['seed']}): /work/{rel} · {file_link(ws, rel)}"),
             "chat_images": [(ws, rel, prompt[:80])]}
 
@@ -1529,6 +1530,137 @@ def tool_huggingface(a):
     raise ValueError("action: search_models, search_spaces, model_info, download, space_api, space_run")
 
 
+CHATLOG_DIR = DATA / "chatlog"
+_index_timers: dict = {}
+
+
+def index_key(ws: str, sub: str = ".") -> str:
+    return re.sub(r"[^a-z0-9_-]+", "_", f"{ws}__{sub}".lower())[:120]
+
+
+def index_soon(ws: str, root: Path = None, delay: float = 20):
+    """Perbarui indeks pencarian makna di latar (sekali setelah rentetan perubahan), supaya pencarian langsung siap."""
+    if not ai_available():
+        return
+    old = _index_timers.pop(ws, None)
+    if old:
+        old.cancel()
+
+    def go():
+        try:
+            ai_call("search", {"root": str(root or ws_path(ws)), "index": str(INDEX_DIR / f"{index_key(ws)}.pkl"), "query": ""}, timeout=1800)
+        except Exception as e:
+            print(f"Indeks latar {ws} gagal: {e}", flush=True)
+    t = threading.Timer(delay, go)
+    t.daemon = True
+    _index_timers[ws] = t
+    t.start()
+
+
+def tool_search_past_chats(a):
+    q = str(a.get("query") or "").strip()
+    if not q:
+        raise ValueError("query wajib")
+    if not CHATLOG_DIR.exists():
+        return "Belum ada riwayat chat mode VPS yang tersimpan."
+    if ai_available():
+        res = ai_call("search", {"root": str(CHATLOG_DIR), "index": str(INDEX_DIR / f"{index_key('_chatlog')}.pkl"), "query": q,
+                                 "top_k": a.get("top_k") or 6})
+        hits = res.get("hits") or []
+        return ("Potongan chat lama paling relevan (berdasarkan makna):\\n\\n" + "\\n\\n".join(
+            f"[sesi {h['path'][:-3]} · skor {h['score']}]\\n{h['snippet']}" for h in hits)) if hits else "Tidak ada chat lama yang cocok."
+    words = [w for w in re.findall(r"\w{3,}", q.lower())]
+    rows = []
+    for f in CHATLOG_DIR.glob("*.md"):
+        for block in f.read_text(errors="ignore").split("\\n## "):
+            sc = sum(block.lower().count(w) for w in words)
+            if sc:
+                rows.append((sc, f.stem, block[:900]))
+    rows.sort(key=lambda r: -r[0])
+    return "\\n\\n".join(f"[sesi {r[1]}]\\n{r[2]}" for r in rows[:6]) or "Tidak ada chat lama yang cocok."
+
+
+PAST_DEF = {"name": "search_past_chats", "description": (
+    "Cari percakapan lama (mode VPS) berdasarkan MAKNA — mis. 'waktu kita bahas login aplikasi kasir'. Pakai bila pengguna "
+    "merujuk obrolan sebelumnya yang tidak ada di konteks."),
+    "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "top_k": {"type": "integer"}}, "required": ["query"]}}
+
+
+def share_page(title: str, html: str) -> str:
+    name = "share-" + secrets.token_hex(6)
+    d = PREVIEW_DIR / name
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "index.html").write_text(html)
+    (d / ".share").write_text(json.dumps({"title": title[:200], "at": time.time()}))
+    return f"https://{name}.{SITES_DOMAIN}/" if SITES_DOMAIN else f"{public_url()}/p/{name}/"
+
+
+EVAL_FILE = DATA / "eval.json"
+EVAL_TASKS = [
+    {"id": "hitung", "prompt": "Berapa 17 × 23 + 9? Jawab angkanya saja.", "check": ("text", r"\b400\b")},
+    {"id": "file", "prompt": "Buat file hello.py yang mencetak tepat: Halo 9droid", "check": ("file", "hello.py", r"Halo 9droid")},
+    {"id": "web", "prompt": "Buat index.html sederhana berjudul Toko Kue berisi 3 produk kue dengan harga.",
+     "check": ("file", "index.html", r"(?is)<title>[^<]*Toko Kue")},
+    {"id": "perbaiki", "prompt": "Fungsi tambah di calc.py salah hasilnya. Perbaiki.", "setup": {"calc.py": "def tambah(a, b):\n    return a - b\n"},
+     "check": ("file", "calc.py", r"a\s*\+\s*b")},
+    {"id": "json", "prompt": "Buat data.json berisi array 3 kota di Indonesia, tiap item punya field nama dan provinsi.",
+     "check": ("json", "data.json", 3)},
+    {"id": "tanya", "prompt": "Buatkan aplikasi.", "check": ("ask",)},
+]
+
+
+def run_eval(data: dict):
+    state = {"status": "running", "started": time.time(), "results": []}
+    save_json(EVAL_FILE, state)
+    for t in EVAL_TASKS:
+        ws = f"_eval-{t['id']}"
+        shutil.rmtree(WS_DIR / ws, ignore_errors=True)
+        base = ws_path(ws)
+        for fn, body in (t.get("setup") or {}).items():
+            (base / fn).write_text(body)
+        res = {"id": t["id"], "prompt": t["prompt"], "ok": False}
+        t0 = time.time()
+        try:
+            run = start_chat_run(dict(data, input=t["prompt"], workspace=ws, session_id=f"eval-{t['id']}-{int(t0)}",
+                                      history=[], approval_mode="full", verify=t["id"] not in ("hitung", "tanya")))
+            run["_eval"] = True
+            while run.get("status") in ("running", "waiting_approval") and time.time() - t0 < 360:
+                time.sleep(2)
+            kind = t["check"][0]
+            if kind == "ask":
+                res["ok"] = run.get("status") == "waiting_input"
+                if run.get("status") == "waiting_input":
+                    run["_cancel"] = True
+            elif kind == "text":
+                res["ok"] = bool(re.search(t["check"][1], run.get("text") or ""))
+            elif kind == "file":
+                f = base / t["check"][1]
+                res["ok"] = f.exists() and bool(re.search(t["check"][2], f.read_text(errors="ignore")))
+            elif kind == "json":
+                f = base / t["check"][1]
+                try:
+                    arr = json.loads(f.read_text())
+                    res["ok"] = isinstance(arr, list) and len(arr) == t["check"][2] and all("nama" in x and "provinsi" in x for x in arr)
+                except Exception:
+                    res["ok"] = False
+            res["status"] = run.get("status")
+            res["steps"] = len(run.get("steps") or [])
+            res["tokens"] = (run.get("usage") or {}).get("total_tokens")
+            if not res["ok"]:
+                res["detail"] = str(run.get("error") or run.get("text") or "")[:300]
+        except Exception as e:
+            res["detail"] = str(e)[:300]
+        res["seconds"] = round(time.time() - t0)
+        state["results"].append(res)
+        save_json(EVAL_FILE, state)
+        shutil.rmtree(WS_DIR / ws, ignore_errors=True)
+    state["status"] = "done"
+    state["score"] = sum(1 for r in state["results"] if r["ok"])
+    state["total"] = len(EVAL_TASKS)
+    state["finished"] = time.time()
+    save_json(EVAL_FILE, state)
+
+
 def tool_browse(a):
     ws = ws_name(a.get("workspace"))
     url = str(a.get("url") or "").strip()
@@ -1543,6 +1675,8 @@ def tool_browse(a):
     lines = [f"Judul: {res.get('title', '')}", f"URL akhir: {res.get('final_url', url)}"]
     if res.get("steps"):
         lines.append("Langkah: " + "; ".join(res["steps"]))
+    if res.get("elements"):
+        lines.append("Elemen interaktif: " + " | ".join(res["elements"][:60]))
     if res.get("console_errors"):
         lines.append("Error console: " + " | ".join(res["console_errors"][:8]))
     images = []
@@ -2794,6 +2928,11 @@ CORE_RUNNER = ["shell", "job_status", "write_files", "read_file", "list_files", 
                "publish_preview", "browse", "transcribe", "service", "database", "schedule", "workspace",
                "semantic_search", "ocr", "image_tools", "clean_audio", "local_image", "huggingface"]
 
+VERIFY_NUDGE = ("[Pemeriksaan otomatis 9droid] Sebelum melapor selesai, VERIFIKASI hasilmu dengan bukti nyata: jalankan/build/tes "
+                "kode yang diubah, buka halaman web dengan browse bila ada, baca ulang file penting, pastikan link yang kamu berikan hidup. "
+                "Perbaiki bila ada masalah. Bila sudah terverifikasi dengan bukti sebelumnya, jangan ulangi — langsung tulis laporan akhir. "
+                "Laporan akhir: apa yang dibuat/diubah, bukti verifikasi singkat (mis. 'build sukses', 'halaman tampil'), lalu link/hasil.")
+
 VPS_CHAT_NOTE = """
 
 [Lingkungan: kamu berjalan di VPS milik pengguna (mode VPS 9droid)]
@@ -3002,6 +3141,8 @@ def exec_tool(run, agent, name, args, depth, parent_step):
             record_session_files(run, [str(args["path"])])
         elif name == "shell" and not READONLY_SHELL.match(str(args.get("command") or "")):
             run["_wrote"] = True
+        if run.get("_wrote") and name in ("write_files", "shell", "android_scaffold"):
+            index_soon(run["workspace"])
         if isinstance(out, dict):
             for im in out.get("images", [])[:2]:
                 run.setdefault("_vision", []).append(im)
@@ -3026,6 +3167,8 @@ def exec_tool(run, agent, name, args, depth, parent_step):
     if name == "generate_image":
         args["workspace"] = run["workspace"]
         return tool_generate_image(args, run)
+    if name == "search_past_chats":
+        return tool_search_past_chats(args)
     if name == "elevenlabs":
         args["workspace"] = run["workspace"]
         if args.get("action") not in ("voices", "credits"):
@@ -3121,6 +3264,8 @@ def tools_for(agent, depth, run):
     defs = [d for d in TOOLS if d["name"] in names] + [d for d in ENGINE_TOOL_DEFS if d["name"] in names]
     if "elevenlabs" in names:
         defs.append(EL_DEF)
+    if depth == 0 and CHATLOG_DIR.exists():
+        defs.append(PAST_DEF)
     if depth == 0:
         defs.append(ASK_DEF)
         if run.get("_knowledge"):
@@ -3223,10 +3368,13 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
         img_msgs = [m for m in messages if isinstance(m.get("content"), list)]
         for m in img_msgs[:-1]:
             m["content"] = "[Screenshot lama dihapus dari konteks]"
-        if msgs_size(messages) > 120_000:
+        if msgs_size(messages) > 40_000:
             for m in messages[1:-6]:
-                if m.get("role") == "tool" and len(m.get("content") or "") > 1500:
-                    m["content"] = m["content"][:1500] + "\n…[hasil lama dipangkas]"
+                c = m.get("content") if m.get("role") == "tool" else None
+                if isinstance(c, str) and len(c) > 3000 and "[hasil lama dipangkas" not in c:
+                    errs = [l for l in c.splitlines() if re.search(r"(?i)error|gagal|exception|failed|traceback|warning:", l)][:15]
+                    m["content"] = (c[:1200] + "\n…[hasil lama dipangkas — baca/jalankan ulang bila perlu detailnya]\n"
+                                    + ("Baris penting:\n" + "\n".join(errs) + "\n" if errs else "") + c[-600:])
             # Ringkas paling sering tiap 6 langkah agar tidak berulang terus.
             if msgs_size(messages) > 240_000 and it - last_summary >= 6:
                 last_summary = it
@@ -3261,6 +3409,16 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                 if depth == 0:
                     run["text"] = carry
                     persist_run(run)
+                continue
+            if (depth == 0 and run.get("_wrote") and run.get("verify", True) and not run.get("_verify_nudged")
+                    and not run.get("fast") and it < max_iter - 1):
+                run["_verify_nudged"] = True
+                messages.append({"role": "assistant", "content": content or "(selesai)"})
+                messages.append({"role": "user", "content": VERIFY_NUDGE})
+                new_step(run, "ROUTING", "🔎 Verifikasi sebelum lapor", output="Agent diminta membuktikan hasilnya (build/tes/buka halaman) sebelum melapor.",
+                         iteration=it, parent=parent_step)
+                carry = ""
+                run["text"] = ""
                 continue
             final = carry + content
             if depth == 0:
@@ -3486,6 +3644,15 @@ def chat_run_thread(run):
             run["error"] = str(e) + " — progres disimpan; ketik 'lanjutkan' untuk meneruskan."
     update_notes(run)
     _drop_unused_snapshot(run)
+    try:
+        if run.get("session_id") and run.get("status") == "done" and not run.get("_eval"):
+            CHATLOG_DIR.mkdir(parents=True, exist_ok=True)
+            with open(CHATLOG_DIR / f"{ws_name(run['session_id'])[:40]}.md", "a") as f:
+                f.write(f"\n## {time.strftime('%Y-%m-%d %H:%M')} · {run.get('title') or ''}\nPengguna: {str(run.get('input') or '')[:1500]}\n"
+                        f"9droid: {str(run.get('text') or '')[:3000]}\n")
+            index_soon("_chatlog", CHATLOG_DIR)
+    except Exception:
+        pass
     run["finished"] = time.time()
     persist_run(run)
     if time.time() - run.get("_last_poll", 0) > 8:
@@ -3528,6 +3695,7 @@ def start_chat_run(data: dict) -> dict:
         "workspace": ws_name(data.get("workspace") or "chat"), "approval_mode": data.get("approval_mode") or "auto",
         "auto_rounds": int(data.get("auto_rounds") or 0), "deep_think": bool(data.get("deep_think")),
         "fast": bool(data.get("fast")), "prefer_fast": bool(data.get("prefer_fast")),
+        "verify": data.get("verify", True) is not False,
         "_el_key": str(data.get("elevenlabs_key") or "") or None, "el_voice": data.get("elevenlabs_voice"),
         "budget_usd": float(data.get("budget_usd") or 0), "cost_usd": 0.0,
         "skills": data.get("skills") or [], "memory_enabled": data.get("memory_enabled", True),
@@ -4707,6 +4875,20 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
         return 200, voice_status()
     if path == "/api/ai" and method == "GET":
         return 200, ai_status()
+    if path == "/api/share" and method == "POST":
+        html = str(data.get("html") or "")
+        if not html.strip() or len(html) > 8_000_000:
+            raise ValueError("html kosong/terlalu besar")
+        return 200, {"url": share_page(str(data.get("title") or "9droid"), html)}
+    if path == "/api/eval" and method == "POST":
+        if load_json(EVAL_FILE, {}).get("status") == "running" and not data.get("force"):
+            return 409, {"error": "Uji kualitas sedang berjalan"}
+        if not data.get("endpoints") or not (data.get("agent") or {}).get("system"):
+            raise ValueError("endpoints & agent wajib")
+        threading.Thread(target=run_eval, args=(data,), daemon=True).start()
+        return 200, {"ok": True, "total": len(EVAL_TASKS)}
+    if path == "/api/eval" and method == "GET":
+        return 200, load_json(EVAL_FILE, {"status": "none"})
     if path == "/api/voice/test" and method == "POST":
         return tts_audio(str(data.get("text") or "Halo, ini contoh suara dari 9droid. Apakah terdengar seperti suaramu?"),
                          str(data.get("voice") or "id-ID-GadisNeural"))

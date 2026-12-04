@@ -36,6 +36,15 @@ with sync_playwright() as p:
         try:
             if "click" in s:
                 page.click(s["click"], timeout=10000)
+            elif "click_text" in s:
+                page.get_by_text(str(s["click_text"]), exact=False).first.click(timeout=10000)
+            elif "select" in s:
+                sel, val = s["select"]
+                page.select_option(sel, str(val), timeout=10000)
+            elif "check" in s:
+                page.check(s["check"], timeout=10000)
+            elif "hover" in s:
+                page.hover(s["hover"], timeout=10000)
             elif "fill" in s:
                 sel, val = s["fill"]
                 page.fill(sel, str(val), timeout=10000)
@@ -52,6 +61,16 @@ with sync_playwright() as p:
             result["steps"].append(f"gagal: {json.dumps(s, ensure_ascii=False)} → {str(e)[:200]}")
     page.wait_for_timeout(wait_ms)
     result["final_url"] = page.url
+    try:
+        # Ringkasan elemen yang bisa diklik/diisi → agent tahu selector apa yang dipakai di langkah berikutnya.
+        result["elements"] = page.evaluate("""() => Array.from(document.querySelectorAll(
+            'a,button,input,select,textarea,[role=button],[onclick]')).filter(e => e.offsetParent !== null).slice(0, 60).map(e => {
+              const t = (e.innerText || e.value || e.placeholder || e.getAttribute('aria-label') || '').trim().slice(0, 60);
+              const id = e.id ? '#' + e.id : (e.name ? e.tagName.toLowerCase() + '[name="' + e.name + '"]' : '');
+              return e.tagName.toLowerCase() + (e.type ? ':' + e.type : '') + (id ? ' ' + id : '') + (t ? ' "' + t + '"' : '');
+            })""")
+    except Exception:
+        pass
     result["title"] = page.title()
     try:
         result["text"] = page.inner_text("body")[:20000]

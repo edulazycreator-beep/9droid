@@ -176,22 +176,47 @@ def task_remove_bg(a):
 IMG_MODELS = {"sd-turbo": "stabilityai/sd-turbo", "sdxl-turbo": "stabilityai/sdxl-turbo"}
 
 
+def _ov_pipe(repo: str):
+    """SD lewat OpenVINO (lebih cepat di CPU). Diekspor sekali ke folder cache, berikutnya langsung dimuat."""
+    from optimum.intel import OVPipelineForText2Image
+    out = Path(os.environ.get("HF_HOME", "/tmp")).parent / "openvino" / repo.replace("/", "__")
+    if (out / "model_index.json").exists():
+        return OVPipelineForText2Image.from_pretrained(str(out), compile=True)
+    pipe = OVPipelineForText2Image.from_pretrained(repo, export=True, compile=False)
+    pipe.save_pretrained(str(out))
+    pipe.compile()
+    return pipe
+
+
 def task_txt2img(a):
     import torch
-    from diffusers import AutoPipelineForText2Image
     short = str(a.get("model") or "sd-turbo")
     repo = IMG_MODELS.get(short, short)
+    engine = str(a.get("engine") or "auto")
     with _heavy:
-        key = "img:" + repo
+        key = f"img:{repo}:{engine}"
         if key not in _models:
             for k in [k for k in _models if k.startswith("img:")]:
                 _models.pop(k, None)  # satu model gambar di RAM
             _threads()
+            pipe = None
+            if engine in ("auto", "openvino"):
+                try:
+                    pipe = _ov_pipe(repo)
+                    _models["_img_engine"] = "OpenVINO"
+                except Exception as e:
+                    print(f"OpenVINO tidak dipakai: {e}", flush=True)
+            if pipe is None:
+                from diffusers import AutoPipelineForText2Image
+                try:
+                    pipe = AutoPipelineForText2Image.from_pretrained(repo, torch_dtype=torch.float32, variant="fp16")
+                except Exception:
+                    pipe = AutoPipelineForText2Image.from_pretrained(repo, torch_dtype=torch.float32)
+                _models["_img_engine"] = "PyTorch"
             try:
-                pipe = AutoPipelineForText2Image.from_pretrained(repo, torch_dtype=torch.float32, variant="fp16")
+                pipe.set_progress_bar_config(disable=True)
             except Exception:
-                pipe = AutoPipelineForText2Image.from_pretrained(repo, torch_dtype=torch.float32)
-            pipe.set_progress_bar_config(disable=True)
+                pass
             _models[key] = pipe
         pipe = _models[key]
         default = 512
@@ -201,11 +226,17 @@ def task_txt2img(a):
         steps = max(1, min(8, int(a.get("steps") or (2 if "sdxl" in repo else 4))))
         seed = int(a.get("seed") or int(time.time()) % 2**31)
         t0 = time.time()
-        img = pipe(prompt=str(a["prompt"])[:600], num_inference_steps=steps, guidance_scale=0.0, width=w, height=h,
-                   generator=torch.Generator("cpu").manual_seed(seed)).images[0]
+        kw = dict(prompt=str(a["prompt"])[:600], num_inference_steps=steps, guidance_scale=0.0, width=w, height=h)
+        try:
+            img = pipe(**kw, generator=torch.Generator("cpu").manual_seed(seed)).images[0]
+        except TypeError:
+            import numpy as np
+            np.random.seed(seed)
+            img = pipe(**kw).images[0]
         Path(a["output"]).parent.mkdir(parents=True, exist_ok=True)
         img.save(a["output"], "PNG")
-    return {"output": a["output"], "model": repo, "seconds": round(time.time() - t0, 1), "seed": seed, "size": [w, h], "steps": steps}
+    return {"output": a["output"], "model": repo, "seconds": round(time.time() - t0, 1), "seed": seed, "size": [w, h], "steps": steps,
+            "engine": _models.get("_img_engine")}
 
 
 # --------------------------------------------------------------------------- suara
