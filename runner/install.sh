@@ -54,13 +54,32 @@ for p in edge-tts soundfile soxr onnxruntime faster-whisper; do
     || pip3 install -q --break-system-packages --ignore-installed "$p" >>/var/log/9runner-voice.log 2>&1 \
     || echo "  ⚠️  Gagal memasang $p — lihat: tail -40 /var/log/9runner-voice.log"
 done
+# AI lokal (CPU): venv terpisah supaya Python sistem tetap bersih. Sekali pasang ±3–6 menit; update berikutnya dilewati.
+say "Memasang AI lokal (OCR, hapus latar, pembersih rekaman, pencarian makna, gambar gratis)…"
+apt-get install -y -qq python3-venv tesseract-ocr tesseract-ocr-ind tesseract-ocr-eng poppler-utils ffmpeg </dev/null >/dev/null 2>&1 \
+  || echo "  ⚠️  Sebagian paket OCR/ffmpeg gagal dipasang"
+AI=/opt/9runner-ai; AI_REQ="2"
+if [ "$(cat $AI/.req 2>/dev/null)" != "$AI_REQ" ]; then
+  {
+    { [ -x "$AI/bin/python" ] || python3 -m venv "$AI"; } \
+    && "$AI/bin/pip" install -q --upgrade pip \
+    && "$AI/bin/pip" install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu \
+    && "$AI/bin/pip" install -q diffusers transformers accelerate safetensors sentence-transformers huggingface_hub \
+         "rembg[cpu]" noisereduce soundfile soxr gradio_client pillow numpy \
+    && {
+      # DeepFilterNet (opsional): tanpa dependensi agar torch tidak diganti; bila gagal, worker memakai noisereduce.
+      "$AI/bin/pip" install -q --no-deps deepfilternet deepfilterlib && "$AI/bin/pip" install -q loguru appdirs packaging requests || true
+    }
+  } >>/var/log/9runner-ai.log 2>&1 && echo "$AI_REQ" > "$AI/.req" \
+    || echo "  ⚠️  AI lokal belum lengkap terpasang — lihat: tail -40 /var/log/9runner-ai.log (coba lagi: 9runner update)"
+fi
 command -v docker >/dev/null || apt-get install -y -qq docker.io </dev/null >/dev/null
 systemctl enable --now docker >/dev/null 2>&1 || true
 
 say "Menyiapkan folder…"
 mkdir -p "$APP/bin" "$APP/web" "$ETC" "$DATA"/{ws,jobs,preview,keys,uploads,tasks,db} "$DATA"/cache/{gradle,android,npm,pip,whisper}
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo /nonexistent)"
-for f in server.py Dockerfile bin/browse.py bin/transcribe.py bin/openvoice_onnx.py web/index.html; do
+for f in server.py Dockerfile bin/browse.py bin/transcribe.py bin/openvoice_onnx.py bin/ai_worker.py web/index.html; do
   if [ -f "$SRC_DIR/install.sh" ] && [ -f "$SRC_DIR/$f" ]; then cp "$SRC_DIR/$f" "$APP/$f"; else curl -fsSL "$RAW/$f" -o "$APP/$f"; fi
 done
 chmod +x "$APP"/bin/*.py

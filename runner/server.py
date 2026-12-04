@@ -13,6 +13,7 @@ Tanpa dependensi selain Python 3 standar. Konfigurasi lewat environment
 """
 import base64
 import hashlib
+import fnmatch
 import tempfile
 import hmac
 import json
@@ -30,7 +31,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.6.3"
+VERSION = "1.7.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -468,6 +469,78 @@ TOOLS = [
                      "folder ini sebelumnya, atau nama workspace. Nama berbeda diabaikan kecuali new_site=true."},
             "new_site": {"type": "boolean", "description": "true HANYA bila pengguna meminta alamat/domain baru"},
         }, "required": ["path"]},
+    },
+    {
+        "name": "semantic_search",
+        "description": ("Cari kode/dokumen di workspace berdasarkan MAKNA (bukan kata persis), mis. 'bagian yang mengatur login' "
+                        "atau 'tempat harga dihitung'. Pertama kali mengindeks folder (bisa beberapa menit untuk proyek besar), "
+                        "berikutnya cepat. Lalu baca file lengkapnya dengan read_file."),
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP,
+            "query": {"type": "string", "description": "Apa yang dicari, kalimat biasa (Indonesia/Inggris)"},
+            "path": {"type": "string", "description": "Subfolder (default seluruh /work)"},
+            "top_k": {"type": "integer", "description": "Jumlah hasil (default 8)"},
+        }, "required": ["query"]},
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "ocr",
+        "description": "Baca teks dari gambar/screenshot/foto dokumen/PDF hasil scan (Tesseract, Indonesia+Inggris). Teks disimpan juga ke <nama>.ocr.txt.",
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP,
+            "path": {"type": "string", "description": "File gambar/PDF di /work atau /uploads"},
+            "lang": {"type": "string", "description": "Bahasa Tesseract, default ind+eng"},
+            "max_pages": {"type": "integer", "description": "Batas halaman PDF (default 10, maks 30)"},
+        }, "required": ["path"]},
+        "annotations": {"readOnlyHint": True},
+    },
+    {
+        "name": "image_tools",
+        "description": "Olah gambar dengan AI lokal di VPS. action=remove_bg: hapus latar → PNG transparan (ikon, foto produk, aset Play Store). Hasil tampil di chat.",
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP,
+            "action": {"type": "string", "enum": ["remove_bg"]},
+            "path": {"type": "string", "description": "Gambar sumber di /work atau /uploads"},
+            "output": {"type": "string", "description": "Path hasil (default <nama>-nobg.png)"},
+        }, "required": ["path"]},
+    },
+    {
+        "name": "clean_audio",
+        "description": "Bersihkan rekaman dari bising/gema (DeepFilterNet; cadangan noisereduce) → WAV bersih. Cocok sebelum transkripsi atau kloning suara.",
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP,
+            "path": {"type": "string", "description": "File audio/video di /work atau /uploads"},
+            "output": {"type": "string", "description": "Path hasil (default <nama>-bersih.wav)"},
+        }, "required": ["path"]},
+    },
+    {
+        "name": "local_image",
+        "description": ("Buat gambar GRATIS dengan model open-source di VPS (CPU). model=sd-turbo (cepat, 512px) atau sdxl-turbo "
+                        "(lebih bagus, lebih lambat). Prompt bahasa Inggris memberi hasil terbaik. Hasil tampil di chat."),
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP,
+            "prompt": {"type": "string"},
+            "model": {"type": "string", "enum": ["sd-turbo", "sdxl-turbo"]},
+            "width": {"type": "integer"}, "height": {"type": "integer"},
+            "steps": {"type": "integer", "description": "1–8 (default 4 untuk sd-turbo, 2 untuk sdxl-turbo)"},
+            "seed": {"type": "integer"},
+        }, "required": ["prompt"]},
+    },
+    {
+        "name": "huggingface",
+        "description": ("Hugging Face: search_models (query, task mis. text-to-speech/image-segmentation), search_spaces, "
+                        "model_info (lisensi, ukuran, bahasa, apakah muat di VPS ini), download (hanya bobot & konfigurasi, tanpa "
+                        "kode; batasi dengan patterns), space_api (lihat cara memanggil Space), space_run (jalankan Space publik: "
+                        "args = daftar nilai; file ditulis {\"file\": \"/work/x.png\"}). Hasil file Space tampil di chat."),
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP,
+            "action": {"type": "string", "enum": ["search_models", "search_spaces", "model_info", "download", "space_api", "space_run"]},
+            "query": {"type": "string"}, "task": {"type": "string"}, "limit": {"type": "integer"},
+            "repo": {"type": "string", "description": "pemilik/nama model atau Space"},
+            "patterns": {"type": "array", "items": {"type": "string"}},
+            "api_name": {"type": "string"},
+            "args": {"type": "array", "items": {}},
+        }, "required": ["action"]},
     },
     {
         "name": "runner_info",
@@ -1185,6 +1258,269 @@ def host_path(ws: str, container_path: str) -> Path:
         return UPLOAD_DIR / container_path[len("/uploads/"):]
     rel = container_path[len("/work/"):] if container_path.startswith("/work/") else container_path
     return ws_path(ws) / rel
+
+
+# ---------------------------------------------------------------------------
+# AI lokal (CPU) lewat worker terpisah di venv /opt/9runner-ai: pencarian makna, OCR, hapus latar, pembersih
+# rekaman, pembuat gambar gratis (SD-Turbo), dan Hugging Face.
+# ---------------------------------------------------------------------------
+AI_VENV = Path(os.environ.get("RUNNER_AI_VENV", "/opt/9runner-ai"))
+AI_PY = AI_VENV / "bin" / "python"
+AI_PORT = int(os.environ.get("RUNNER_AI_PORT", "8792"))
+AI_MODELS = DATA / "models"
+INDEX_DIR = DATA / "index"
+_ai_lock = threading.Lock()
+_ai_proc = None
+
+
+def ai_available() -> bool:
+    return AI_PY.exists() and (APP_DIR / "bin" / "ai_worker.py").exists()
+
+
+def _ai_health(timeout=2):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{AI_PORT}/health", timeout=timeout) as r:
+            return json.loads(r.read().decode())
+    except Exception:
+        return None
+
+
+def _ai_ensure():
+    global _ai_proc
+    with _ai_lock:
+        if _ai_health():
+            return
+        if not ai_available():
+            raise RuntimeError("Fitur AI lokal belum terpasang di VPS — jalankan: 9runner update")
+        env = dict(os.environ, HF_HOME=str(AI_MODELS / "hf"), U2NET_HOME=str(AI_MODELS / "rembg"),
+                   HF_HUB_DISABLE_TELEMETRY="1", TOKENIZERS_PARALLELISM="false", PYTHONUNBUFFERED="1")
+        env["XDG_CACHE_HOME"] = str(AI_MODELS / "cache")
+        (DATA / "logs").mkdir(parents=True, exist_ok=True)
+        log = open(DATA / "logs" / "ai-worker.log", "ab")
+        _ai_proc = subprocess.Popen([str(AI_PY), str(APP_DIR / "bin" / "ai_worker.py"), "--port", str(AI_PORT)],
+                                    stdout=log, stderr=log, env=env, start_new_session=True)
+        for _ in range(120):
+            time.sleep(0.5)
+            if _ai_health():
+                return
+            if _ai_proc.poll() is not None:
+                break
+        raise RuntimeError(f"Worker AI gagal menyala — lihat {DATA}/logs/ai-worker.log")
+
+
+def ai_call(task: str, args: dict, timeout: int = 1800) -> dict:
+    _ai_ensure()
+    req = urllib.request.Request(f"http://127.0.0.1:{AI_PORT}/run", data=json.dumps({"task": task, "args": args}).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        res = json.loads(r.read().decode())
+    if res.get("error"):
+        raise RuntimeError(res["error"])
+    return res
+
+
+def ai_status() -> dict:
+    h = _ai_health() if ai_available() else None
+    return {"installed": ai_available(), "running": bool(h), "features": (h or {}).get("features"),
+            "loaded": (h or {}).get("loaded"), "ocr": bool(shutil.which("tesseract"))}
+
+
+def _ai_path(ws: str, p: str) -> Path:
+    p = str(p or "").strip()
+    if not p:
+        raise ValueError("path wajib")
+    if p.startswith("/uploads/"):
+        return safe_join(UPLOAD_DIR, p[len("/uploads/"):])
+    return safe_join(ws_path(ws), p[len("/work/"):] if p.startswith("/work/") else p.lstrip("/"))
+
+
+def _rel(ws: str, hp: Path) -> str:
+    return str(hp.relative_to(ws_path(ws)))
+
+
+def tool_semantic_search(a):
+    ws = ws_name(a.get("workspace"))
+    sub = str(a.get("path") or ".").strip() or "."
+    root = _ai_path(ws, sub) if sub not in (".", "/work", "/work/") else ws_path(ws)
+    query = str(a.get("query") or "").strip()
+    if not query:
+        raise ValueError("query wajib — jelaskan apa yang dicari dengan kalimat biasa")
+    key = re.sub(r"[^a-z0-9_-]+", "_", f"{ws}__{sub}".lower())[:120]
+    t0 = time.time()
+    res = ai_call("search", {"root": str(root), "index": str(INDEX_DIR / f"{key}.pkl"), "query": query, "top_k": a.get("top_k") or 8})
+    hits = res.get("hits") or []
+    head = (f"{len(hits)} bagian paling relevan dari {res.get('indexed_files')} file"
+            + (f" ({res.get('new_files')} file baru diindeks, {time.time() - t0:.0f} dtk)" if res.get("new_files") else "") + ":")
+    body = "\n\n".join(f"/work/{(sub.strip('/') + '/') if sub not in ('.', '') else ''}{h['path']}:{h['start']}-{h['end']} "
+                       f"(skor {h['score']})\n{h['snippet']}" for h in hits)
+    return head + "\n\n" + (body or "Tidak ada yang cocok.") + "\n\nBaca file lengkapnya dengan read_file bila perlu."
+
+
+def tool_ocr(a):
+    ws = ws_name(a.get("workspace"))
+    src = _ai_path(ws, a.get("path"))
+    if not src.is_file():
+        raise ValueError(f"File tidak ada: {a.get('path')}")
+    exe = shutil.which("tesseract")
+    if not exe:
+        raise RuntimeError("Tesseract belum terpasang di VPS — jalankan: 9runner update")
+    lang = re.sub(r"[^a-z+_]", "", str(a.get("lang") or "ind+eng"))
+    pages = [src]
+    tmpdir = None
+    if src.suffix.lower() == ".pdf":
+        tmpdir = Path(tempfile.mkdtemp(prefix="ocr-"))
+        last = str(min(30, int(a.get("max_pages") or 10)))
+        subprocess.run(["pdftoppm", "-r", "200", "-png", "-l", last, str(src), str(tmpdir / "p")], check=True, timeout=600)
+        pages = sorted(tmpdir.glob("p*.png"))
+    out = []
+    try:
+        for i, pg in enumerate(pages, 1):
+            r = subprocess.run([exe, str(pg), "stdout", "-l", lang, "--psm", str(int(a.get("psm") or 3))],
+                               capture_output=True, text=True, timeout=300)
+            text = r.stdout.strip()
+            out.append(f"--- halaman {i} ---\n{text}" if len(pages) > 1 else text)
+    finally:
+        if tmpdir:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+    text = "\n\n".join(out).strip()
+    if a.get("save", True) and text:
+        dst = src.with_suffix(".ocr.txt") if str(src).startswith(str(ws_path(ws))) else ws_path(ws) / f"{src.stem}.ocr.txt"
+        dst.write_text(text)
+        note = f"\n\n(Teks lengkap disimpan di /work/{_rel(ws, dst)})"
+    else:
+        note = ""
+    return (text[:20000] or "(Tidak ada teks terbaca — coba gambar yang lebih tajam/lebih besar.)") + note
+
+
+def tool_image_tools(a):
+    ws = ws_name(a.get("workspace"))
+    action = str(a.get("action") or "remove_bg")
+    if action != "remove_bg":
+        raise ValueError("action yang tersedia: remove_bg")
+    src = _ai_path(ws, a.get("path"))
+    if not src.is_file():
+        raise ValueError(f"File tidak ada: {a.get('path')}")
+    dst = _ai_path(ws, a["output"]) if a.get("output") else (src.with_name(src.stem + "-nobg.png")
+                                                              if str(src).startswith(str(ws_path(ws))) else ws_path(ws) / f"{src.stem}-nobg.png")
+    res = ai_call("remove_bg", {"input": str(src), "output": str(dst), "model": a.get("model")})
+    rel = _rel(ws, dst)
+    return {"text": f"Latar dihapus ({res.get('model')}, {res['size'][0]}×{res['size'][1]} PNG transparan): /work/{rel} · {file_link(ws, rel)}",
+            "chat_images": [(ws, rel, "tanpa latar")]}
+
+
+def tool_clean_audio(a):
+    ws = ws_name(a.get("workspace"))
+    src = _ai_path(ws, a.get("path"))
+    if not src.is_file():
+        raise ValueError(f"File tidak ada: {a.get('path')}")
+    dst = _ai_path(ws, a["output"]) if a.get("output") else (src.with_name(src.stem + "-bersih.wav")
+                                                              if str(src).startswith(str(ws_path(ws))) else ws_path(ws) / f"{src.stem}-bersih.wav")
+    res = ai_call("denoise", {"input": str(src), "output": str(dst)})
+    rel = _rel(ws, dst)
+    return {"text": f"Rekaman dibersihkan ({res.get('engine')}, {res.get('seconds')} dtk): /work/{rel} · {file_link(ws, rel)}",
+            "chat_audio": [(ws, rel, dst.name)]}
+
+
+def tool_local_image(a):
+    ws = ws_name(a.get("workspace") or "gambar")
+    prompt = str(a.get("prompt") or "").strip()
+    if not prompt:
+        raise ValueError("prompt wajib (bahasa Inggris memberi hasil terbaik)")
+    rel = f"_images/{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}.png"
+    dst = ws_path(ws) / rel
+    res = ai_call("txt2img", {"prompt": prompt, "output": str(dst), "model": a.get("model") or "sd-turbo",
+                              "width": a.get("width"), "height": a.get("height"), "steps": a.get("steps"), "seed": a.get("seed")})
+    return {"text": (f"Gambar dibuat di VPS ({res['model']}, {res['size'][0]}×{res['size'][1]}, {res['steps']} langkah, "
+                     f"{res['seconds']} dtk, seed {res['seed']}): /work/{rel} · {file_link(ws, rel)}"),
+            "chat_images": [(ws, rel, prompt[:80])]}
+
+
+HF_API = "https://huggingface.co/api"
+
+
+def _hf_get(path: str):
+    headers = {"User-Agent": "9droid-runner"}
+    if os.environ.get("HF_TOKEN"):
+        headers["Authorization"] = "Bearer " + os.environ["HF_TOKEN"]
+    with urllib.request.urlopen(urllib.request.Request(HF_API + path, headers=headers), timeout=30) as r:
+        return json.loads(r.read().decode())
+
+
+def _fmt_bytes(n: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024:
+            return f"{n:.0f} {unit}"
+        n /= 1024
+    return f"{n:.1f} TB"
+
+
+def tool_huggingface(a):
+    action = str(a.get("action") or "search_models")
+    ws = ws_name(a.get("workspace") or "hf")
+    q = urllib.parse.quote(str(a.get("query") or ""))
+    lim = max(1, min(20, int(a.get("limit") or 8)))
+    if action == "search_models":
+        f = f"&pipeline_tag={urllib.parse.quote(str(a['task']))}" if a.get("task") else ""
+        rows = _hf_get(f"/models?search={q}{f}&sort=downloads&direction=-1&limit={lim}")
+        return "Model (urut unduhan):\n" + "\n".join(
+            f"- {m['id']} · {m.get('pipeline_tag') or '-'} · {m.get('downloads', 0):,} unduhan · {m.get('likes', 0)} suka"
+            for m in rows) if rows else "Tidak ada model yang cocok."
+    if action == "search_spaces":
+        rows = _hf_get(f"/spaces?search={q}&sort=likes&direction=-1&limit={lim}&full=true")
+        return "Space (urut suka):\n" + "\n".join(
+            f"- {s['id']} · {s.get('sdk') or '-'} · {s.get('likes', 0)} suka" + (" · berjalan" if (s.get("runtime") or {}).get("stage") == "RUNNING" else "")
+            for s in rows) if rows else "Tidak ada Space yang cocok."
+    repo = str(a.get("repo") or a.get("space") or "").strip()
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        raise ValueError("repo/space harus berbentuk pemilik/nama, mis. intfloat/multilingual-e5-small")
+    if action == "model_info":
+        m = _hf_get(f"/models/{repo}?blobs=true")
+        files = [x for x in m.get("siblings") or [] if x.get("size")]
+        weights = [x for x in files if re.search(r"\.(safetensors|bin|onnx|gguf|pt|ckpt)$", x["rfilename"])]
+        total = sum(x["size"] for x in weights)
+        gguf = sorted((x for x in weights if x["rfilename"].endswith(".gguf")), key=lambda x: x["size"])
+        need = gguf[0]["size"] if gguf else total
+        params = (m.get("safetensors") or {}).get("total")
+        card = m.get("cardData") or {}
+        langs = card.get("language") or []
+        mem_gb = round((meminfo().get("MemTotal") or 0) / 1024**3)
+        fit = ("muat & cepat" if need < 2e9 else "muat, agak lambat di CPU" if need < 8e9 else
+               "muat tapi lambat (tanpa GPU)" if need < (mem_gb or 31) * 0.6e9 else "terlalu besar untuk VPS ini")
+        return "\n".join([
+            f"{repo}", f"Tugas: {m.get('pipeline_tag') or '-'} · library: {m.get('library_name') or '-'}",
+            f"Lisensi: {card.get('license') or '-'} · unduhan: {m.get('downloads', 0):,} · suka: {m.get('likes', 0)}",
+            f"Parameter: {params:,}" if params else "Parameter: -",
+            f"Bobot: {_fmt_bytes(total)}" + (f" (GGUF terkecil {gguf[0]['rfilename']}: {_fmt_bytes(gguf[0]['size'])})" if gguf else ""),
+            f"Bahasa: {', '.join(langs[:15]) if isinstance(langs, list) else langs}",
+            f"Perkiraan di VPS ini (CPU, RAM {mem_gb or '?'} GB, tanpa GPU): {fit}",
+            "Gated (perlu setuju lisensi/token HF): ya" if m.get("gated") else "",
+        ]).strip()
+    if action == "download":
+        m = _hf_get(f"/models/{repo}?blobs=true")
+        pats = a.get("patterns") if isinstance(a.get("patterns"), list) else None
+        size = sum(x.get("size") or 0 for x in m.get("siblings") or []
+                   if not pats or any(fnmatch.fnmatch(x["rfilename"], p) for p in pats))
+        if size > 15e9:
+            raise ValueError(f"Terlalu besar ({_fmt_bytes(size)}). Batasi dengan patterns, mis. ['*Q4_K_M*.gguf'].")
+        res = ai_call("hf_download", {"repo": repo, "dest": str(AI_MODELS / "hf-local" / repo.replace("/", "__")), "patterns": pats})
+        return f"Diunduh {_fmt_bytes(res['bytes'])} (hanya bobot & konfigurasi, tanpa kode) ke {res['path']}"
+    if action == "space_api":
+        api = ai_call("space_api", {"space": repo}, timeout=120)["api"]
+        return "API Space " + repo + ":\n" + json.dumps(api, ensure_ascii=False)[:6000]
+    if action == "space_run":
+        args = a.get("args") if isinstance(a.get("args"), list) else []
+        conv = [{"file": str(_ai_path(ws, x["file"]))} if isinstance(x, dict) and set(x) == {"file"} else x for x in args]
+        out_dir = ws_path(ws) / "_hf"
+        res = ai_call("space_run", {"space": repo, "api_name": a.get("api_name") or "/predict", "args": conv, "outdir": str(out_dir)}, timeout=900)
+        files = [_rel(ws, Path(f)) for f in res.get("files") or []]
+        imgs = [(ws, f, repo) for f in files if re.search(r"\.(png|jpe?g|webp|gif)$", f, re.I)]
+        auds = [(ws, f, Path(f).name) for f in files if re.search(r"\.(wav|mp3|ogg|flac|m4a)$", f, re.I)]
+        txt = json.dumps(res.get("result"), ensure_ascii=False)[:4000]
+        for ws_, f in [(ws, f) for f in files]:
+            txt = txt.replace(str(ws_path(ws_) / f), f"/work/{f}")
+        return {"text": f"Hasil Space {repo}: {txt}" + "".join(f"\n· /work/{f} · {file_link(ws, f)}" for f in files),
+                "chat_images": imgs, "chat_audio": auds}
+    raise ValueError("action: search_models, search_spaces, model_info, download, space_api, space_run")
 
 
 def tool_browse(a):
@@ -2270,8 +2606,14 @@ def tool_android_scaffold(a):
 
 def tool_generate_image(a, run=None):
     eps = (run or {}).get("image_endpoints") or load_json(AGENT_CFG, {}).get("image_endpoints") or []
-    if not eps:
-        raise ValueError("Tidak ada model gambar di router 9droid.")
+    if not eps or a.get("engine") == "local":
+        if not ai_available():
+            raise ValueError("Tidak ada model gambar di router 9droid (dan AI lokal VPS belum terpasang — 9runner update).")
+        out = tool_local_image(a)
+        if run is not None:
+            for w, rel, label in out["chat_images"]:
+                run.setdefault("images", []).append({"ws": w, "path": rel, "prompt": label})
+        return out["text"]
     prompt = str(a.get("prompt") or "").strip()
     size = str(a.get("size") or "1024x1024")
     last = ""
@@ -2443,7 +2785,8 @@ DELEGATE_DEF = {"name": "delegate_to_agent", "description": "Serahkan sub-tugas 
                 "inputSchema": {"type": "object", "properties": {"agent": {"type": "string"}, "task": {"type": "string"}},
                                 "required": ["agent", "task"]}}
 CORE_RUNNER = ["shell", "job_status", "write_files", "read_file", "list_files", "file_link", "build_android",
-               "publish_preview", "browse", "transcribe", "service", "database", "schedule", "workspace"]
+               "publish_preview", "browse", "transcribe", "service", "database", "schedule", "workspace",
+               "semantic_search", "ocr", "image_tools", "clean_audio", "local_image", "huggingface"]
 
 VPS_CHAT_NOTE = """
 
@@ -2472,6 +2815,12 @@ def risk_of(name: str, args: dict) -> str:
         return "write" if args.get("action") in ("import", "restore") else "none"
     if name == "elevenlabs":
         return "none" if args.get("action") in ("voices", "credits") else "write"  # memakai kredit
+    if name in ("semantic_search", "ocr"):
+        return "none"
+    if name == "huggingface":
+        return "write" if args.get("action") in ("download", "space_run") else "none"
+    if name in ("image_tools", "clean_audio", "local_image"):
+        return "write"
     if name in ("write_files", "build_android", "publish_preview", "service", "database", "schedule", "android_scaffold",
                 "generate_image", "http_request"):
         if name == "http_request" and str(args.get("method") or "GET").upper() == "GET":
@@ -2650,6 +2999,12 @@ def exec_tool(run, agent, name, args, depth, parent_step):
         if isinstance(out, dict):
             for im in out.get("images", [])[:2]:
                 run.setdefault("_vision", []).append(im)
+            for w, rel, label in out.get("chat_images", []):
+                run.setdefault("images", []).append({"ws": w, "path": rel, "prompt": label})
+            for w, rel, label in out.get("chat_audio", []):
+                run.setdefault("audio", []).append({"ws": w, "path": rel, "name": label})
+            if out.get("chat_images") or out.get("chat_audio"):
+                run["_wrote"] = True
             out = out.get("text", "")
         return out
     simple = {"web_search": lambda a: _web_cached("s", a, tool_web_search), "web_fetch": lambda a: _web_cached("f", a, tool_web_fetch), "http_request": tool_http_request,
@@ -2747,8 +3102,12 @@ def delegate(run, agent, a, depth, parent_step):
 def tools_for(agent, depth, run):
     names = set(CORE_RUNNER) | {"web_search", "web_fetch", "http_request", "calculator", "run_javascript",
                                  "android_scaffold", "update_todos", "canvas"}
-    if run.get("image_endpoints"):
+    if run.get("image_endpoints") or ai_available():
         names.add("generate_image")
+    if not ai_available():
+        names -= {"semantic_search", "image_tools", "clean_audio", "local_image"}
+    if not shutil.which("tesseract"):
+        names.discard("ocr")
     if run.get("_el_key"):
         names.add("elevenlabs")
     if depth == 0:
@@ -3662,6 +4021,17 @@ def save_voice_profile(label: str, raw: bytes, base: str) -> dict:
     wav = wav[: int(sr * 90)]
     VOICES_DIR.mkdir(parents=True, exist_ok=True)
     sf.write(VOICES_DIR / f"{name}.wav", wav, sr)
+    if ai_available():
+        # Bersihkan bising sebelum diambil "sidik suara"-nya → hasil kloning lebih jernih.
+        try:
+            raw_p = VOICES_DIR / f"{name}.raw.wav"
+            (VOICES_DIR / f"{name}.wav").rename(raw_p)
+            ai_call("denoise", {"input": str(raw_p), "output": str(VOICES_DIR / f"{name}.wav")}, timeout=300)
+            raw_p.unlink(missing_ok=True)
+        except Exception as e:
+            print(f"Pembersih rekaman gagal, pakai rekaman asli: {e}", flush=True)
+            if not (VOICES_DIR / f"{name}.wav").exists() and (VOICES_DIR / f"{name}.raw.wav").exists():
+                (VOICES_DIR / f"{name}.raw.wav").rename(VOICES_DIR / f"{name}.wav")
     if not re.fullmatch(r"[A-Za-z]{2}-[A-Za-z]{2}-[A-Za-z]+Neural", base or ""):
         base = "id-ID-ArdiNeural"
     save_json(VOICES_DIR / f"{name}.json", {"label": label or name, "base": base, "seconds": round(min(secs, 90), 1), "created": time.time()})
@@ -3976,6 +4346,8 @@ HANDLERS = {
     "build_android": tool_build_android, "publish_preview": tool_publish_preview, "runner_info": tool_runner_info,
     "browse": tool_browse, "transcribe": tool_transcribe, "service": tool_service, "database": tool_database,
     "schedule": tool_schedule, "workspace": tool_workspace,
+    "semantic_search": tool_semantic_search, "ocr": tool_ocr, "image_tools": tool_image_tools, "clean_audio": tool_clean_audio,
+    "local_image": tool_local_image, "huggingface": tool_huggingface,
 }
 
 # ---------------------------------------------------------------------------
@@ -4327,6 +4699,8 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
         return (503 if r.get("loading") else 501 if "error" in r else 200), r
     if path == "/api/voice" and method == "GET":
         return 200, voice_status()
+    if path == "/api/ai" and method == "GET":
+        return 200, ai_status()
     if path == "/api/voice/test" and method == "POST":
         return tts_audio(str(data.get("text") or "Halo, ini contoh suara dari 9droid. Apakah terdengar seperti suaramu?"),
                          str(data.get("voice") or "id-ID-GadisNeural"))
@@ -4743,6 +5117,7 @@ def main():
         threading.Thread(target=watchdog_loop, daemon=True).start()
         threading.Thread(target=backup_loop, daemon=True).start()
         threading.Thread(target=weekly_loop, daemon=True).start()
+        subprocess.run(["pkill", "-f", "bin/ai_worker.py"], capture_output=True)  # worker versi lama
         threading.Thread(target=warm_voice, daemon=True).start()
         threading.Thread(target=warm_gradle, daemon=True).start()
     threading.Thread(target=scheduler_loop, daemon=True).start()

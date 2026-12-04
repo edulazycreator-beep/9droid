@@ -72,3 +72,37 @@ jobs:
           LINK=$(echo "$OUT" | grep -o 'http[^ ]*\.apk' | head -1 | sed 's#https://[^/]*#http://127.0.0.1:8787#')
           curl -sf -o app.apk "$LINK" && ls -la app.apk
           docker run --rm -v "$PWD:/x" 9runner-ws apksigner verify --print-certs /x/app.apk | head -3
+      - name: AI lokal (OCR, pencarian makna, pembersih rekaman, hapus latar, gambar gratis, Hugging Face)
+        run: |
+          TOKEN=$(sudo sed -n 's/^RUNNER_TOKEN=//p' /etc/9runner/env)
+          fail() { echo "::error::$1"; sudo tail -60 /srv/9runner/logs/ai-worker.log; sudo tail -40 /var/log/9runner-ai.log; exit 1; }
+          call() {
+            curl -sf -m 1500 -X POST http://127.0.0.1:8787/mcp -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+              -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}" \
+              | python3 -c "import json,sys;r=json.load(sys.stdin)['result'];t=r['content'][0]['text'];print(t);sys.exit(1 if r['isError'] else 0)"
+          }
+          curl -sf http://127.0.0.1:8787/api/ai -H "Authorization: Bearer $TOKEN"; echo
+          W=/srv/9runner/ws/ai; sudo mkdir -p $W
+          sudo /opt/9runner-ai/bin/python - <<'PY'
+          import numpy as np, soundfile as sf
+          from PIL import Image, ImageDraw, ImageFont
+          try: f = ImageFont.truetype("DejaVuSans-Bold.ttf", 64)
+          except Exception: f = ImageFont.load_default(size=64)
+          im = Image.new("RGB", (900, 220), "white"); ImageDraw.Draw(im).text((40, 60), "HALO 9DROID", fill="black", font=f); im.save("/srv/9runner/ws/ai/teks.png")
+          im = Image.new("RGB", (400, 400), (240, 240, 240)); ImageDraw.Draw(im).ellipse((100, 100, 300, 300), fill=(220, 30, 30)); im.save("/srv/9runner/ws/ai/bola.png")
+          sr = 16000; t = np.arange(sr * 4) / sr
+          sf.write("/srv/9runner/ws/ai/bising.wav", (0.3 * np.sin(2 * np.pi * 220 * t) + 0.08 * np.random.randn(len(t))).astype("float32"), sr)
+          PY
+          call ocr '{"workspace":"ai","path":"teks.png"}' | tee /tmp/ocr.txt || fail "ocr"
+          grep -qi "halo" /tmp/ocr.txt || fail "OCR tidak membaca HALO"
+          call write_files '{"workspace":"ai","files":[{"path":"app/Login.kt","content":"fun masuk(email: String, sandi: String): Boolean {\n  return auth.signIn(email, sandi)\n}"},{"path":"app/Keranjang.kt","content":"fun totalBelanja(items: List<Item>): Long {\n  return items.sumOf { it.harga * it.jumlah }\n}"}]}'
+          call semantic_search '{"workspace":"ai","query":"tempat menghitung total harga belanjaan"}' | tee /tmp/ss.txt || fail "semantic_search"
+          sed -n 3p /tmp/ss.txt | grep -q Keranjang || fail "pencarian makna salah urutan"
+          call clean_audio '{"workspace":"ai","path":"bising.wav"}' || fail "clean_audio"
+          sudo test -f $W/bising-bersih.wav || fail "hasil clean_audio tidak ada"
+          call image_tools '{"workspace":"ai","action":"remove_bg","path":"bola.png"}' || fail "remove_bg"
+          sudo /opt/9runner-ai/bin/python -c "from PIL import Image; im=Image.open('$W/bola-nobg.png'); print(im.mode, im.getpixel((5,5)), im.getpixel((200,200))); assert im.mode=='RGBA' and im.getpixel((5,5))[3] < 40 and im.getpixel((200,200))[3] > 200" || fail "latar tidak terhapus"
+          call local_image '{"workspace":"ai","prompt":"a red apple on a wooden table, photo","width":256,"height":256,"steps":1,"seed":1}' || fail "local_image"
+          call huggingface '{"action":"search_models","query":"whisper","limit":3}' || fail "hf search"
+          call huggingface '{"action":"model_info","repo":"intfloat/multilingual-e5-small"}' || fail "hf info"
+          curl -sf http://127.0.0.1:8787/api/ai -H "Authorization: Bearer $TOKEN"; echo
