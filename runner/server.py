@@ -30,7 +30,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.6.2"
+VERSION = "1.6.3"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -464,7 +464,9 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {
             "workspace": WS_PROP,
             "path": {"type": "string", "description": "Folder berisi index.html (mis. 'situs' atau 'dist')"},
-            "name": {"type": "string", "description": "Nama URL (huruf kecil-tanda hubung). Default nama workspace"},
+            "name": {"type": "string", "description": "Nama URL (huruf kecil-tanda hubung). Default: alamat yang sudah dipakai "
+                     "folder ini sebelumnya, atau nama workspace. Nama berbeda diabaikan kecuali new_site=true."},
+            "new_site": {"type": "boolean", "description": "true HANYA bila pengguna meminta alamat/domain baru"},
         }, "required": ["path"]},
     },
     {
@@ -884,6 +886,11 @@ def workspace_context(run) -> str:
                  "parameter workspace dengan nama lain. Pakai path relatif terhadap /work. Bila file tidak ada: tool workspace "
                  "action=find (all=true untuk semua workspace & arsip), lalu action=import untuk menyalinnya ke sini. "
                  "Untuk membatalkan perubahan: action=snapshots lalu action=restore."]
+        live = published_sites(ws)
+        if live:
+            parts.append("Situs yang sudah tayang dari workspace ini (update ke alamat yang SAMA, jangan buat domain/nama baru "
+                         "kecuali pengguna minta): " + ", ".join(
+                             f"/work/{p} → " + (f"https://{n}.{SITES_DOMAIN}/" if SITES_DOMAIN else f"/p/{n}/") for p, n in live))
         tree = tool_list_files({"workspace": ws, "depth": 2}).splitlines()
         if len(tree) > 1:
             parts.append("Isi /work sekarang:\n" + "\n".join(tree[1:61]) + ("\n…" if len(tree) > 61 else ""))
@@ -1101,7 +1108,20 @@ def tool_publish_preview(a):
     src = safe_join(base, str(a.get("path") or "."))
     if not (src / "index.html").is_file():
         raise ValueError("Folder itu tidak berisi index.html")
-    name = ws_name(a.get("name") or ws)
+    # Satu folder = satu alamat tetap: update berikutnya menimpa situs yang sama, bukan membuat subdomain baru.
+    sites = load_json(SITES_FILE, {})
+    key = f"{ws}|{str(a.get('path') or '.').strip('/') or '.'}"
+    prev = sites.get(key)
+    asked = ws_name(a.get("name")) if a.get("name") else None
+    note = ""
+    if prev and not a.get("new_site"):
+        if asked and asked != prev:
+            note = f" (nama '{asked}' diabaikan — folder ini sudah tayang di '{prev}'; pakai new_site=true bila pengguna minta alamat baru)"
+        name = prev
+    else:
+        name = asked or ws
+    sites[key] = name
+    save_json(SITES_FILE, sites)
     dest = PREVIEW_DIR / name
     tmp = PREVIEW_DIR / f".{name}.tmp"
     shutil.rmtree(tmp, ignore_errors=True)
@@ -1109,8 +1129,15 @@ def tool_publish_preview(a):
     shutil.rmtree(dest, ignore_errors=True)
     tmp.rename(dest)
     if SITES_DOMAIN:
-        return f"Website aktif: https://{name}.{SITES_DOMAIN}/ (juga {public_url()}/p/{name}/)"
-    return f"Preview aktif: {public_url()}/p/{name}/"
+        return f"Website aktif: https://{name}.{SITES_DOMAIN}/ (juga {public_url()}/p/{name}/){note}"
+    return f"Preview aktif: {public_url()}/p/{name}/{note}"
+
+
+SITES_FILE = DATA / "sites.json"
+
+
+def published_sites(ws: str) -> list:
+    return sorted({(k.split("|", 1)[1], v) for k, v in load_json(SITES_FILE, {}).items() if k.split("|", 1)[0] == ws})
 
 
 def tool_runner_info(a):
