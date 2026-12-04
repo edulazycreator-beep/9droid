@@ -62,7 +62,7 @@ done
 say "Memasang AI lokal (OCR, hapus latar, pembersih rekaman, pencarian makna, gambar gratis)…"
 apt-get -o DPkg::Lock::Timeout=900 install -y -qq python3-venv tesseract-ocr tesseract-ocr-ind tesseract-ocr-eng poppler-utils ffmpeg </dev/null >/dev/null 2>&1 \
   || echo "  ⚠️  Sebagian paket OCR/ffmpeg gagal dipasang"
-AI=/opt/9runner-ai; AI_REQ="4"
+AI=/opt/9runner-ai; AI_REQ="5"
 if [ "$(cat $AI/.req 2>/dev/null)" != "$AI_REQ" ]; then
   {
     # Python 3.11 (lewat uv) karena DeepFilterNet belum punya paket untuk Python 3.12 bawaan Ubuntu 24.04.
@@ -71,14 +71,17 @@ if [ "$(cat $AI/.req 2>/dev/null)" != "$AI_REQ" ]; then
       && UV_PYTHON_INSTALL_DIR=/opt/9runner-python uv venv -q --seed --python 3.11 "$AI" \
       || python3 -m venv "$AI"
     "$AI/bin/pip" install -q --upgrade pip \
-    && "$AI/bin/pip" install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu \
+    && "$AI/bin/pip" install -q torch torchaudio torchvision --index-url https://download.pytorch.org/whl/cpu \
     && "$AI/bin/pip" install -q "numpy<2" diffusers transformers accelerate safetensors sentence-transformers huggingface_hub \
          "rembg[cpu]" noisereduce soundfile soxr gradio_client pillow \
     && {
       # DeepFilterNet (opsional): tanpa dependensi agar torch/numpy tidak diganti; bila gagal, worker memakai noisereduce.
       "$AI/bin/pip" install -q --no-deps deepfilternet deepfilterlib && "$AI/bin/pip" install -q loguru appdirs "packaging<24" requests sympy || true
-      # OpenVINO (opsional): gambar lokal beberapa kali lebih cepat di CPU; bila gagal, pakai PyTorch biasa.
-      "$AI/bin/pip" install -q "optimum-intel[openvino]" || true
+      # OpenVINO (opsional): gambar lokal lebih cepat di CPU. Versi torch/numpy/transformers DIKUNCI supaya fitur lain tidak rusak;
+      # bila tidak cocok, OpenVINO dilewati dan gambar memakai PyTorch biasa.
+      "$AI/bin/pip" freeze | grep -iE '^(torch|torchvision|torchaudio|numpy|transformers|diffusers|huggingface-hub|tokenizers)==' > /tmp/9ai-pin.txt
+      "$AI/bin/pip" install -q -c /tmp/9ai-pin.txt "optimum-intel[openvino]" || echo "OpenVINO dilewati (tidak cocok dengan versi terpasang)"
+      "$AI/bin/python" -c "import transformers, sentence_transformers, rembg" || { echo "Paket inti rusak setelah OpenVINO — dicopot"; "$AI/bin/pip" uninstall -y -q optimum-intel optimum openvino nncf || true; }
     }
   } >>/var/log/9runner-ai.log 2>&1 && echo "$AI_REQ" > "$AI/.req" \
     || echo "  ⚠️  AI lokal belum lengkap terpasang — lihat: tail -40 /var/log/9runner-ai.log (coba lagi: 9runner update)"
