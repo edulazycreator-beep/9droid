@@ -32,6 +32,14 @@ Bila jawaban memakai hasil web_search/web_fetch, beri sitasi bernomor tepat sete
 [2](URL) — nomor sama untuk sumber yang sama. Akhiri dengan bagian "Sumber" berisi daftar bernomor: judul — domain. Jangan
 mengarang URL; klaim yang tidak didukung sumber jangan diberi nomor. Kutipan langsung maksimal satu kalimat pendek per sumber."""
 
+    /** Visual di dalam jawaban: diagram & grafik dirender langsung di chat. */
+    const val VISUAL_RULE = """
+
+[VISUAL DI JAWABAN]
+Bila gambar lebih jelas dari teks: alur/struktur/arsitektur → blok ```mermaid (flowchart/sequenceDiagram, label pendek);
+data angka/tren/perbandingan → blok ```chart berisi JSON Chart.js {"type":"bar|line|pie","data":{...},"options":{...}} (JSON valid,
+tanpa fungsi). Keduanya tampil sebagai diagram/grafik di chat. Jangan dipakai untuk hal sederhana yang cukup dengan 1–2 kalimat."""
+
     val skills = listOf(
         SkillStore.Skill(
             "dokumen",

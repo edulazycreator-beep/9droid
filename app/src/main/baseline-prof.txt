@@ -1,0 +1,10 @@
+# Baseline Profile 9droid: kode aplikasi yang dipakai saat membuka app, chat, streaming, dan pengaturan.
+HSPLcom/ninedroid/app/MainActivity;->**(**)**
+HSPLcom/ninedroid/app/NineDroidApplication;->**(**)**
+HSPLcom/ninedroid/app/di/**;->**(**)**
+HSPLcom/ninedroid/app/ui/**;->**(**)**
+HSPLcom/ninedroid/app/domain/agent/**;->**(**)**
+HSPLcom/ninedroid/app/domain/llm/**;->**(**)**
+HSPLcom/ninedroid/app/domain/router/**;->**(**)**
+HSPLcom/ninedroid/app/data/**;->**(**)**
+Lcom/ninedroid/app/**;

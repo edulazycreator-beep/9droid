@@ -704,6 +704,7 @@ class AgentOrchestrator(
                 if (settings.current.planFirst) append(com.ninedroid.app.data.repository.ClaudeSkills.PLAN_RULE)
             }
             if (enabled.isNotEmpty()) append(com.ninedroid.app.data.repository.ClaudeSkills.VERIFY_RULE)
+            append(com.ninedroid.app.data.repository.ClaudeSkills.VISUAL_RULE)
             if (enabled.any { it == "web_search" || it == "web_fetch" }) append(com.ninedroid.app.data.repository.ClaudeSkills.CITE_RULE)
             if (enabled.isNotEmpty()) {
                 append("\nKamu memiliki akses ke tool: ").append(enabled.joinToString(", ")).append('.')

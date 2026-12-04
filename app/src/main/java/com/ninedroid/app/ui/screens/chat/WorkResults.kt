@@ -142,3 +142,39 @@ fun splitStable(text: String): Pair<String, String> {
     }
     return "" to text
 }
+
+/** Chat → halaman HTML baca-saja yang rapi (untuk link berbagi). */
+object ChatShare {
+    private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    private fun md(text: String): String {
+        val out = StringBuilder()
+        text.split(Regex("```")).forEachIndexed { i, part ->
+            if (i % 2 == 1) {
+                out.append("<pre><code>").append(esc(part.substringAfter('\n'))).append("</code></pre>")
+            } else {
+                var h = esc(part)
+                h = h.replace(Regex("\\*\\*(.+?)\\*\\*"), "<b>$1</b>")
+                    .replace(Regex("`([^`]+)`"), "<code>$1</code>")
+                    .replace(Regex("\\[([^\\]]+)]\\((https?://[^)\\s]+)\\)"), "<a href=\"$2\">$1</a>")
+                    .replace(Regex("(?m)^#{1,3} (.+)$"), "<h3>$1</h3>")
+                    .replace(Regex("(?m)^[-*] (.+)$"), "• $1")
+                out.append(h.split(Regex("\n{2,}")).joinToString("") { p -> if (p.isBlank()) "" else "<p>" + p.trim().replace("\n", "<br>") + "</p>" })
+            }
+        }
+        return out.toString()
+    }
+
+    fun html(title: String, messages: List<MessageEntity>): String {
+        val body = messages.filter { it.content.isNotBlank() }.joinToString("") { m ->
+            if (m.role == MessageRole.USER) "<div class=\"u\">${md(m.content)}</div>" else "<div class=\"a\">${md(m.content)}</div>"
+        }
+        return """<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)} · 9droid</title><style>
+body{margin:0;background:#121216;color:#e8e8ea;font:16px/1.6 system-ui,sans-serif}main{max-width:760px;margin:auto;padding:24px 16px 60px}
+h1{font-size:22px;margin:0 0 4px}.m{color:#8a8a93;font-size:13px;margin-bottom:24px}.u{background:#24242b;border-radius:18px;padding:10px 16px;
+margin:18px 0 18px auto;max-width:85%;width:fit-content}.a{margin:18px 0}pre{background:#1b1b21;padding:12px;border-radius:12px;overflow:auto}
+code{font-family:ui-monospace,monospace;font-size:14px}a{color:#ff8a8a}h3{font-size:17px;margin:18px 0 6px}p{margin:0 0 10px}
+</style></head><body><main><h1>${esc(title)}</h1><div class="m">Dibagikan dari 9droid · baca-saja</div>$body</main></body></html>"""
+    }
+}

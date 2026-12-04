@@ -130,6 +130,7 @@ import com.ninedroid.app.ui.theme.Radius
 import com.ninedroid.app.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import com.ninedroid.app.domain.runner.rpc
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -478,6 +479,7 @@ fun ChatScreen(
             session = state.currentSession, actions = actions,
             onVps = if (state.vpsActive) ({ showVps = true }) else null,
             onResults = { showResults = true },
+            messages = state.messages,
             onDismiss = { showSessionMenu = false }
         )
     }
@@ -672,8 +674,11 @@ private fun HistorySheet(
 
 @Composable
 private fun SessionMenu(
-    session: ChatSessionEntity?, actions: ChatActions, onVps: (() -> Unit)?, onDismiss: () -> Unit, onResults: () -> Unit = {}
+    session: ChatSessionEntity?, actions: ChatActions, onVps: (() -> Unit)?, onDismiss: () -> Unit, onResults: () -> Unit = {},
+    messages: List<MessageEntity> = emptyList()
 ) {
+    val shareCtx = LocalContext.current
+    val shareScope = rememberCoroutineScope()
     var renaming by remember { mutableStateOf(false) }
     var title by remember(session?.id) { mutableStateOf(session?.title.orEmpty()) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -728,6 +733,25 @@ private fun SessionMenu(
                 MenuRow(NineIcons.Download, "Hasil kerja chat ini") {
                     onDismiss()
                     onResults()
+                }
+                MenuRow(NineIcons.Share, "Bagikan sebagai link (baca-saja)") {
+                    onDismiss()
+                    shareScope.launch {
+                        val c = (shareCtx.applicationContext as com.ninedroid.app.NineDroidApplication).container
+                        val res = runCatching {
+                            if (!c.runnerApi.isConnected()) error("Butuh VPS Runner terhubung untuk membuat link")
+                            c.runnerApi.rpc("POST", "/api/share", mapOf("title" to session.title, "html" to ChatShare.html(session.title, messages)))
+                                .let { (it["url"] as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: error("Tidak ada link")
+                        }
+                        res.onSuccess { url ->
+                            shareCtx.startActivity(android.content.Intent.createChooser(
+                                android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                                    .putExtra(android.content.Intent.EXTRA_TEXT, "${session.title}\n$url"), "Bagikan chat"
+                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }.onFailure {
+                            android.widget.Toast.makeText(shareCtx, "Gagal membagikan: ${it.message}", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
                 }
             }
             if (onVps != null && !renaming) {

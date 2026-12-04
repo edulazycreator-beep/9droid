@@ -90,6 +90,8 @@ ksp {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    // Baseline Profile: kode penting dikompilasi saat APK dipasang → buka aplikasi & scroll lebih cepat (juga untuk APK di luar Play Store).
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

@@ -48,6 +48,8 @@ fun AgentBrainRows() {
         horizontalPadding = 18.dp
     )
     Divider(inset = 18.dp)
+    EvalRows()
+    Divider(inset = 18.dp)
     com.ninedroid.app.ui.components.SwitchRow(
         "Mode rencana untuk tugas besar",
         "Agent menulis rencana bernomor dan menunggu persetujuanmu sebelum mulai mengubah file atau menjalankan perintah",

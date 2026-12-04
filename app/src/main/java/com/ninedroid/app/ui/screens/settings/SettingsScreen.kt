@@ -7,6 +7,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.ninedroid.app.ui.components.PillSegmented
@@ -219,6 +222,19 @@ fun SettingsScreen(
             }
 
             StatusSummary(onOpenKeys = extra.onOpenKeys)
+            VpsStatusCard()
+            // Lompat cepat ke bagian pengaturan (seperti halaman terpisah).
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = NineSpacing.ScreenH).padding(top = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("Model & API key" to false, "Integrasi" to false, "Kecerdasan agent" to false, "Suara & tampilan" to true,
+                    "Backup ke GitHub" to true, "Data" to true, "Lanjutan" to true).forEach { (sec, adv) ->
+                    Text(sec, style = MaterialTheme.typography.labelLarge, color = NineColors.SecondaryText,
+                        modifier = Modifier.background(NineColors.Elevated, Radius.Pill).clickable { jump(sec, adv) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp))
+                }
+            }
 
             SectionHeader("Model & API key", Modifier.padding(top = 28.dp).then(anchor("Model & API key")))
             Group {
@@ -575,6 +591,14 @@ private val SETTINGS_INDEX = listOf(
     Triple("Suara natural", "Suara & tampilan", true),
     Triple("Kloning suaraku (rekam / unggah audio)", "Suara & tampilan", true),
     Triple("Kamus kata pengenal suara", "Suara & tampilan", true),
+    Triple("ElevenLabs (API key, suara, Scribe, kloning)", "Suara & tampilan", true),
+    Triple("Posisi maskot di chat", "Suara & tampilan", true),
+    Triple("Intro maskot", "Suara & tampilan", true),
+    Triple("Kecepatan: utamakan tercepat, jalur cepat, uji kecepatan", "Model & API key", false),
+    Triple("Mode rencana untuk tugas besar", "Kecerdasan agent", false),
+    Triple("Tanya dulu sampai paham", "Kecerdasan agent", false),
+    Triple("Uji kualitas agent", "Kecerdasan agent", false),
+    Triple("Status VPS & perbarui runner", "Integrasi", false),
     Triple("Ekspor / impor data", "Data", true),
     Triple("Log aktivitas agent", "Data", true),
     Triple("Hapus semua chat", "Data", true),
