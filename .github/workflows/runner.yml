@@ -114,7 +114,7 @@ jobs:
           FG="<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 108 108'><circle cx='54' cy='54' r='24' fill='#E5383B'/></svg>"
           call make_app_icon "{\"workspace\":\"aset\",\"foreground\":\"$FG\",\"background\":\"#111114\",\"project\":\"proj\"}" | tee /tmp/i.txt
           grep -q "Terpasang" /tmp/i.txt && grep -q "GAMBAR 1" /tmp/i.txt || { echo "::error::ikon aplikasi"; exit 1; }
-          call shell '{"workspace":"aset","command":"ls proj/app/src/main/res/mipmap-hdpi proj/app/src/main/res/drawable proj/app/src/main/res/font | head -30; test ! -f proj/app/src/main/res/mipmap-hdpi/ic_launcher.webp && convert -size 300x300 xc:white -fill red -draw \"circle 150,150 150,40\" logo.png"'
+          call shell '{"workspace":"aset","command":"ls proj/app/src/main/res/mipmap-hdpi proj/app/src/main/res/drawable proj/app/src/main/res/font | head -30; test ! -f proj/app/src/main/res/mipmap-hdpi/ic_launcher.webp && convert -size 300x300 xc:white -fill red -draw \"circle 150,150 150,40\" logo.png"}'
           call vectorize '{"workspace":"aset","path":"logo.png","colors":1}' | tee /tmp/v.txt
           grep -q "Vektor jadi" /tmp/v.txt || { echo "::error::vektorisasi"; exit 1; }
 
