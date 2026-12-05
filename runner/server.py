@@ -32,7 +32,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.13.0"
+VERSION = "1.14.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -4596,9 +4596,13 @@ def exec_tool(run, agent, name, args, depth, parent_step):
         return out["text"]
     if name == "search_knowledge":
         return knowledge_search(run.get("_knowledge") or [], str(args.get("query") or ""))
+    scope = f"{depth}:{agent.get('name', '')}"
+    if name == "find_tools":
+        return find_tools(run, scope, args)
+    if name in ((run.get("_deferred") or {}).get(scope) or []) and name not in _loaded(run, scope):
+        _loaded(run, scope).append(name)  # dipanggil langsung tanpa dimuat: tetap dijalankan & tetap aktif
     if name == "explore":
         return explore(run, agent, args, depth, parent_step)
-    scope = f"{depth}:{agent.get('name', '')}"
     if name in ("read_file", "edit_file", "grep", "glob", "write_files"):
         args["workspace"] = run["workspace"]
     if name == "edit_file":
@@ -5105,6 +5109,56 @@ def explore(run, agent, a, depth, parent_step):
     return "[Hasil Penjelajah]\n" + clip(text, 6000)
 
 
+# Tool dimuat sesuai kebutuhan (ala Claude Code): hanya tool inti yang selalu dikirim; sisanya dicari lewat find_tools
+# atau dimuat otomatis bila pesan pengguna menyebut topiknya (pramuat).
+CORE_ALWAYS = ["read_file", "edit_file", "write_files", "grep", "glob", "list_files", "shell", "job_status", "file_link",
+               "web_search", "web_fetch", "update_todos", "browse", "memory", "load_skill",
+               "ask_user", "explore", "delegate_to_agent", "search_knowledge"]
+PRELOAD = [
+    (r"ikon|icon|logo|launcher", ["make_app_icon", "ui_icon", "vectorize"]),
+    (r"font|tipografi|huruf", ["fonts"]),
+    (r"brand|tema|warna|palet|gaya desain|design system", ["brand_kit", "ui_kit"]),
+    (r"apk|android|aplikasi hp|aplikasi android|compose|play ?store", ["build_android", "android_scaffold", "ui_kit"]),
+    (r"layar|screen|komponen|template|login|onboarding", ["ui_kit"]),
+    (r"website|situs|landing|halaman web|web ?app|terbitkan|publish|domain|link", ["publish_preview"]),
+    (r"gambar|foto|image|ilustrasi|poster|banner|hapus latar|background", ["generate_image", "image_tools", "local_image"]),
+    (r"database|db|tabel|sql", ["database"]),
+    (r"jadwal|schedule|tiap hari|setiap (hari|jam|minggu)|pengingat|cron", ["schedule"]),
+    (r"server|bot|layanan|service|24 jam|jalan terus|deploy", ["service"]),
+    (r"audio|suara|rekaman|transkrip|podcast|video|mp3|wav", ["transcribe", "clean_audio", "elevenlabs"]),
+    (r"ocr|scan|teks dari gambar|foto dokumen", ["ocr"]),
+    (r"terjemah|dua bahasa|bahasa inggris|strings\.xml|i18n", ["i18n"]),
+    (r"emoji", ["icon_audit"]),
+    (r"kanvas|canvas|playground|dokumen|artikel|laporan|surat|esai|proposal|catatan", ["canvas"]),
+    (r"hugging ?face|model ai|space", ["huggingface"]),
+    (r"cari (yang )?mirip|makna|semantic", ["semantic_search"]),
+    (r"snapshot|kembalikan|restore|workspace|proyek lain", ["workspace"]),
+    (r"api|endpoint|http|webhook|json", ["http_request"]),
+    (r"hitung|kalkul|persen|rumus", ["calculator"]),
+    (r"javascript|js", ["run_javascript"]),
+    (r"obrolan (lama|sebelumnya)|chat (lama|sebelumnya)|pernah (kita|aku|saya) (bahas|bicara|tanya)", ["search_past_chats"]),
+]
+
+
+def _short(desc: str) -> str:
+    d = re.split(r"(?<=[.!?])\s", str(desc or "").strip(), maxsplit=1)[0]
+    return d[:110] + ("…" if len(d) > 110 else "")
+
+
+def _loaded(run, scope) -> list:
+    return run.setdefault("_loaded", {}).setdefault(scope, [])
+
+
+def preload_tools(run, scope, text: str) -> None:
+    low = str(text or "").lower()
+    got = _loaded(run, scope)
+    for rx, names in PRELOAD:
+        if re.search(rx, low):
+            for n in names:
+                if n not in got:
+                    got.append(n)
+
+
 def tools_for(agent, depth, run):
     if agent.get("_tools"):  # sub-agent khusus (mis. Penjelajah): hanya tool yang ditentukan
         want = set(agent["_tools"])
@@ -5139,12 +5193,54 @@ def tools_for(agent, depth, run):
     if depth < 2 and len(run.get("agents") or []) > 1:
         roster = "; ".join(f"{x['name']}: {x.get('role', '')[:90]}" for x in run["agents"] if x["name"] != agent["name"])
         defs.append(dict(DELEGATE_DEF, description=DELEGATE_DEF["description"] + " Agent: " + roster))
+    # Pisahkan inti (selalu) & tambahan (dimuat sesuai kebutuhan). Urutan stabil supaya cache prompt penyedia tetap kena.
+    scope = f"{depth}:{agent.get('name', '')}"
+    loaded = _loaded(run, scope)
+    mcp_names = set((run.get("_mcp_map") or {}).keys())
+    by = {d["name"]: d for d in defs}
+    core = [d for d in defs if d["name"] in CORE_ALWAYS or d["name"] in mcp_names]
+    extra = [d for d in defs if d not in core]
+    if extra:
+        listing = "; ".join(f"{d['name']}: {_short(d['description'])}" for d in extra)
+        core.append({"name": "find_tools", "description": (
+            "Muat tool tambahan sebelum memakainya (tool di bawah belum aktif sampai dimuat). Isi names dengan nama tool yang "
+            "dibutuhkan (boleh beberapa sekaligus), atau query untuk mencari. Tool tambahan: " + listing),
+            "inputSchema": {"type": "object", "properties": {
+                "names": {"type": "array", "items": {"type": "string"}}, "query": {"type": "string"}}}})
+        core += [by[n] for n in loaded if n in by and by[n] not in core]
+    run.setdefault("_deferred", {})[scope] = [d["name"] for d in extra]
     return [{"type": "function", "function": {"name": d["name"], "description": d["description"], "parameters": d["inputSchema"]}}
-            for d in defs]
+            for d in core]
+
+
+def find_tools(run, scope, a) -> str:
+    avail = (run.get("_deferred") or {}).get(scope) or []
+    names = a.get("names") or []
+    if isinstance(names, str):
+        names = [n.strip() for n in re.split(r"[,\s]+", names) if n.strip()]
+    picked = [n for n in names if n in avail]
+    q = str(a.get("query") or "").lower().strip()
+    if q:
+        for d in TOOLS + ENGINE_TOOL_DEFS:
+            if d["name"] in avail and d["name"] not in picked and \
+                    any(w in (d["name"] + " " + d["description"]).lower() for w in re.findall(r"\w{3,}", q)):
+                picked.append(d["name"])
+        before = set(_loaded(run, scope))
+        preload_tools(run, scope, q)
+        picked += [n for n in _loaded(run, scope) if n in avail and n not in picked and n not in before]
+    got = _loaded(run, scope)
+    for n in picked:
+        if n not in got:
+            got.append(n)
+    unknown = [n for n in names if n not in avail and n not in CORE_ALWAYS]
+    if not picked:
+        return "Tidak ada tool cocok. Tool tambahan yang tersedia: " + ", ".join(avail)
+    return (f"Dimuat: {', '.join(picked[:12])} — sekarang bisa langsung dipanggil." +
+            (f" Tidak dikenal: {', '.join(unknown)}." if unknown else ""))
 
 
 PARALLEL_SAFE = {"read_file", "list_files", "web_search", "web_fetch", "job_status", "runner_info", "search_knowledge",
-                 "calculator", "load_skill", "file_link", "grep", "glob"}
+                 "calculator", "load_skill", "file_link", "grep", "glob", "find_tools"}
 _ERR_RX = re.compile(r"(?i)(error|exception|failed|failure|fatal|unresolved|cannot|not found|e: )")
 
 
@@ -5210,6 +5306,9 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
         if ctx:
             messages_tail[-1] = dict(messages_tail[-1], content=messages_tail[-1]["content"] + "\n\n[Konteks workspace — otomatis]" + ctx)
     messages = [{"role": "system", "content": system}] + messages_tail
+    if not fast and not agent.get("_tools"):
+        last_user = next((m.get("content") for m in reversed(messages_tail) if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
+        preload_tools(run, f"{depth}:{agent.get('name', '')}", last_user.split("[Konteks workspace")[0])
     tools = [] if fast else tools_for(agent, depth, run)
     max_iter = int(agent.get("max_iterations") or 20) * (1 + int(run.get("auto_rounds") or 0))
     final = ""
@@ -5258,6 +5357,8 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                 if time.time() - last_push[0] > 0.6:
                     last_push[0] = time.time()
                     persist_run(run)
+        if not fast:
+            tools = tools_for(agent, depth, run)  # tool yang baru dimuat (find_tools) ikut terkirim di langkah berikutnya
         data = engine_call(run, messages, tools if it < max_iter else [], float(agent.get("temperature") or 0.5), stream_cb,
                            endpoints=agent.get("_endpoints"), deep=False if agent.get("_no_think") else None)
         choice = data["choices"][0]
