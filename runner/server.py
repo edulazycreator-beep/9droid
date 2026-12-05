@@ -4623,7 +4623,7 @@ def exec_tool(run, agent, name, args, depth, parent_step):
             if prev and prev["sig"] == sig and prev.get("args") == rng and prev.get("it", -1) >= 0 \
                     and now_it - prev["it"] <= 6 and (run.get("_pruned_at") or {}).get(scope, -1) < prev["it"] \
                     and tgt.suffix.lower() not in DOC_EXT | {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
-                return (f"[Tidak dikirim ulang] /work/{_rel(ws_path(run['workspace']), tgt)} belum berubah sejak kamu baca di langkah "
+                return (f"[Tidak dikirim ulang] /work/{_relpath(ws_path(run['workspace']), tgt)} belum berubah sejak kamu baca di langkah "
                         f"{prev['it']} — isinya masih ada di atas. Lanjutkan dengan isi itu.")
             seen_all[key] = {"sig": sig, "it": now_it, "args": rng}
     if name in HANDLERS and name in CORE_RUNNER:
@@ -4883,7 +4883,7 @@ def _walk_files(root: Path, hidden: bool = False):
                 yield Path(dp) / f
 
 
-def _rel(base: Path, p: Path) -> str:
+def _relpath(base: Path, p: Path) -> str:
     try:
         return str(p.resolve().relative_to(base.resolve()))
     except ValueError:
@@ -4897,10 +4897,10 @@ def tool_glob(a):
     rx = _glob_rx(str(a.get("pattern") or "*"))
     hits = []
     for f in _walk_files(root, bool(a.get("hidden"))):
-        r = _rel(root, f)
+        r = _relpath(root, f)
         if rx.match(r):
             try:
-                hits.append((f.stat().st_mtime, _rel(base, f)))
+                hits.append((f.stat().st_mtime, _relpath(base, f)))
             except OSError:
                 pass
         if len(hits) > 5000:
@@ -4908,7 +4908,7 @@ def tool_glob(a):
     hits.sort(reverse=True)
     lim = int(a.get("limit") or 200)
     if not hits:
-        return f"Tidak ada file cocok '{a.get('pattern')}' di /work/{_rel(base, root)}."
+        return f"Tidak ada file cocok '{a.get('pattern')}' di /work/{_relpath(base, root)}."
     return (f"{len(hits)} file (terbaru diubah dulu):\n" + "\n".join(p for _, p in hits[:lim]) +
             (f"\n… {len(hits) - lim} lainnya — persempit pola/path." if len(hits) > lim else ""))
 
@@ -4932,7 +4932,7 @@ def tool_grep(a):
     files = [root] if root.is_file() else _walk_files(root, bool(a.get("hidden")))
     res_files, lines_out, total, scanned = [], [], 0, 0
     for f in files:
-        r = _rel(root, f) if root.is_dir() else f.name
+        r = _relpath(root, f) if root.is_dir() else f.name
         if grx and not grx.match(r):
             continue
         if exts and f.suffix.lower() not in exts:
@@ -4952,7 +4952,7 @@ def tool_grep(a):
         if not hit_idx:
             continue
         total += len(hit_idx)
-        relp = _rel(base, f)
+        relp = _relpath(base, f)
         res_files.append((relp, len(hit_idx)))
         if mode == "content" and len(lines_out) < lim:
             shown = set()
