@@ -31,7 +31,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -51,7 +51,7 @@ APP_DIR = Path(os.environ.get("RUNNER_APP", "/opt/9runner"))
 RUNNER_TZ = os.environ.get("RUNNER_TZ", "Asia/Jakarta")
 NETWORK = "9runner-net"
 # Naikkan bila mount/konfigurasi container berubah: container lama dibuat ulang otomatis (file /work tetap).
-CONTAINER_REV = "4"
+CONTAINER_REV = "5"
 
 WS_DIR = DATA / "ws"
 CKPT_DIR = DATA / "checkpoints"      # checkpoint percakapan agent per sesi (lanjut setelah terputus)
@@ -164,6 +164,7 @@ def ensure_container(ws: str) -> None:
             "--label", f"9runner.rev={CONTAINER_REV}", "--network", NETWORK,
             "-v", f"{UPLOAD_DIR}:/uploads",
             "-v", f"{APP_DIR / 'bin'}:/opt/9r-bin:ro",
+            "-v", f"{DATA / 'assets'}:/opt/9r-assets:ro",
             "-v", f"{DATA / 'cache' / 'whisper'}:/root/.cache/huggingface",
             "-e", f"TZ={RUNNER_TZ}",
             "--cpus", CPUS, "--memory", MEMORY, "--pids-limit", "4096",
@@ -537,6 +538,68 @@ TOOLS = [
             "steps": {"type": "integer", "description": "1–8 (default 4 untuk sd-turbo, 2 untuk sdxl-turbo)"},
             "seed": {"type": "integer"},
         }, "required": ["prompt"]},
+    },
+    {
+        "name": "make_app_icon",
+        "description": ("Buat ikon aplikasi Android seperti desainer: kamu menulis SVG, runner merender semua ukuran + lembar pratinjau "
+                        "(bentuk launcher, 48px, ikon bertema, zona aman) + pemeriksaan otomatis, dan gambarnya DIKIRIM KE KAMU untuk dilihat. "
+                        "Ulangi perbaikan sampai bagus (maks. 3 putaran). foreground = SVG viewBox 0 0 108 108, simbol di dalam lingkaran "
+                        "tengah diameter 66 (ideal 44–60), garis tebal (≥6), 2–3 warna, tanpa teks kecil. background = warna #hex atau SVG 108×108. "
+                        "monochrome opsional (siluet untuk ikon bertema). project = path proyek Android → dipasang ke res (adaptive + legacy + "
+                        "monokrom) dan ikon lama dihapus. action=concepts: 2–4 konsep [{name, foreground, background}] → lembar perbandingan + "
+                        "playground pilihan untuk pengguna. Ikuti /work/brand/brand.json bila ada (appIcon & warna)."),
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP,
+            "action": {"type": "string", "enum": ["build", "concepts"]},
+            "foreground": {"type": "string", "description": "SVG lapisan depan (viewBox 0 0 108 108)"},
+            "foreground_path": {"type": "string", "description": "atau path file SVG di workspace"},
+            "background": {"type": "string", "description": "#RRGGBB atau SVG 108×108"},
+            "monochrome": {"type": "string"},
+            "project": {"type": "string", "description": "path proyek Android (berisi app/src/main/res) untuk dipasang"},
+            "title": {"type": "string"}, "out": {"type": "string"},
+            "concepts": {"type": "array", "items": {"type": "object"}},
+        }},
+    },
+    {
+        "name": "ui_icon",
+        "description": ("Pustaka ikon UI siap pakai di VPS (±17 rb ikon: Lucide, Tabler, Material Symbols — lisensi bebas). "
+                        "Untuk ikon tombol/menu/navigasi JANGAN menggambar sendiri: search (kata Indonesia/Inggris; lembar ikon dikirim "
+                        "sebagai gambar supaya kamu bisa memilih) lalu get (format svg untuk web, vector = Android VectorDrawable; "
+                        "project = path proyek Android → langsung ke res/drawable). Pakai satu pustaka & ketebalan garis yang sama "
+                        "dalam satu aplikasi (lihat brand.json)."),
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP,
+            "action": {"type": "string", "enum": ["search", "get"]},
+            "query": {"type": "string"}, "lib": {"type": "string", "enum": ["lucide", "tabler", "material"]},
+            "style": {"type": "string", "description": "outline/filled (tabler), outlined/rounded (material)"},
+            "limit": {"type": "integer"}, "preview": {"type": "boolean"},
+            "icons": {"type": "array", "items": {"type": "string"}, "description": "mis. lucide/house, tabler/outline/home, material/rounded/home"},
+            "format": {"type": "string", "enum": ["svg", "vector"]},
+            "dest": {"type": "string"}, "project": {"type": "string"},
+            "color": {"type": "string"}, "stroke": {"type": "number"}, "size": {"type": "integer"},
+        }, "required": ["action"]},
+    },
+    {
+        "name": "vectorize",
+        "description": ("Ubah gambar bitmap (logo, sketsa, ikon PNG/JPG) jadi SVG vektor dengan potrace (1–6 warna). "
+                        "Hasil + pratinjau dikirim ke kamu. Cocok untuk logo dari pengguna atau gambar dari generate_image "
+                        "sebelum dijadikan ikon."),
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP, "path": {"type": "string"}, "colors": {"type": "integer"},
+            "out": {"type": "string"}, "keep_background": {"type": "boolean"},
+        }, "required": ["path"]},
+    },
+    {
+        "name": "brand_kit",
+        "description": ("Brand kit proyek (warna terang/gelap, font, sudut, gaya ikon, gaya ikon aplikasi). list = kit siap pakai "
+                        "(9droid, Material You, ala iOS, Nusantara, Fintech, Pastel, Neo-Brutal, Minimal, Alam, Kuliner, Streaming Neon); "
+                        "apply id + overrides = pasang ke /work/brand (brand.json, tokens.css, Theme.kt Compose, font TTF; project = "
+                        "salin font ke res/font); set = ubah/isi sendiri; get = baca. Setelah ada brand.json, SEMUA UI & aset proyek "
+                        "harus mengikutinya."),
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP, "action": {"type": "string", "enum": ["list", "apply", "set", "get"]},
+            "id": {"type": "string"}, "overrides": {"type": "object"}, "project": {"type": "string"},
+        }, "required": ["action"]},
     },
     {
         "name": "huggingface",
@@ -1476,6 +1539,550 @@ def version_file(ws: str, target: Path, vid: str) -> Path:
     if not f.is_file():
         raise ValueError("versi tidak ada")
     return f
+
+
+# ---------------------------------------------------------------------------
+# Aset desain: ikon aplikasi (SVG → render → lihat → perbaiki), ikon UI siap pakai, vektorisasi, brand kit.
+# Rendering berjalan di container (Chromium + Pillow + potrace) lewat bin/icon_tool.py.
+# ---------------------------------------------------------------------------
+ASSETS_DIR = DATA / "assets"
+
+
+def _brandkits() -> list:
+    for p in (APP_DIR / "brandkits.json", Path(__file__).with_name("brandkits.json")):
+        if p.is_file():
+            try:
+                return json.loads(p.read_text())
+            except (OSError, ValueError):
+                pass
+    return []
+
+
+def icon_job(ws: str, job: dict, timeout: int = 240) -> dict:
+    base = ws_path(ws).resolve()
+    tmp = base / ".9droid-tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    jf = tmp / f"job-{secrets.token_hex(4)}.json"
+    if NO_DOCKER:
+        job = dict(job, root=str(base), assets=str(ASSETS_DIR))
+        argv = [sys.executable, str(Path(__file__).with_name("bin") / "icon_tool.py"), str(jf)]
+    else:
+        job = dict(job, root="/work", assets="/opt/9r-assets")
+        argv = ["python3", "/opt/9r-bin/icon_tool.py", f"/work/.9droid-tmp/{jf.name}"]
+    jf.write_text(json.dumps(job))
+    try:
+        r = exec_raw(ws, argv, timeout=timeout)
+    finally:
+        jf.unlink(missing_ok=True)
+    line = (r.stdout or "").strip().splitlines()[-1:] or [""]
+    try:
+        out = json.loads(line[0])
+    except ValueError:
+        raise RuntimeError("Generator aset gagal: " + clip((r.stderr or r.stdout or "").strip(), 800))
+    if not out.get("ok"):
+        raise RuntimeError(out.get("error") or "Generator aset gagal")
+    return out
+
+
+def _img_b64(ws: str, rel: str) -> dict:
+    p = safe_join(ws_path(ws), rel)
+    return {"mime": "image/png", "data": base64.b64encode(p.read_bytes()).decode()}
+
+
+def _android_res(ws: str, project: str):
+    base = ws_path(ws)
+    p = safe_join(base, project or ".")  # sudah resolve()
+    for c in ([p] if p.name == "res" else [p / "app/src/main/res", p / "src/main/res"]):
+        if c.is_dir():
+            return c
+    return None
+
+
+def tool_make_app_icon(a):
+    ws = ws_name(a.get("workspace", "default"))
+    action = str(a.get("action") or "build")
+    if action == "concepts":
+        items = a.get("concepts") or []
+        if isinstance(items, str):
+            items = json.loads(items)
+        out = icon_job(ws, {"action": "concepts", "concepts": items, "out": a.get("out") or "icon/konsep"})
+        data = {"concepts": out["concepts"], "name": a.get("title") or "Aplikasi"}
+        op = {"id": "ikon-" + secrets.token_hex(3), "title": "Pilih konsep ikon", "type": "playground", "language": "",
+              "content": json.dumps({"template": "icon", "data": data}, ensure_ascii=False)}
+        summary = "\n".join(f"- {c['id']} · {c['name']}: " + ("; ".join(c["issues"]) or "lolos pemeriksaan") for c in out["concepts"])
+        return {"text": (f"{len(out['concepts'])} konsep dirender — lembar perbandingan terlampir sebagai gambar (lihat!). "
+                         f"Playground 'Pilih konsep ikon' tampil untuk pengguna; tunggu pilihannya, lalu poles konsep terpilih "
+                         f"dengan action=build. File: /work/{out['preview']}\n{summary}"),
+                "images": [_img_b64(ws, out["preview"])], "canvas_ops": [op],
+                "chat_images": [(ws, out["preview"], "Konsep ikon")]}
+    fg = a.get("foreground") or ""
+    if not fg and a.get("foreground_path"):
+        fg = safe_join(ws_path(ws), a["foreground_path"]).read_text()
+    bg = a.get("background") or "#FFFFFF"
+    if isinstance(bg, str) and bg.endswith(".svg") and "<svg" not in bg:
+        bg = safe_join(ws_path(ws), bg).read_text()
+    project = str(a.get("project") or "")
+    res_dir = _android_res(ws, project) if project else None
+    if project and res_dir is None:
+        return f"Folder res Android tidak ditemukan di /work/{project} (butuh app/src/main/res). Kosongkan project untuk membuat file saja."
+    rel_res = str(res_dir.relative_to(ws_path(ws).resolve())) if res_dir else ""
+    out = icon_job(ws, {"action": "build", "foreground": fg, "background": bg, "monochrome": a.get("monochrome") or "",
+                        "out": a.get("out") or "icon", "title": a.get("title") or "Ikon aplikasi", "project": rel_res})
+    lines = [("✗ " if l == "error" else "⚠ " if l == "warn" else "✓ ") + m for l, m in out["lint"]]
+    bad = any(l == "error" for l, _ in out["lint"])
+    note = []
+    if out.get("installed"):
+        man = res_dir.parent / "AndroidManifest.xml"
+        mt = man.read_text(errors="ignore") if man.is_file() else ""
+        if 'android:icon="@mipmap/ic_launcher"' not in mt:
+            note.append('AndroidManifest belum memakai android:icon="@mipmap/ic_launcher" — tambahkan (dan android:roundIcon="@mipmap/ic_launcher_round").')
+        note.append("Splash Android 12+: di tema aplikasi (values-v31) set android:windowSplashScreenAnimatedIcon=\"@mipmap/ic_launcher_foreground\""
+                    + (' dan android:windowSplashScreenBackground="@color/ic_launcher_background_9r".' if out.get("bg_color") else "."))
+    text = (("Ikon dirender. LIHAT lembar pratinjau terlampir lalu nilai dengan jujur: terbaca di 48px? seimbang? sesuai brand? "
+             "Bila ada ✗/⚠ atau kurang bagus, perbaiki SVG dan panggil lagi (maks. 3 putaran). ") if bad or any(l == "warn" for l, _ in out["lint"])
+            else "Ikon dirender dan lolos pemeriksaan. Tetap lihat pratinjau terlampir sebelum melapor. ") + \
+        "\nPemeriksaan:\n" + "\n".join(lines) + f"\nAngka: {json.dumps(out['metrics'])}" + \
+        f"\nPratinjau: /work/{out['preview']} · Play Store: /work/{out['play']} · {len(out['files'])} file res di /work/{(a.get('out') or 'icon')}/res" + \
+        (f"\nTerpasang ke /work/{rel_res} (ikon lama ic_launcher* dihapus)." if out.get("installed") else "\nBelum dipasang ke proyek (isi project=path proyek Android untuk memasang).") + \
+        ("\n" + "\n".join(note) if note else "")
+    remember_version(ws, safe_join(ws_path(ws), out["preview"]))
+    return {"text": text, "images": [_img_b64(ws, out["preview"])], "chat_images": [(ws, out["preview"], "Pratinjau ikon aplikasi")]}
+
+
+# Kata kunci Indonesia → Inggris untuk mencari ikon.
+ID_EN = {"rumah": "home house", "beranda": "home", "cari": "search", "pengaturan": "settings gear", "setelan": "settings",
+         "keranjang": "cart shopping", "belanja": "shopping cart bag", "profil": "user profile", "pengguna": "user",
+         "akun": "user account", "pesan": "message chat", "obrolan": "chat message", "lonceng": "bell", "notifikasi": "bell notification",
+         "kamera": "camera", "foto": "photo image", "gambar": "image photo", "video": "video", "musik": "music", "lagu": "music",
+         "hapus": "trash delete", "sampah": "trash", "tambah": "plus add", "edit": "edit pencil", "ubah": "edit pencil",
+         "simpan": "save device-floppy", "unduh": "download", "unggah": "upload", "bagikan": "share", "kirim": "send",
+         "kalender": "calendar", "jadwal": "calendar clock", "jam": "clock time", "waktu": "clock", "peta": "map",
+         "lokasi": "map-pin location", "telepon": "phone", "email": "mail", "surat": "mail letter", "kunci": "lock key",
+         "gembok": "lock", "mata": "eye", "lihat": "eye view", "suka": "heart like", "hati": "heart", "bintang": "star",
+         "favorit": "star heart", "bendera": "flag", "folder": "folder", "berkas": "file", "dokumen": "file document",
+         "uang": "money cash wallet", "dompet": "wallet", "bayar": "credit-card payment", "kartu": "credit-card card",
+         "toko": "store building-store shop", "makanan": "food tools-kitchen", "minuman": "coffee cup", "kopi": "coffee",
+         "mobil": "car", "motor": "motorbike", "sepeda": "bike bicycle", "pesawat": "plane", "kereta": "train", "bus": "bus",
+         "cuaca": "cloud sun weather", "matahari": "sun", "bulan": "moon", "hujan": "cloud-rain", "api": "flame fire",
+         "kembali": "arrow-left back", "lanjut": "arrow-right", "atas": "arrow-up", "bawah": "arrow-down", "tutup": "x close",
+         "menu": "menu", "daftar": "list", "grafik": "chart", "statistik": "chart-bar", "laporan": "report file-chart",
+         "siaran": "broadcast live", "live": "live broadcast", "mikrofon": "microphone", "suara": "volume speaker",
+         "wifi": "wifi", "baterai": "battery", "listrik": "bolt", "petir": "bolt", "robot": "robot bot", "kode": "code",
+         "terminal": "terminal", "awan": "cloud", "server": "server", "keamanan": "shield", "perisai": "shield",
+         "bantuan": "help question", "info": "info", "peringatan": "alert warning", "centang": "check", "salin": "copy",
+         "filter": "filter", "urutkan": "sort", "tag": "tag", "hadiah": "gift", "diskon": "discount percentage", "tiket": "ticket",
+         "buku": "book", "sekolah": "school", "kesehatan": "heart-rate medical", "obat": "pill medicine", "olahraga": "run barbell",
+         "game": "device-gamepad game", "tema": "palette", "warna": "palette color", "gelap": "moon", "terang": "sun"}
+_icon_index = None
+
+
+def _icons_index() -> list:
+    global _icon_index
+    if _icon_index is None:
+        p = ASSETS_DIR / "icons" / "index.json"
+        _icon_index = json.loads(p.read_text()) if p.is_file() else []
+    return _icon_index
+
+
+def _icon_path(ref: str):
+    parts = ref.strip().strip("/").split("/")
+    if parts and parts[-1].endswith(".svg"):
+        parts[-1] = parts[-1][:-4]
+    if len(parts) == 2:
+        lib, name = parts
+        style = {"lucide": "", "tabler": "outline", "material": "rounded"}.get(lib, "")
+    elif len(parts) == 3:
+        lib, style, name = parts
+    else:
+        raise ValueError(f"Format ikon: lib/nama atau lib/gaya/nama (mis. lucide/house, tabler/outline/home): {ref}")
+    if not re.fullmatch(r"[a-z0-9_-]+", name) or lib not in ("lucide", "tabler", "material"):
+        raise ValueError(f"Ikon tidak dikenal: {ref}")
+    p = ASSETS_DIR / "icons" / lib / (style if lib != "lucide" else "") / f"{name}.svg"
+    if not p.is_file():
+        raise ValueError(f"Ikon tidak ada: {ref} (cari dulu dengan action=search)")
+    return lib, style or "outline", name, p
+
+
+def svg_to_vector(svg: str, color: str = "#000000", stroke: float = None, size_dp: int = 24) -> tuple:
+    """SVG sederhana → Android VectorDrawable. Mendukung path/circle/ellipse/rect/line/polyline/polygon + atribut warisan."""
+    import xml.etree.ElementTree as ET
+    warn = []
+    root = ET.fromstring(re.sub(r"<\?xml[^>]*\?>|<!--.*?-->", "", svg, flags=re.S).strip())
+    tag = lambda e: e.tag.split("}")[-1]
+    vb = [float(v) for v in re.split(r"[\s,]+", (root.get("viewBox") or f"0 0 {root.get('width', 24)} {root.get('height', 24)}").strip())]
+    def col(v, opacity=None):
+        if v in (None, "none", "transparent"):
+            return None
+        if v == "currentColor":
+            v = color
+        if v.startswith("url("):
+            warn.append("gradien tidak didukung — diganti warna polos")
+            v = color
+        named = {"black": "#000000", "white": "#FFFFFF", "red": "#FF0000"}
+        v = named.get(v, v)
+        if not re.fullmatch(r"#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}", v):
+            return color.upper()
+        if len(v) == 4:
+            v = "#" + "".join(c * 2 for c in v[1:])
+        if opacity is not None and float(opacity) < 1:
+            return "#%02X%s" % (round(float(opacity) * 255), v[1:].upper())
+        return v.upper()
+    def num(e, k, d=0.0):
+        try:
+            return float(re.sub(r"[a-z%]+$", "", e.get(k, d) if isinstance(e.get(k, d), str) else str(e.get(k, d))))
+        except ValueError:
+            return d
+    def shape_d(e):
+        t = tag(e)
+        if t == "path":
+            return e.get("d")
+        if t in ("circle", "ellipse"):
+            cx, cy = num(e, "cx"), num(e, "cy")
+            rx = num(e, "r") if t == "circle" else num(e, "rx")
+            ry = num(e, "r") if t == "circle" else num(e, "ry")
+            return f"M{cx - rx},{cy}a{rx},{ry} 0 1,0 {2 * rx},0a{rx},{ry} 0 1,0 {-2 * rx},0Z"
+        if t == "rect":
+            x, y, w, h = num(e, "x"), num(e, "y"), num(e, "width"), num(e, "height")
+            rx = num(e, "rx", num(e, "ry", 0)); ry = num(e, "ry", rx)
+            rx, ry = min(rx, w / 2), min(ry, h / 2)
+            if not rx:
+                return f"M{x},{y}h{w}v{h}h{-w}Z"
+            return (f"M{x + rx},{y}h{w - 2 * rx}a{rx},{ry} 0 0,1 {rx},{ry}v{h - 2 * ry}a{rx},{ry} 0 0,1 {-rx},{ry}"
+                    f"h{-(w - 2 * rx)}a{rx},{ry} 0 0,1 {-rx},{-ry}v{-(h - 2 * ry)}a{rx},{ry} 0 0,1 {rx},{-ry}Z")
+        if t == "line":
+            return f"M{num(e, 'x1')},{num(e, 'y1')}L{num(e, 'x2')},{num(e, 'y2')}"
+        if t in ("polyline", "polygon"):
+            pts = re.split(r"[\s,]+", (e.get("points") or "").strip())
+            pairs = [f"{pts[i]},{pts[i + 1]}" for i in range(0, len(pts) - 1, 2)]
+            return ("M" + "L".join(pairs) + ("Z" if t == "polygon" else "")) if pairs else None
+        return None
+    keys = ("fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "fill-rule", "fill-opacity", "stroke-opacity", "opacity")
+    def style_of(e, inh):
+        st = dict(inh)
+        for k in keys:
+            if e.get(k) is not None:
+                st[k] = e.get(k)
+        for part in (e.get("style") or "").split(";"):
+            if ":" in part:
+                k, v = [x.strip() for x in part.split(":", 1)]
+                if k in keys:
+                    st[k] = v
+        return st
+    out = []
+    def walk(e, inh, ind):
+        for ch in e:
+            t = tag(ch)
+            st = style_of(ch, inh)
+            tr = ch.get("transform")
+            g_open = ""
+            if tr:
+                attrs = []
+                for fn, args in re.findall(r"(\w+)\(([^)]*)\)", tr):
+                    v = [float(x) for x in re.split(r"[\s,]+", args.strip()) if x]
+                    if fn == "translate":
+                        attrs += [f'android:translateX="{v[0]}"', f'android:translateY="{v[1] if len(v) > 1 else 0}"']
+                    elif fn == "scale":
+                        attrs += [f'android:scaleX="{v[0]}"', f'android:scaleY="{v[1] if len(v) > 1 else v[0]}"']
+                    elif fn == "rotate":
+                        attrs += [f'android:rotation="{v[0]}"'] + ([f'android:pivotX="{v[1]}"', f'android:pivotY="{v[2]}"'] if len(v) == 3 else [])
+                    else:
+                        warn.append(f"transform {fn}() tidak didukung")
+                g_open = f'{ind}<group {" ".join(attrs)}>'
+            if t == "g" or (g_open and t != "g"):
+                if g_open:
+                    out.append(g_open)
+                if t == "g":
+                    walk(ch, st, ind + "    ")
+                else:
+                    emit(ch, st, ind + "    ")
+                if g_open:
+                    out.append(f"{ind}</group>")
+                continue
+            if t in ("text", "image", "use", "mask", "clipPath", "filter", "linearGradient", "radialGradient", "pattern"):
+                if t in ("text", "image", "use", "mask", "filter"):
+                    warn.append(f"<{t}> dilewati (tidak didukung VectorDrawable)")
+                continue
+            emit(ch, st, ind)
+    def emit(e, st, ind):
+        d = shape_d(e)
+        if not d:
+            return
+        op = st.get("opacity")
+        fill = col(st.get("fill", "#000000"), st.get("fill-opacity") or op)
+        strk = col(st.get("stroke"), st.get("stroke-opacity") or op)
+        if not fill and not strk:
+            return
+        a = [f'android:pathData="{" ".join(d.split())}"']
+        if fill:
+            a.append(f'android:fillColor="{fill}"')
+            if st.get("fill-rule") == "evenodd":
+                a.append('android:fillType="evenOdd"')
+        if strk:
+            sw = stroke if stroke else float(re.sub(r"[a-z]+$", "", str(st.get("stroke-width", 1))) or 1)
+            a += [f'android:strokeColor="{strk}"', f'android:strokeWidth="{sw}"']
+            cap = {"round": "round", "square": "square"}.get(st.get("stroke-linecap", ""), "")
+            join = {"round": "round", "bevel": "bevel"}.get(st.get("stroke-linejoin", ""), "")
+            if cap:
+                a.append(f'android:strokeLineCap="{cap}"')
+            if join:
+                a.append(f'android:strokeLineJoin="{join}"')
+        out.append(f"{ind}<path\n{ind}    " + f"\n{ind}    ".join(a) + " />")
+    walk(root, style_of(root, {}), "        " if (vb[0] or vb[1]) else "    ")
+    w = size_dp
+    h = round(size_dp * vb[3] / vb[2]) if vb[2] else size_dp
+    head = (f'<vector xmlns:android="http://schemas.android.com/apk/res/android"\n    android:width="{w}dp"\n    android:height="{h}dp"\n'
+            f'    android:viewportWidth="{vb[2]:g}"\n    android:viewportHeight="{vb[3]:g}">\n')
+    body = "\n".join(out)
+    if vb[0] or vb[1]:
+        body = f'    <group android:translateX="{(-vb[0]) + 0:g}" android:translateY="{(-vb[1]) + 0:g}">\n{body}\n    </group>'
+    return head + body + "\n</vector>\n", sorted(set(warn))
+
+
+def tool_ui_icon(a):
+    ws = ws_name(a.get("workspace", "default"))
+    action = str(a.get("action") or "search")
+    idx = _icons_index()
+    if not idx:
+        return "Pustaka ikon belum terunduh di VPS — jalankan `9runner update`."
+    if action == "search":
+        q = str(a.get("query") or "").lower()
+        words = []
+        for w in re.findall(r"[a-z0-9-]+", q):
+            words += ID_EN.get(w, w).split()
+        lib, style = a.get("lib"), a.get("style")
+        kit = load_json(ws_path(ws) / "brand" / "brand.json", {}) if (ws_path(ws) / "brand" / "brand.json").is_file() else {}
+        pref = (kit.get("icons") or {}).get("lib")
+        scored = []
+        for it in idx:
+            if lib and it["lib"] != lib or style and it["style"] != style:
+                continue
+            nm, tg = it["name"], " ".join(it.get("tags") or [])
+            sc = 0
+            for w in words:
+                if nm == w:
+                    sc += 12
+                elif w in nm.split("-") or w in nm.split("_"):
+                    sc += 7
+                elif w in nm:
+                    sc += 3
+                if w in (it.get("tags") or []):
+                    sc += 4
+                elif w in tg:
+                    sc += 1
+            if sc:
+                sc += 2 if it["lib"] == pref else 0
+                sc -= 1 if "-off" in nm or nm.endswith("-x") or "_off" in nm else 0
+                scored.append((sc, it))
+        scored.sort(key=lambda x: (-x[0], len(x[1]["name"])))
+        top = [it for _, it in scored[: int(a.get("limit") or 24)]]
+        if not top:
+            return f"Tidak ada ikon untuk '{q}'. Coba kata Inggris (home, search, cart, user, settings)."
+        lines = [f"{it['lib']}/{it['style']}/{it['name']}" + (f" — {', '.join(it['tags'][:5])}" if it.get("tags") else "") for it in top]
+        res = {"text": f"{len(top)} ikon (lib/gaya/nama){' — brand kit memakai ' + pref if pref else ''}:\n" + "\n".join(lines)}
+        if a.get("preview", True):
+            try:
+                icons = [[f"/opt/9r-assets/icons/{it['lib']}/{'' if it['lib'] == 'lucide' else it['style'] + '/'}{it['name']}.svg" if not NO_DOCKER
+                          else str(ASSETS_DIR / 'icons' / it['lib'] / ('' if it['lib'] == 'lucide' else it['style']) / f"{it['name']}.svg"),
+                          f"{it['lib']}/{it['name']}"] for it in top]
+                out = icon_job(ws, {"action": "sheet", "icons": icons, "out": ".9droid-tmp/ikon-ui.png"}, timeout=120)
+                res["images"] = [_img_b64(ws, out["preview"])]
+                res["text"] += "\n(Lembar ikon terlampir — pilih yang paling cocok secara visual.)"
+            except Exception as e:  # pratinjau opsional
+                res["text"] += f"\n(pratinjau gagal: {e})"
+        return res
+    if action == "get":
+        refs = a.get("icons") or []
+        if isinstance(refs, str):
+            refs = [r.strip() for r in re.split(r"[\s,]+", refs) if r.strip()]
+        fmt = str(a.get("format") or "svg")
+        base = ws_path(ws)
+        if a.get("project") and fmt == "vector":
+            res_dir = _android_res(ws, str(a["project"]))
+            if res_dir is None:
+                return f"Folder res Android tidak ditemukan di /work/{a['project']}"
+            dest = res_dir / "drawable"
+        else:
+            dest = safe_join(base, str(a.get("dest") or ("icons/drawable" if fmt == "vector" else "icons")))
+        dest.mkdir(parents=True, exist_ok=True)
+        done, warns = [], []
+        for ref in refs[:40]:
+            lib, style, name, p = _icon_path(ref)
+            svg = p.read_text()
+            if fmt == "vector":
+                nm = "ic_" + re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+                xml, w = svg_to_vector(svg, color=str(a.get("color") or "#000000"),
+                                       stroke=float(a["stroke"]) if a.get("stroke") else None, size_dp=int(a.get("size") or 24))
+                (dest / f"{nm}.xml").write_text(xml)
+                done.append(f"{nm}.xml ← {lib}/{style}/{name}")
+                warns += [f"{name}: {x}" for x in w]
+            else:
+                if a.get("color"):
+                    svg = svg.replace("currentColor", str(a["color"]))
+                if a.get("stroke"):
+                    svg = re.sub(r'stroke-width="[\d.]+"', f'stroke-width="{a["stroke"]}"', svg)
+                (dest / f"{name}.svg").write_text(svg)
+                done.append(f"{name}.svg ← {lib}/{style}/{name}")
+        rel = str(dest.resolve().relative_to(base.resolve()))
+        tip = ("\nCompose: Icon(painterResource(R.drawable.ic_nama), contentDescription = \"…\") — warna mengikuti tint." if fmt == "vector" else "")
+        return (f"{len(done)} ikon ditulis ke /work/{rel}:\n" + "\n".join(done) + tip +
+                ("\nCatatan: " + "; ".join(sorted(set(warns))) if warns else "") +
+                "\nLisensi: Lucide ISC · Tabler MIT · Material Symbols Apache-2.0 (bebas dipakai komersial).")
+    return "action: search | get"
+
+
+def tool_vectorize(a):
+    ws = ws_name(a.get("workspace", "default"))
+    path = str(a.get("path") or "")
+    if not path:
+        return "path gambar (png/jpg) wajib"
+    out = icon_job(ws, {"action": "vectorize", "path": path.removeprefix("/work/"), "colors": a.get("colors") or 2,
+                        "out": (a.get("out") or "").removeprefix("/work/") or None, "keep_background": bool(a.get("keep_background"))})
+    return {"text": (f"Vektor jadi: /work/{out['svg']} ({out['layers']} lapis warna, {out['bytes'] // 1024 or 1} KB). Pratinjau terlampir — "
+                     "bandingkan dengan aslinya; tambah colors bila detail warna hilang, kurangi bila ada bintik. "
+                     "Untuk ikon aplikasi, rapikan SVG-nya (geometri bersih) lalu pakai make_app_icon."),
+            "images": [_img_b64(ws, out["preview"])]}
+
+
+def _font_files(family: str) -> list:
+    d = ASSETS_DIR / "fonts" / family.replace(" ", "")
+    return sorted(d.glob("*.ttf")) if d.is_dir() else []
+
+
+def tool_brand_kit(a):
+    ws = ws_name(a.get("workspace", "default"))
+    action = str(a.get("action") or "list")
+    kits = _brandkits()
+    base = ws_path(ws)
+    bdir = base / "brand"
+    if action == "list":
+        return "Brand kit tersedia (pakai action=apply id=…):\n" + "\n".join(
+            f"- {k['id']}: {k['name']} — {k['desc']} (font {k['fonts']['heading']}/{k['fonts']['body']}, "
+            f"utama {k['colors']['light']['primary']}, ikon {k['icons']['lib']})" for k in kits)
+    if action == "get":
+        p = bdir / "brand.json"
+        return p.read_text() if p.is_file() else "Proyek ini belum punya brand kit (action=list lalu apply, atau action=set)."
+    if action in ("apply", "set"):
+        cur = load_json(bdir / "brand.json", {}) if (bdir / "brand.json").is_file() else {}
+        if action == "apply":
+            kit = next((k for k in kits if k["id"] == str(a.get("id") or "")), None)
+            if kit is None:
+                return f"Brand kit '{a.get('id')}' tidak ada. Pilihan: {', '.join(k['id'] for k in kits)}"
+            cur = json.loads(json.dumps(kit))
+        over = a.get("overrides") or {}
+        if isinstance(over, str):
+            over = json.loads(over)
+        def merge(x, y):
+            for k, v in y.items():
+                if isinstance(v, dict) and isinstance(x.get(k), dict):
+                    merge(x[k], v)
+                else:
+                    x[k] = v
+        merge(cur, over)
+        if not cur.get("colors"):
+            return "Brand kit butuh minimal colors.light & colors.dark (pakai apply id=… lalu overrides untuk mengubah)."
+        cur.setdefault("name", "Brand proyek")
+        bdir.mkdir(parents=True, exist_ok=True)
+        (bdir / "brand.json").write_text(json.dumps(cur, indent=2, ensure_ascii=False))
+        fonts = cur.get("fonts", {})
+        copied = []
+        (bdir / "fonts").mkdir(exist_ok=True)
+        for fam in {fonts.get("heading"), fonts.get("body"), fonts.get("mono")} - {None}:
+            for f in _font_files(fam):
+                shutil.copy2(f, bdir / "fonts" / f.name)
+                copied.append(f.name)
+        res_dir = _android_res(ws, str(a["project"])) if a.get("project") else None
+        if res_dir:
+            (res_dir / "font").mkdir(exist_ok=True)
+            for f in (bdir / "fonts").glob("*.ttf"):
+                shutil.copy2(f, res_dir / "font" / (re.sub(r"[^a-z0-9]+", "_", f.stem.lower()) + ".ttf"))
+        # tokens.css
+        def css_vars(c):
+            return "\n".join(f"  --{re.sub(r'([A-Z])', lambda m: '-' + m.group(1).lower(), k)}: {v};" for k, v in c.items())
+        r_ = cur.get("radius", {})
+        ff = lambda fam: (f'"{fam}", ' if fam else "") + "system-ui, sans-serif"
+        faces = "\n".join(
+            f'@font-face {{ font-family: "{fam}"; src: url("fonts/{f.name}") format("truetype"); font-weight: '
+            f'{ {"Regular": 400, "Medium": 500, "SemiBold": 600, "Bold": 700, "ExtraBold": 800}.get(f.stem.split("-")[-1], 400)}; }}'
+            for fam in {fonts.get("heading"), fonts.get("body"), fonts.get("mono")} - {None} for f in _font_files(fam))
+        (bdir / "tokens.css").write_text(
+            f"/* Brand kit: {cur['name']} — dibuat 9droid */\n{faces}\n:root {{\n{css_vars(cur['colors']['light'])}\n"
+            f"  --radius-sm: {r_.get('sm', 8)}px;\n  --radius-md: {r_.get('md', 12)}px;\n  --radius-lg: {r_.get('lg', 20)}px;\n"
+            f"  --font-heading: {ff(fonts.get('heading'))};\n  --font-body: {ff(fonts.get('body'))};\n  --font-mono: {ff(fonts.get('mono'))}, monospace;\n}}\n"
+            f"@media (prefers-color-scheme: dark) {{\n  :root {{\n{css_vars(cur['colors']['dark'])}\n  }}\n}}\n")
+        # Theme.kt (Compose)
+        def kc(h):
+            return "Color(0xFF" + h.lstrip("#").upper()[-6:] + ")"
+        def scheme(c, fn):
+            m = {"primary": "primary", "onPrimary": "onPrimary", "secondary": "secondary", "accent": "tertiary", "background": "background",
+                 "surface": "surface", "elevated": "surfaceVariant", "text": "onBackground", "muted": "onSurfaceVariant", "border": "outline", "error": "error"}
+            parts = [f"    {m[k]} = {kc(v)}" for k, v in c.items() if k in m]
+            if "text" in c:
+                parts.append(f"    onSurface = {kc(c['text'])}")
+            return f"val Brand{fn} = {fn.lower()}ColorScheme(\n" + ",\n".join(parts) + "\n)"
+        wmap = {"Regular": "Normal", "Medium": "Medium", "SemiBold": "SemiBold", "Bold": "Bold", "ExtraBold": "ExtraBold"}
+        def family_kt(fam, var):
+            fs = _font_files(fam) if fam else []
+            if not fs:
+                return f"val {var} = FontFamily.Default"
+            items = ", ".join(f"Font(R.font.{re.sub(r'[^a-z0-9]+', '_', f.stem.lower())}, FontWeight.{wmap.get(f.stem.split('-')[-1], 'Normal')})" for f in fs)
+            return f"val {var} = FontFamily({items})"
+        (bdir / "Theme.kt").write_text(f"""// Brand kit "{cur['name']}" — dibuat 9droid. Ganti 'package' sesuai proyek; font ada di res/font.
+package com.example.app.ui.theme
+
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+
+{scheme(cur['colors']['light'], 'Light')}
+
+{scheme(cur['colors']['dark'], 'Dark')}
+
+{family_kt(fonts.get('heading'), 'HeadingFont')}
+{family_kt(fonts.get('body'), 'BodyFont')}
+
+private val base = Typography()
+val BrandTypography = Typography(
+    displayLarge = base.displayLarge.copy(fontFamily = HeadingFont), displayMedium = base.displayMedium.copy(fontFamily = HeadingFont),
+    headlineLarge = base.headlineLarge.copy(fontFamily = HeadingFont), headlineMedium = base.headlineMedium.copy(fontFamily = HeadingFont),
+    headlineSmall = base.headlineSmall.copy(fontFamily = HeadingFont), titleLarge = base.titleLarge.copy(fontFamily = HeadingFont),
+    titleMedium = base.titleMedium.copy(fontFamily = BodyFont), titleSmall = base.titleSmall.copy(fontFamily = BodyFont),
+    bodyLarge = base.bodyLarge.copy(fontFamily = BodyFont), bodyMedium = base.bodyMedium.copy(fontFamily = BodyFont),
+    bodySmall = base.bodySmall.copy(fontFamily = BodyFont), labelLarge = base.labelLarge.copy(fontFamily = BodyFont),
+    labelMedium = base.labelMedium.copy(fontFamily = BodyFont), labelSmall = base.labelSmall.copy(fontFamily = BodyFont),
+)
+
+val BrandShapes = Shapes(
+    small = RoundedCornerShape({r_.get('sm', 8)}.dp), medium = RoundedCornerShape({r_.get('md', 12)}.dp), large = RoundedCornerShape({r_.get('lg', 20)}.dp)
+)
+
+@Composable
+fun BrandTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) =
+    MaterialTheme(colorScheme = if (dark) BrandDark else BrandLight, typography = BrandTypography, shapes = BrandShapes, content = content)
+""")
+        ic, ai = cur.get("icons", {}), cur.get("appIcon", {})
+        (bdir / "README.md").write_text(
+            f"# Brand: {cur['name']}\n\n{cur.get('desc', '')}\n\n- Suasana: {', '.join(cur.get('mood', []))}\n"
+            f"- Font: judul {fonts.get('heading')}, isi {fonts.get('body')}, kode {fonts.get('mono')} (TTF di brand/fonts, lisensi OFL)\n"
+            f"- Sudut: {r_} · garis ikon {cur.get('stroke', 2)}px\n- Ikon UI: {ic.get('lib')} ({ic.get('style')}) — {ic.get('note', '')}\n"
+            f"- Ikon aplikasi: bentuk {ai.get('shape')}, latar {ai.get('background')}, simbol {ai.get('foreground')} — {ai.get('style', '')}\n"
+            f"- Gaya bahasa: {cur.get('voice', '')}\n\nFile: brand.json (sumber), tokens.css (web), Theme.kt (Compose), fonts/.\n")
+        res = {"text": (f"Brand kit '{cur['name']}' terpasang di /work/brand (brand.json, tokens.css, Theme.kt, README.md, {len(copied)} font)"
+                        + (f"; font juga disalin ke /work/{res_dir.relative_to(base.resolve())}/font" if res_dir else "")
+                        + ". Mulai sekarang semua aset & UI di proyek ini mengikuti brand.json. Papan brand terlampir.")}
+        try:
+            out = icon_job(ws, {"action": "board", "kit": cur, "out": "brand/board.png"}, timeout=120)
+            res["images"] = [_img_b64(ws, out["preview"])]
+            res["chat_images"] = [(ws, out["preview"], f"Brand kit {cur['name']}")]
+        except Exception as e:
+            res["text"] += f" (papan brand gagal dirender: {e})"
+        return res
+    return "action: list | apply | set | get"
 
 
 # ---------------------------------------------------------------------------
@@ -3169,7 +3776,8 @@ DELEGATE_DEF = {"name": "delegate_to_agent", "description": "Serahkan sub-tugas 
                                 "required": ["agent", "task"]}}
 CORE_RUNNER = ["shell", "job_status", "write_files", "read_file", "list_files", "file_link", "build_android",
                "publish_preview", "browse", "transcribe", "service", "database", "schedule", "workspace",
-               "semantic_search", "ocr", "image_tools", "clean_audio", "local_image", "huggingface"]
+               "semantic_search", "ocr", "image_tools", "clean_audio", "local_image", "huggingface",
+               "make_app_icon", "ui_icon", "vectorize", "brand_kit"]
 
 VERIFY_NUDGE = ("[Pemeriksaan otomatis 9droid] Sebelum melapor selesai, VERIFIKASI hasilmu dengan bukti nyata: jalankan/build/tes "
                 "kode yang diubah, lihat dokumen/PDF/gambar dengan read_file (tampil sebagai gambar), buka website dengan browse "
@@ -3187,6 +3795,9 @@ VPS_CHAT_NOTE = """
 - Playground (alat interaktif: desain UI, palet, regex, peta konsep, review dokumen/diff, peta kode, grafik CSV, alur, wireframe,
   uji responsif, formulir, format pesan, ikon, kurva animasi, jadwal): canvas type=playground + template + data. Pengguna mengatur,
   lalu menekan "Kirim ke agent" — hasilnya datang sebagai pesan berikutnya.
+- Aset visual: ikon aplikasi → make_app_icon (tulis SVG → lihat pratinjau → perbaiki → pasang); ragu arah desain → action=concepts
+  supaya pengguna memilih. Ikon tombol/menu → ui_icon (jangan menggambar sendiri). Logo/sketsa bitmap → vectorize. Ilustrasi/foto/latar
+  → generate_image (BUKAN untuk ikon). Bila /work/brand/brand.json ada, semua warna/font/sudut/ikon WAJIB mengikutinya; minta gaya → brand_kit.
 - Melihat hasil sendiri: read_file langsung menampilkan gambar, PDF, dan docx/xlsx/pptx sebagai gambar halaman; browse menerima path
   lokal (/work/situs/index.html). Tidak perlu menerbitkan website/subdomain untuk mengecek — publish_preview hanya bila pengguna
   butuh link. Dokumen dikirim dengan file_link (pengguna membukanya di kanvas aplikasi).
@@ -3398,6 +4009,8 @@ def exec_tool(run, agent, name, args, depth, parent_step):
                 run.setdefault("_vision", []).append(im)
             for w, rel, label in out.get("chat_images", []):
                 run.setdefault("images", []).append({"ws": w, "path": rel, "prompt": label})
+            for op in out.get("canvas_ops", []):
+                run["canvas_ops"] = [o for o in run.get("canvas_ops", []) if o["id"] != op["id"]] + [op]
             for w, rel, label in out.get("chat_audio", []):
                 run.setdefault("audio", []).append({"ws": w, "path": rel, "name": label})
             if out.get("chat_images") or out.get("chat_audio"):
@@ -4857,6 +5470,7 @@ HANDLERS = {
     "schedule": tool_schedule, "workspace": tool_workspace,
     "semantic_search": tool_semantic_search, "ocr": tool_ocr, "image_tools": tool_image_tools, "clean_audio": tool_clean_audio,
     "local_image": tool_local_image, "huggingface": tool_huggingface,
+    "make_app_icon": tool_make_app_icon, "ui_icon": tool_ui_icon, "vectorize": tool_vectorize, "brand_kit": tool_brand_kit,
 }
 
 # ---------------------------------------------------------------------------

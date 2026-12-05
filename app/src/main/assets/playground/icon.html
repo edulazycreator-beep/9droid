@@ -13,6 +13,29 @@
 </style></head>
 <body>
 <script>
+if (PG.data && Array.isArray(PG.data.concepts) && PG.data.concepts.length) {
+  // Mode pilih konsep: konsep dari agent (make_app_icon action=concepts).
+  const C = PG.data.concepts; let pick = null, note = '';
+  PG.head('Pilih konsep ikon', `${C.length} konsep untuk ${PG.data.name || 'aplikasimu'} — ketuk satu, beri catatan bila perlu.`);
+  const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+  const grid = PG.el('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' } }); w.append(grid);
+  const cards = C.map(c => {
+    const card = PG.el('div', { class: 'card', style: { cursor: 'pointer', textAlign: 'center', transition: 'border-color .15s' } },
+      PG.el('div', { style: { background: 'linear-gradient(160deg,#2b3a67,#5b2a52)', borderRadius: '12px', padding: '14px 0 10px' } },
+        PG.el('img', { src: c.img, style: { width: '96px', height: '96px', display: 'block', margin: '0 auto' } }),
+        PG.el('div', { style: { display: 'flex', justifyContent: 'center', gap: '12px', marginTop: '8px', alignItems: 'center' } },
+          PG.el('img', { src: c.img, style: { width: '48px', height: '48px' } }), PG.el('img', { src: c.img, style: { width: '32px', height: '32px' } }))),
+      PG.el('div', { style: { fontWeight: 650, margin: '8px 0 4px' } }, `${c.id} · ${c.name}`),
+      PG.el('div', { class: 'muted', style: { fontSize: '12px', textAlign: 'left' } }, (c.issues && c.issues.length) ? c.issues.map(x => '⚠ ' + x).join('\n') : '✓ lolos pemeriksaan'));
+    card.onclick = () => { pick = c; cards.forEach(x => x.style.borderColor = 'var(--line)'); card.style.borderColor = 'var(--accent)'; PG.update(); };
+    grid.append(card); return card;
+  });
+  PG.text(w, 'Catatan perbaikan (opsional)', '', v => note = v, { area: true, rows: 2, placeholder: 'mis. warnanya lebih gelap, simbol sedikit lebih besar' });
+  PG.prompt(() => pick
+    ? `Saya pilih konsep ${pick.id} (${pick.name}) untuk ikon ${PG.data.name || 'aplikasi'}.${note.trim() ? ' Catatan: ' + note.trim() + '.' : ''} ` +
+      `Poles konsep itu (selesaikan catatan pemeriksaan bila ada; SVG-nya ada di /work/icon/konsep/${pick.id}-foreground.svg), lalu make_app_icon action=build dan pasang ke proyek.`
+    : 'Ketuk salah satu konsep dulu.', { sendLabel: 'Pakai konsep ini' });
+} else {
 const d = Object.assign({ shape: 'lingkaran', bg1: '#111114', bg2: '#e5383b', grad: true, glyph: '9', fg: '#ffffff', size: 56, weight: 800, shadow: true, name: '9droid', font: 'sans' }, PG.data);
 const fonts = { sans: 'system-ui, sans-serif', serif: 'Georgia, serif', mono: 'ui-monospace, monospace', bulat: '"Nunito", "Varela Round", system-ui' };
 PG.head('Pembuat ikon & splash', 'Atur ikon aplikasi, lihat di layar utama, lalu ekspor PNG.');
@@ -58,7 +81,8 @@ PG.seg(c, 'Font', [{ v: 'sans', t: 'Sans' }, { v: 'bulat', t: 'Bulat' }, { v: 's
 PG.seg(c, 'Tebal', [{ v: 500, t: 'Sedang' }, { v: 700, t: 'Tebal' }, { v: 900, t: 'Hitam' }], d.weight, v => (d.weight = v, render()));
 PG.toggle(c, 'Bayangan simbol', d.shadow, v => (d.shadow = v, render()));
 render();
-PG.prompt(() => `Buat ikon aplikasi "${d.name}" sebagai adaptive icon Android (vector drawable + semua ukuran mipmap): bentuk ${d.shape}, latar ${d.grad ? `gradasi diagonal ${d.bg1.toUpperCase()} → ${d.bg2.toUpperCase()}` : d.bg1.toUpperCase()}, simbol "${d.glyph}" warna ${d.fg.toUpperCase()} ukuran ${d.size}% dari ikon, font ${d.font} ${d.weight}${d.shadow ? ', bayangan lembut' : ''}. Pakai juga untuk splash screen (latar ${d.bg1.toUpperCase()}).`,
+PG.prompt(() => `Buat ikon aplikasi "${d.name}" dengan make_app_icon (tulis SVG, lihat pratinjau, perbaiki, lalu pasang ke proyek): bentuk ${d.shape}, latar ${d.grad ? `gradasi diagonal ${d.bg1.toUpperCase()} → ${d.bg2.toUpperCase()}` : d.bg1.toUpperCase()}, simbol "${d.glyph}" warna ${d.fg.toUpperCase()} ukuran ${d.size}% dari ikon, font ${d.font} ${d.weight}${d.shadow ? ', bayangan lembut' : ''}. Pakai juga untuk splash screen (latar ${d.bg1.toUpperCase()}).`,
   { extra: [{ t: 'Ekspor PNG', on: () => PG.share((d.name || 'ikon').replace(/\W+/g, '-') + '-512.png', 'image/png', cv.toDataURL('image/png')) }] });
+}
 </script>
 </body></html>

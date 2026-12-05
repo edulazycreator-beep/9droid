@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Brand kit</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  .kit { border-radius: var(--r); border: 1.5px solid var(--line); overflow: hidden; margin-bottom: 12px; transition: border-color .15s; }
+  .kit.on { border-color: var(--accent); }
+  .kit .top { padding: 14px; }
+  .kit .nm { font-weight: 700; font-size: 16px; } .kit .ds { font-size: 13px; margin-top: 2px; opacity: .75; }
+  .sw { display: flex; height: 30px; } .sw div { flex: 1; }
+  .demo { display: flex; gap: 12px; align-items: center; padding: 12px 14px; }
+  .demo .card2 { flex: 1; padding: 10px 12px; font-size: 13px; } .demo .btn2 { padding: 8px 14px; font-weight: 650; font-size: 13px; white-space: nowrap; }
+  .ai { width: 46px; height: 46px; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 22px; flex: 0 0 auto; }
+  .meta { font-size: 12px; padding: 0 14px 12px; opacity: .7; }
+</style></head>
+<body>
+<script>
+const kits = (PG.data && PG.data.kits) || [];
+let mode = 'dark', pick = null, primary = null;
+PG.head('Brand kit', `${kits.length} gaya siap pakai — warna, font, sudut, ikon. Pilih satu untuk proyekmu.`);
+const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+PG.seg(w, 'Tampilan', [{ v: 'dark', t: 'Gelap' }, { v: 'light', t: 'Terang' }], mode, v => { mode = v; draw(); });
+const list = PG.el('div', { style: { marginTop: '8px' } }); w.append(list);
+const extra = PG.el('div'); w.append(extra);
+function shapeRadius(s) { return s === 'lingkaran' ? '50%' : s === 'kotak' ? '8px' : '30%'; }
+function draw() {
+  list.innerHTML = '';
+  kits.forEach(k => {
+    const c = k.colors[mode], r = k.radius || {};
+    const kit = PG.el('div', { class: 'kit' + (pick === k ? ' on' : ''), style: { background: c.background, color: c.text } },
+      PG.el('div', { class: 'top' }, PG.el('div', { class: 'nm', style: { fontFamily: `"${k.fonts.heading}", system-ui` } }, k.name), PG.el('div', { class: 'ds' }, k.desc)),
+      PG.el('div', { class: 'sw' }, ['primary', 'secondary', 'accent', 'surface', 'muted', 'border'].map(x => PG.el('div', { style: { background: c[x] } }))),
+      PG.el('div', { class: 'demo' },
+        PG.el('div', { class: 'ai', style: { background: k.appIcon.background, color: k.appIcon.foreground, borderRadius: shapeRadius(k.appIcon.shape) } }, k.name.trim()[0]),
+        PG.el('div', { class: 'card2', style: { background: c.surface, border: `1px solid ${c.border}`, borderRadius: (r.md || 12) + 'px', fontFamily: `"${k.fonts.body}", system-ui` } },
+          PG.el('b', {}, 'Judul'), PG.el('div', { style: { color: c.muted } }, 'Contoh teks isi')),
+        PG.el('div', { class: 'btn2', style: { background: (pick === k && primary) || c.primary, color: c.onPrimary, borderRadius: (r.md || 12) + 'px', fontFamily: `"${k.fonts.body}", system-ui`,
+          border: k.extras && k.extras.border ? `2px solid ${c.border}` : 'none', boxShadow: k.extras && k.extras.shadow ? k.extras.shadow : 'none' } }, 'Tombol')),
+      PG.el('div', { class: 'meta' }, `Font ${k.fonts.heading} / ${k.fonts.body} · ikon ${k.icons.lib} ${k.stroke}px · sudut ${r.sm}/${r.md}/${r.lg}`));
+    kit.onclick = () => { pick = k; primary = null; draw(); drawExtra(); };
+    list.append(kit);
+  });
+  PG.update();
+}
+function drawExtra() {
+  extra.innerHTML = '';
+  if (!pick) return;
+  PG.h2(extra, 'Sesuaikan (opsional)');
+  PG.color(extra, 'Warna utama', pick.colors[mode].primary, v => { primary = v; draw(); });
+  extra.append(PG.el('div', { class: 'muted' }, `Suasana: ${(pick.mood || []).join(', ')} · gaya bahasa: ${pick.voice || '-'}`));
+}
+draw();
+PG.prompt(() => {
+  if (!pick) return 'Ketuk salah satu brand kit dulu.';
+  const ov = primary ? `, overrides {"colors":{"light":{"primary":"${primary}"},"dark":{"primary":"${primary}"}}}` : '';
+  return `Pakai brand kit "${pick.name}" untuk proyek ini: brand_kit action=apply id=${pick.id}${ov} (salin font ke proyek Android bila ada). ` +
+    `Lalu terapkan ke aplikasi: tema (Theme.kt: warna terang/gelap, font, sudut), ikon UI dari ${pick.icons.lib} dengan garis ${pick.stroke}px, ` +
+    `dan ikon aplikasi bergaya "${pick.appIcon.style}". Tunjukkan papan brand-nya.`;
+}, { sendLabel: 'Pakai brand kit' });
+</script>
+</body></html>

@@ -1,0 +1,146 @@
+[
+  {
+    "id": "9droid", "name": "9droid Merah-Hitam", "desc": "Tegas, teknologi, gelap dengan aksen merah menyala.",
+    "mood": ["tegas", "teknologi", "modern"],
+    "colors": {
+      "light": {"primary": "#D62F33", "onPrimary": "#FFFFFF", "secondary": "#1C1C22", "accent": "#E5383B", "background": "#F6F6F8", "surface": "#FFFFFF", "elevated": "#EEEEF2", "text": "#121216", "muted": "#5E5E68", "border": "#DCDCE2", "success": "#1F9D55", "warning": "#C98A12", "error": "#D62F33"},
+      "dark": {"primary": "#E5383B", "onPrimary": "#FFFFFF", "secondary": "#F3F3F5", "accent": "#FF5A5D", "background": "#0B0B0D", "surface": "#141418", "elevated": "#1C1C22", "text": "#F3F3F5", "muted": "#9A9AA4", "border": "#2A2A31", "success": "#3CCF7A", "warning": "#F2B84B", "error": "#FF5A5D"}
+    },
+    "fonts": {"heading": "Space Grotesk", "body": "Inter", "mono": "JetBrains Mono"},
+    "radius": {"sm": 8, "md": 14, "lg": 22}, "spacing": 4, "stroke": 2,
+    "icons": {"lib": "lucide", "style": "outline", "note": "garis 2px, ujung membulat"},
+    "appIcon": {"shape": "squircle", "background": "#111114", "foreground": "#E5383B", "style": "simbol geometris tebal, satu warna aksen di latar gelap"},
+    "voice": "singkat, percaya diri, ramah"
+  },
+  {
+    "id": "material-baseline", "name": "Material You (dasar)", "desc": "Gaya bawaan Material 3 Google — aman, akrab bagi pengguna Android.",
+    "mood": ["netral", "akrab", "android"],
+    "colors": {
+      "light": {"primary": "#6750A4", "onPrimary": "#FFFFFF", "secondary": "#625B71", "accent": "#7D5260", "background": "#FEF7FF", "surface": "#FFFFFF", "elevated": "#F3EDF7", "text": "#1D1B20", "muted": "#49454F", "border": "#CAC4D0", "success": "#2E7D32", "warning": "#B26A00", "error": "#B3261E"},
+      "dark": {"primary": "#D0BCFF", "onPrimary": "#381E72", "secondary": "#CCC2DC", "accent": "#EFB8C8", "background": "#141218", "surface": "#1D1B20", "elevated": "#2B2930", "text": "#E6E0E9", "muted": "#CAC4D0", "border": "#49454F", "success": "#81C784", "warning": "#FFB74D", "error": "#F2B8B5"}
+    },
+    "fonts": {"heading": "Inter", "body": "Inter", "mono": "JetBrains Mono"},
+    "radius": {"sm": 8, "md": 12, "lg": 28}, "spacing": 4, "stroke": 2,
+    "icons": {"lib": "material", "style": "rounded", "note": "Material Symbols rounded"},
+    "appIcon": {"shape": "lingkaran", "background": "#EADDFF", "foreground": "#6750A4", "style": "bentuk sederhana, warna tonal"},
+    "voice": "jelas dan membantu"
+  },
+  {
+    "id": "cupertino", "name": "Bersih ala iOS", "desc": "Putih lapang, biru sistem, tipografi rapi.",
+    "mood": ["bersih", "premium", "lapang"],
+    "colors": {
+      "light": {"primary": "#007AFF", "onPrimary": "#FFFFFF", "secondary": "#5856D6", "accent": "#34C759", "background": "#F2F2F7", "surface": "#FFFFFF", "elevated": "#E5E5EA", "text": "#000000", "muted": "#6C6C70", "border": "#D1D1D6", "success": "#34C759", "warning": "#FF9500", "error": "#FF3B30"},
+      "dark": {"primary": "#0A84FF", "onPrimary": "#FFFFFF", "secondary": "#5E5CE6", "accent": "#30D158", "background": "#000000", "surface": "#1C1C1E", "elevated": "#2C2C2E", "text": "#FFFFFF", "muted": "#98989D", "border": "#38383A", "success": "#30D158", "warning": "#FF9F0A", "error": "#FF453A"}
+    },
+    "fonts": {"heading": "Inter", "body": "Inter", "mono": "JetBrains Mono"},
+    "radius": {"sm": 8, "md": 12, "lg": 20}, "spacing": 4, "stroke": 1.75,
+    "icons": {"lib": "lucide", "style": "outline", "note": "garis tipis 1.75px"},
+    "appIcon": {"shape": "squircle", "background": "#007AFF", "foreground": "#FFFFFF", "style": "glyph putih sederhana di gradasi halus"},
+    "voice": "tenang dan rapi"
+  },
+  {
+    "id": "nusantara", "name": "Nusantara Hangat", "desc": "Terakota & hijau toska, nuansa lokal yang hangat.",
+    "mood": ["hangat", "lokal", "budaya"],
+    "colors": {
+      "light": {"primary": "#B4471F", "onPrimary": "#FFFFFF", "secondary": "#0F766E", "accent": "#D9A441", "background": "#FBF6EF", "surface": "#FFFFFF", "elevated": "#F3EADF", "text": "#2B1D14", "muted": "#6E5A4C", "border": "#E4D6C6", "success": "#2F7D4F", "warning": "#C1851B", "error": "#B42318"},
+      "dark": {"primary": "#E07A4F", "onPrimary": "#2B1206", "secondary": "#2DD4BF", "accent": "#E9BE63", "background": "#17110D", "surface": "#211913", "elevated": "#2C221A", "text": "#F6EEE6", "muted": "#B8A797", "border": "#3A2E24", "success": "#5CC48A", "warning": "#E9BE63", "error": "#F97066"}
+    },
+    "fonts": {"heading": "Plus Jakarta Sans", "body": "Plus Jakarta Sans", "mono": "JetBrains Mono"},
+    "radius": {"sm": 6, "md": 12, "lg": 18}, "spacing": 4, "stroke": 2,
+    "icons": {"lib": "tabler", "style": "outline", "note": "garis 2px"},
+    "appIcon": {"shape": "squircle", "background": "#B4471F", "foreground": "#FBF6EF", "style": "motif sederhana terinspirasi ornamen, tetap minimal"},
+    "voice": "ramah dan membumi"
+  },
+  {
+    "id": "fintech", "name": "Fintech Tepercaya", "desc": "Biru tua & hijau — kesan aman, stabil, profesional.",
+    "mood": ["aman", "profesional", "stabil"],
+    "colors": {
+      "light": {"primary": "#0B3D91", "onPrimary": "#FFFFFF", "secondary": "#16A34A", "accent": "#2563EB", "background": "#F5F7FB", "surface": "#FFFFFF", "elevated": "#EBF0F8", "text": "#0F172A", "muted": "#526077", "border": "#D6DEEA", "success": "#16A34A", "warning": "#D97706", "error": "#DC2626"},
+      "dark": {"primary": "#5B8DEF", "onPrimary": "#06173A", "secondary": "#4ADE80", "accent": "#60A5FA", "background": "#0A1020", "surface": "#111A2E", "elevated": "#18233B", "text": "#E8EEF9", "muted": "#94A3B8", "border": "#24314C", "success": "#4ADE80", "warning": "#FBBF24", "error": "#F87171"}
+    },
+    "fonts": {"heading": "DM Sans", "body": "DM Sans", "mono": "JetBrains Mono"},
+    "radius": {"sm": 6, "md": 10, "lg": 16}, "spacing": 4, "stroke": 1.75,
+    "icons": {"lib": "tabler", "style": "outline", "note": "garis 1.75px, konsisten"},
+    "appIcon": {"shape": "squircle", "background": "#0B3D91", "foreground": "#FFFFFF", "style": "monogram tegas, aksen hijau kecil"},
+    "voice": "jelas, tepercaya, tanpa jargon"
+  },
+  {
+    "id": "pastel", "name": "Pastel Ceria", "desc": "Lembut, bulat, menyenangkan — cocok untuk anak, gaya hidup, hobi.",
+    "mood": ["ceria", "lembut", "ramah"],
+    "colors": {
+      "light": {"primary": "#E85D9A", "onPrimary": "#FFFFFF", "secondary": "#5B8DEF", "accent": "#F7B32B", "background": "#FFF7FB", "surface": "#FFFFFF", "elevated": "#FDEEF5", "text": "#2D2340", "muted": "#776C8A", "border": "#F1DCE7", "success": "#3DBE8B", "warning": "#F2A93B", "error": "#E5484D"},
+      "dark": {"primary": "#F48FBF", "onPrimary": "#3A0B23", "secondary": "#8FB2F7", "accent": "#F9C861", "background": "#1A1522", "surface": "#231C2D", "elevated": "#2E2539", "text": "#F7EEF7", "muted": "#B8ABC6", "border": "#3B3047", "success": "#6FD8AE", "warning": "#F9C861", "error": "#FF7A7F"}
+    },
+    "fonts": {"heading": "Nunito", "body": "Nunito", "mono": "JetBrains Mono"},
+    "radius": {"sm": 12, "md": 18, "lg": 28}, "spacing": 4, "stroke": 2.25,
+    "icons": {"lib": "tabler", "style": "outline", "note": "garis tebal 2.25px, sudut bulat"},
+    "appIcon": {"shape": "lingkaran", "background": "#FDE2EF", "foreground": "#E85D9A", "style": "karakter/benda lucu sederhana, bentuk bulat"},
+    "voice": "ceria dan hangat"
+  },
+  {
+    "id": "neo-brutal", "name": "Neo-Brutal", "desc": "Garis hitam tebal, kuning cerah, bayangan keras — berani & beda.",
+    "mood": ["berani", "unik", "muda"],
+    "colors": {
+      "light": {"primary": "#FFDE59", "onPrimary": "#111111", "secondary": "#7B61FF", "accent": "#FF6B6B", "background": "#FFF9E8", "surface": "#FFFFFF", "elevated": "#FFF1C2", "text": "#111111", "muted": "#444444", "border": "#111111", "success": "#2EC27E", "warning": "#FF9F1C", "error": "#FF4D4D"},
+      "dark": {"primary": "#FFDE59", "onPrimary": "#111111", "secondary": "#A495FF", "accent": "#FF8A8A", "background": "#141414", "surface": "#1E1E1E", "elevated": "#2A2A2A", "text": "#FFFFFF", "muted": "#BDBDBD", "border": "#FFFFFF", "success": "#5BE49B", "warning": "#FFB74D", "error": "#FF6B6B"}
+    },
+    "fonts": {"heading": "Space Grotesk", "body": "Space Grotesk", "mono": "JetBrains Mono"},
+    "radius": {"sm": 0, "md": 6, "lg": 10}, "spacing": 4, "stroke": 2.5,
+    "icons": {"lib": "tabler", "style": "outline", "note": "garis tebal 2.5px"},
+    "appIcon": {"shape": "kotak", "background": "#FFDE59", "foreground": "#111111", "style": "bentuk tegas dengan garis tepi hitam tebal & bayangan keras"},
+    "voice": "lugas dan jenaka",
+    "extras": {"border": "2px solid", "shadow": "4px 4px 0 #111111"}
+  },
+  {
+    "id": "minimal-mono", "name": "Minimal Monokrom", "desc": "Hitam-putih murni, fokus pada isi dan tipografi.",
+    "mood": ["minimal", "elegan", "fokus"],
+    "colors": {
+      "light": {"primary": "#111111", "onPrimary": "#FFFFFF", "secondary": "#555555", "accent": "#111111", "background": "#FFFFFF", "surface": "#FAFAFA", "elevated": "#F2F2F2", "text": "#111111", "muted": "#6B6B6B", "border": "#E5E5E5", "success": "#1A7F37", "warning": "#9A6700", "error": "#CF222E"},
+      "dark": {"primary": "#FFFFFF", "onPrimary": "#000000", "secondary": "#AAAAAA", "accent": "#FFFFFF", "background": "#000000", "surface": "#0E0E0E", "elevated": "#1A1A1A", "text": "#FFFFFF", "muted": "#9A9A9A", "border": "#262626", "success": "#3FB950", "warning": "#D29922", "error": "#F85149"}
+    },
+    "fonts": {"heading": "Inter", "body": "Inter", "mono": "JetBrains Mono"},
+    "radius": {"sm": 4, "md": 8, "lg": 12}, "spacing": 4, "stroke": 1.5,
+    "icons": {"lib": "lucide", "style": "outline", "note": "garis tipis 1.5px"},
+    "appIcon": {"shape": "squircle", "background": "#111111", "foreground": "#FFFFFF", "style": "huruf/garis tunggal yang sangat sederhana"},
+    "voice": "hemat kata"
+  },
+  {
+    "id": "alam", "name": "Alam Segar", "desc": "Hijau daun & krem — sehat, organik, ramah lingkungan.",
+    "mood": ["segar", "organik", "sehat"],
+    "colors": {
+      "light": {"primary": "#2F7D4F", "onPrimary": "#FFFFFF", "secondary": "#8A6D3B", "accent": "#A3C14A", "background": "#F7F8F1", "surface": "#FFFFFF", "elevated": "#EEF1E4", "text": "#1E2B22", "muted": "#5C6B5F", "border": "#DCE3D2", "success": "#2F7D4F", "warning": "#C08A1E", "error": "#C2412D"},
+      "dark": {"primary": "#6FCF97", "onPrimary": "#0D2817", "secondary": "#D4B483", "accent": "#C5E06B", "background": "#0F1511", "surface": "#161E18", "elevated": "#1E2820", "text": "#EEF4EC", "muted": "#A3B1A5", "border": "#2A362D", "success": "#6FCF97", "warning": "#E8C15A", "error": "#F08A74"}
+    },
+    "fonts": {"heading": "DM Sans", "body": "DM Sans", "mono": "JetBrains Mono"},
+    "radius": {"sm": 8, "md": 14, "lg": 24}, "spacing": 4, "stroke": 2,
+    "icons": {"lib": "lucide", "style": "outline", "note": "garis 2px"},
+    "appIcon": {"shape": "lingkaran", "background": "#2F7D4F", "foreground": "#F7F8F1", "style": "daun/bentuk organik sederhana"},
+    "voice": "tenang dan menyemangati"
+  },
+  {
+    "id": "kuliner", "name": "Kuliner Hangat", "desc": "Oranye & merah marun — bikin lapar, cocok untuk makanan & toko.",
+    "mood": ["menggugah", "hangat", "energik"],
+    "colors": {
+      "light": {"primary": "#E85D04", "onPrimary": "#FFFFFF", "secondary": "#6A040F", "accent": "#FFBA08", "background": "#FFF8F1", "surface": "#FFFFFF", "elevated": "#FFEEDD", "text": "#2A1208", "muted": "#7A5A48", "border": "#F2DCCB", "success": "#3A8A3A", "warning": "#E09F00", "error": "#C1121F"},
+      "dark": {"primary": "#FF8A3D", "onPrimary": "#2A1002", "secondary": "#E5737E", "accent": "#FFCB47", "background": "#160D08", "surface": "#20140D", "elevated": "#2B1C13", "text": "#FFF1E6", "muted": "#C3A592", "border": "#3A281D", "success": "#7BC67B", "warning": "#FFCB47", "error": "#FF6B6B"}
+    },
+    "fonts": {"heading": "Poppins", "body": "Poppins", "mono": "JetBrains Mono"},
+    "radius": {"sm": 10, "md": 16, "lg": 24}, "spacing": 4, "stroke": 2,
+    "icons": {"lib": "tabler", "style": "outline", "note": "garis 2px"},
+    "appIcon": {"shape": "squircle", "background": "#E85D04", "foreground": "#FFF8F1", "style": "ikon makanan sederhana, bentuk penuh"},
+    "voice": "akrab dan menggoda selera"
+  },
+  {
+    "id": "streaming-neon", "name": "Streaming Neon", "desc": "Ungu & cyan menyala di latar gelap — live, gaming, kreator.",
+    "mood": ["energik", "live", "malam"],
+    "colors": {
+      "light": {"primary": "#6D28D9", "onPrimary": "#FFFFFF", "secondary": "#0891B2", "accent": "#DB2777", "background": "#F7F5FF", "surface": "#FFFFFF", "elevated": "#EEE9FF", "text": "#16112B", "muted": "#5F5A7A", "border": "#DDD6F5", "success": "#059669", "warning": "#D97706", "error": "#E11D48"},
+      "dark": {"primary": "#8B5CF6", "onPrimary": "#FFFFFF", "secondary": "#22D3EE", "accent": "#F472B6", "background": "#0B0814", "surface": "#141024", "elevated": "#1D1733", "text": "#F1EEFF", "muted": "#A49CC5", "border": "#2C2448", "success": "#34D399", "warning": "#FBBF24", "error": "#FB7185"}
+    },
+    "fonts": {"heading": "Space Grotesk", "body": "Inter", "mono": "JetBrains Mono"},
+    "radius": {"sm": 8, "md": 14, "lg": 22}, "spacing": 4, "stroke": 2,
+    "icons": {"lib": "lucide", "style": "outline", "note": "garis 2px"},
+    "appIcon": {"shape": "squircle", "background": "#0B0814", "foreground": "#8B5CF6", "style": "simbol putar/siaran dengan gradasi ungu→cyan"},
+    "voice": "bersemangat dan santai"
+  }
+]

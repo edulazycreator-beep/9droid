@@ -94,6 +94,29 @@ jobs:
           grep -q "Halo Kanvas" /tmp/br.txt || { echo "::error::browse lokal"; exit 1; }
           ls /srv/9runner/preview 2>/dev/null | grep -q . && echo "(preview lama ada)" || echo "Tidak ada situs yang diterbitkan ✓"
 
+      - name: Generator aset (ikon aplikasi, ikon UI, vektor, brand kit)
+        run: |
+          TOKEN=$(sudo sed -n 's/^RUNNER_TOKEN=//p' /etc/9runner/env)
+          call() {
+            printf '%s' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}" > /tmp/req.json
+            curl -sf -m 600 -X POST http://127.0.0.1:8787/mcp -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary @/tmp/req.json \
+              | python3 -c "import json,sys;r=json.load(sys.stdin)['result'];c=r['content'];print(c[0]['text'][:1500]);print('GAMBAR', sum(1 for x in c if x.get('type')=='image'));sys.exit(1 if r['isError'] else 0)"
+          }
+          cmp runner/brandkits.json app/src/main/assets/playground/brandkits.json || { echo "::error::brandkits.json di runner & aplikasi berbeda"; exit 1; }
+          sudo ls /srv/9runner/assets/icons/lucide | head -3; sudo cat /srv/9runner/assets/LICENSES.md
+          call shell '{"workspace":"aset","command":"mkdir -p proj/app/src/main/res/mipmap-hdpi && echo x > proj/app/src/main/res/mipmap-hdpi/ic_launcher.webp && touch proj/app/src/main/AndroidManifest.xml && which potrace"'
+          call brand_kit '{"workspace":"aset","action":"apply","id":"9droid","project":"proj"}' | tee /tmp/b.txt
+          grep -q "GAMBAR 1" /tmp/b.txt || { echo "::error::brand kit"; exit 1; }
+          call ui_icon '{"workspace":"aset","action":"search","query":"rumah"}' | tee /tmp/u.txt
+          grep -q "house\|home" /tmp/u.txt && grep -q "GAMBAR 1" /tmp/u.txt || { echo "::error::cari ikon"; exit 1; }
+          call ui_icon '{"workspace":"aset","action":"get","icons":["lucide/house","material/rounded/search"],"format":"vector","project":"proj"}'
+          FG="<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 108 108'><circle cx='54' cy='54' r='24' fill='#E5383B'/></svg>"
+          call make_app_icon "{\"workspace\":\"aset\",\"foreground\":\"$FG\",\"background\":\"#111114\",\"project\":\"proj\"}" | tee /tmp/i.txt
+          grep -q "Terpasang" /tmp/i.txt && grep -q "GAMBAR 1" /tmp/i.txt || { echo "::error::ikon aplikasi"; exit 1; }
+          call shell '{"workspace":"aset","command":"ls proj/app/src/main/res/mipmap-hdpi proj/app/src/main/res/drawable proj/app/src/main/res/font | head -30; test ! -f proj/app/src/main/res/mipmap-hdpi/ic_launcher.webp && convert -size 300x300 xc:white -fill red -draw \"circle 150,150 150,40\" logo.png"'
+          call vectorize '{"workspace":"aset","path":"logo.png","colors":1}' | tee /tmp/v.txt
+          grep -q "Vektor jadi" /tmp/v.txt || { echo "::error::vektorisasi"; exit 1; }
+
       - name: AI lokal (OCR, pencarian makna, pembersih rekaman, hapus latar, gambar gratis, Hugging Face)
         run: |
           TOKEN=$(sudo sed -n 's/^RUNNER_TOKEN=//p' /etc/9runner/env)

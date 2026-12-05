@@ -87,10 +87,13 @@ systemctl enable --now docker >/dev/null 2>&1 || true
 say "Menyiapkan folder…"
 mkdir -p "$APP/bin" "$APP/web" "$ETC" "$DATA"/{ws,jobs,preview,keys,uploads,tasks,db} "$DATA"/cache/{gradle,android,npm,pip,whisper}
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo /nonexistent)"
-for f in server.py Dockerfile bin/browse.py bin/transcribe.py bin/openvoice_onnx.py bin/ai_worker.py web/index.html; do
+for f in server.py Dockerfile brandkits.json bin/browse.py bin/transcribe.py bin/openvoice_onnx.py bin/ai_worker.py bin/icon_tool.py bin/fetch_assets.py web/index.html; do
   if [ -f "$SRC_DIR/install.sh" ] && [ -f "$SRC_DIR/$f" ]; then cp "$SRC_DIR/$f" "$APP/$f"; else curl -fsSL "$RAW/$f" -o "$APP/$f"; fi
 done
 chmod +x "$APP"/bin/*.py
+# Aset desain bebas lisensi (ikon UI, font TTF, palet) untuk generator aset agent — data saja, sekali unduh ±110 MB.
+say "Menyiapkan aset desain (ikon Lucide/Tabler/Material, font Google, palet warna)…"
+python3 "$APP/bin/fetch_assets.py" "$DATA/assets" 2>&1 | tail -1 | sed 's/^/  /' || echo "  ⚠️  Aset desain belum terunduh (coba lagi: 9runner update)"
 docker network inspect 9runner-net >/dev/null 2>&1 || docker network create 9runner-net >/dev/null
 
 NPROC="$(nproc)"; CPUS=$(( NPROC > 8 ? 8 : NPROC ))

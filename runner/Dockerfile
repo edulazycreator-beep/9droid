@@ -30,6 +30,8 @@ RUN pip install --no-cache-dir python-docx openpyxl python-pptx reportlab matplo
 RUN pip install --no-cache-dir playwright faster-whisper \
     && python3 -m playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/*
+# Generator aset: potrace (bitmap → vektor) + fontconfig (font aset untuk render SVG).
+RUN apt-get update && apt-get install -y --no-install-recommends potrace fontconfig && rm -rf /var/lib/apt/lists/*
 RUN git config --global user.name "9droid Runner" \
     && git config --global user.email "runner@9droid.local" \
     && git config --global init.defaultBranch main \

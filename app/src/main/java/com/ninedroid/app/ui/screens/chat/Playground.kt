@@ -77,6 +77,7 @@ object Playground {
         Template("design", "Desain UI", "Warna, sudut, jarak, font komponen → kode Compose", NineIcons.Sparkle),
         Template("palette", "Palet & tema", "Palet dari satu warna + cek kontras → kode tema", NineIcons.Eye),
         Template("regex", "Regex · JSON · cURL", "Uji pola, jelajahi JSON, rakit permintaan API", NineIcons.Terminal),
+        Template("brandkit", "Brand kit", "11 gaya siap pakai: warna, font, sudut, ikon → dipasang ke proyek", NineIcons.Star),
         Template("icon", "Ikon & splash", "Rancang ikon aplikasi, lihat di layar utama, ekspor PNG", NineIcons.Image),
         Template("easing", "Kurva animasi", "Atur kurva & pegas → kode animasi Compose", NineIcons.Pulse),
         Template("schedule", "Jadwal visual", "Pilih hari & jam, lihat 5 waktu berikutnya", NineIcons.History),
@@ -93,6 +94,8 @@ object Playground {
         Template("diff", "Review perubahan kode", "Diff baris per baris + komentar", NineIcons.Swap, "Buat playground review perubahan kode terakhir di proyek ini"),
         Template("codemap", "Peta kode proyek", "File & hubungannya, ketuk untuk membuka", NineIcons.Folder, "Buat playground peta kode proyek ini"),
         Template("chart", "Grafik dari CSV", "Pilih kolom & jenis grafik, ekspor PNG", NineIcons.Pulse, "Buat playground grafik dari file CSV "),
+        Template("icon-concepts", "Konsep ikon aplikasi", "Agent membuat 2–4 konsep, kamu pilih, lalu dipoles & dipasang", NineIcons.Image,
+            "Buatkan 3 konsep ikon aplikasi (make_app_icon action=concepts) untuk aplikasi "),
         Template("responsive", "Uji responsif website", "HP, tablet, desktop berdampingan — tanpa terbit", NineIcons.Server, "Buat playground uji responsif untuk website di folder "),
     )
 
@@ -125,7 +128,12 @@ object Playground {
             if (i >= 0) html.substring(0, i + 6) + inject + html.substring(i + 6) else inject + html
         } else {
             val html = context.assets.open("playground/${o.template}.html").bufferedReader().use { it.readText() }
-            html.replaceFirst("<head>", "<head>$boot")
+            // Brand kit: daftar kit dibawa aplikasi (sama dengan yang ada di VPS), jadi bisa dibuka tanpa internet.
+            val withKits = if (o.template == "brandkit" && !o.dataJson.contains("\"kits\"")) {
+                val kits = context.assets.open("playground/brandkits.json").bufferedReader().use { it.readText() }
+                "<script>window.PG_DATA={\"kits\":${kits.replace("</", "<\\/")}};window.PG_TITLE=\"Brand kit\";</script>"
+            } else boot
+            html.replaceFirst("<head>", "<head>$withKits")
         }
     }
 }
