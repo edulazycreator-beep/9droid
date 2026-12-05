@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Review perubahan kode</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  .file { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); margin-bottom: 10px; overflow: hidden; }
+  .fh { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; font: 600 13px var(--mono); border-bottom: 1px solid var(--line); }
+  .fh small { color: var(--text3); font-weight: 400; }
+  .code { overflow-x: auto; font: 12px/1.55 var(--mono); }
+  .ln { display: flex; white-space: pre; min-width: max-content; }
+  .ln .no { flex: 0 0 38px; text-align: right; padding-right: 8px; color: #5c5c66; user-select: none; }
+  .ln .tx { padding-right: 12px; }
+  .ln.add { background: #3ccf7a1a; } .ln.add .tx { color: #b8f5cf; }
+  .ln.del { background: #e5383b1a; } .ln.del .tx { color: #ffb3b4; }
+  .ln.hunk { color: #8ab4ff; background: #4f8cff12; }
+  .ln.has { box-shadow: inset 3px 0 0 var(--warn); }
+  .cmt { background: #f2b84b14; border-top: 1px solid #f2b84b44; border-bottom: 1px solid #f2b84b44; padding: 8px; }
+  .cmt textarea { font-family: system-ui, sans-serif; font-size: 13px; }
+  .verdict { display: flex; gap: 6px; margin: 4px 0 12px; }
+</style></head>
+<body>
+<script>
+const sample = `diff --git a/app/Login.kt b/app/Login.kt
+--- a/app/Login.kt
++++ b/app/Login.kt
+@@ -1,6 +1,9 @@
+ fun masuk(email: String, sandi: String): Boolean {
+-    return auth.signIn(email, sandi)
++    if (email.isBlank() || sandi.length < 8) return false
++    return runCatching { auth.signIn(email.trim(), sandi) }
++        .getOrDefault(false)
+ }`;
+const raw = (PG.data && PG.data.diff) || sample;
+const files = []; let cur = null, nOld = 0, nNew = 0;
+for (const line of raw.split('\n')) {
+  if (line.startsWith('diff --git')) { cur = { name: line.split(' b/').pop(), lines: [], add: 0, del: 0 }; files.push(cur); continue; }
+  if (!cur) { cur = { name: 'perubahan', lines: [], add: 0, del: 0 }; files.push(cur); }
+  if (line.startsWith('+++ ')) { const n = line.slice(4).replace(/^b\//, ''); if (n !== '/dev/null') cur.name = n; continue; }
+  if (line.startsWith('--- ') || line.startsWith('index ') || line.startsWith('new file') || line.startsWith('deleted file')) continue;
+  const m = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/);
+  if (m) { nOld = +m[1]; nNew = +m[2]; cur.lines.push({ t: 'hunk', s: line }); continue; }
+  if (line.startsWith('+')) { cur.lines.push({ t: 'add', s: line, no: nNew++ }); cur.add++; }
+  else if (line.startsWith('-')) { cur.lines.push({ t: 'del', s: line, no: nOld++ }); cur.del++; }
+  else if (line.length || cur.lines.length) { cur.lines.push({ t: 'ctx', s: line, no: nNew++ }); nOld++; }
+}
+const comments = {}; let verdict = 'komentar';
+PG.head('Review perubahan kode', `${files.length} file · +${files.reduce((a, f) => a + f.add, 0)} −${files.reduce((a, f) => a + f.del, 0)} · ketuk baris untuk memberi komentar.`);
+const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+PG.seg(w, 'Keputusan', [{ v: 'setuju', t: '✓ Setujui' }, { v: 'ubah', t: 'Minta perbaikan' }, { v: 'komentar', t: 'Komentar saja' }], verdict, v => verdict = v);
+files.forEach((f, fi) => {
+  const code = PG.el('div', { class: 'code' });
+  f.lines.forEach((l, li) => {
+    const key = fi + ':' + li;
+    const row = PG.el('div', { class: 'ln ' + l.t }, PG.el('span', { class: 'no' }, l.no ?? ''), PG.el('span', { class: 'tx' }, l.s || ' '));
+    const box = PG.el('div', { class: 'cmt', style: { display: 'none' } });
+    const ta = PG.el('textarea', { rows: 2, placeholder: 'Komentar untuk baris ini…' });
+    ta.oninput = () => { if (ta.value.trim()) comments[key] = { file: f.name, no: l.no, line: l.s, text: ta.value.trim() }; else delete comments[key]; row.classList.toggle('has', !!comments[key]); PG.update(); };
+    box.append(ta);
+    if (l.t !== 'hunk') row.addEventListener('click', () => { box.style.display = box.style.display === 'none' ? '' : 'none'; if (box.style.display === '') ta.focus(); });
+    code.append(row, box);
+  });
+  w.append(PG.el('div', { class: 'file' }, PG.el('div', { class: 'fh' }, f.name, PG.el('small', {}, `+${f.add} −${f.del}`)), code));
+});
+PG.prompt(() => {
+  const cs = Object.values(comments);
+  const head = { setuju: 'Review saya: DISETUJUI ✓. ', ubah: 'Review saya: MINTA PERBAIKAN. ', komentar: 'Review saya (komentar): ' }[verdict];
+  if (!cs.length) return head + (verdict === 'setuju' ? 'Lanjutkan (commit/build bila perlu).' : 'Ketuk baris untuk menambah komentar.');
+  return head + `${cs.length} komentar:\n` + cs.map(c => `- ${c.file}:${c.no ?? '?'} \`${c.line.trim().slice(0, 70)}\` → ${c.text}`).join('\n') +
+    (verdict === 'ubah' ? '\nPerbaiki sesuai komentar, lalu tunjukkan diff barunya.' : '');
+}, { sendLabel: 'Kirim review' });
+</script>
+</body></html>

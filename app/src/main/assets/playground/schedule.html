@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jadwal visual</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  .days { display: flex; gap: 6px; flex-wrap: wrap; }
+  .days button { width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--line); background: var(--elev); color: var(--text2); font-weight: 600; }
+  .days button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .next li { padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; } .next { list-style: none; padding: 0; margin: 0; }
+  .cron { font: 600 15px var(--mono); color: var(--warn); }
+</style></head>
+<body>
+<script>
+const d = Object.assign({ task: 'Ringkas berita teknologi hari ini lalu kirim ke chat', freq: 'harian', time: '07:30', days: [1, 2, 3, 4, 5], dom: 1, every: 6, date: '' }, PG.data);
+const DN = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'], DL = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+PG.head('Jadwal visual', 'Atur kapan tugas dijalankan — lihat 5 waktu berikutnya sebelum dibuat.');
+const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+PG.text(w, 'Tugas untuk agent', d.task, v => (d.task = v, refresh()), { area: true, rows: 2 });
+const c = PG.el('div'); w.append(c);
+PG.seg(c, 'Ulangi', ['sekali', 'tiap jam', 'harian', 'mingguan', 'bulanan'], d.freq, v => (d.freq = v, refresh()));
+const timeRow = PG.el('div', { class: 'row' }, PG.el('label', {}, 'Jam'), PG.el('input', { type: 'time', value: d.time, oninput: e => { d.time = e.target.value || '07:00'; refresh(); } }));
+const dateRow = PG.el('div', { class: 'row' }, PG.el('label', {}, 'Tanggal'), PG.el('input', { type: 'date', value: d.date, oninput: e => { d.date = e.target.value; refresh(); } }));
+const daysBox = PG.el('div', { class: 'days' });
+const daysRow = PG.el('div', { class: 'row' }, PG.el('label', {}, 'Hari'), daysBox);
+DN.forEach((n, i) => { const b = PG.el('button', { class: d.days.includes(i) ? 'on' : '' }, n); b.onclick = () => { d.days = d.days.includes(i) ? d.days.filter(x => x !== i) : [...d.days, i].sort(); b.classList.toggle('on'); refresh(); }; daysBox.append(b); });
+const everyBox = PG.el('div'); const domBox = PG.el('div');
+PG.slider(everyBox, 'Setiap', 1, 12, 1, d.every, v => (d.every = v, refresh()), ' jam');
+PG.slider(domBox, 'Tanggal ke-', 1, 28, 1, d.dom, v => (d.dom = v, refresh()));
+c.append(timeRow, dateRow, daysRow, everyBox, domBox);
+PG.h2(w, 'Ringkasan'); const sum = PG.el('div', { class: 'card' }); w.append(sum);
+PG.h2(w, '5 waktu berikutnya'); const next = PG.el('ul', { class: 'card next' }); w.append(next);
+function hm() { const [h, m] = (d.time || '07:00').split(':').map(Number); return [h || 0, m || 0]; }
+function cron() {
+  const [h, m] = hm();
+  return { 'sekali': null, 'tiap jam': `${m} */${d.every} * * *`, harian: `${m} ${h} * * *`, mingguan: `${m} ${h} * * ${d.days.join(',') || '1'}`, bulanan: `${m} ${h} ${d.dom} * *` }[d.freq];
+}
+function human() {
+  const t = d.time;
+  return { 'sekali': d.date ? `sekali pada ${new Date(d.date + 'T' + t).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} pukul ${t}` : `sekali, hari ini/besok pukul ${t}`,
+    'tiap jam': `setiap ${d.every} jam (menit ke-${hm()[1]})`, harian: `setiap hari pukul ${t}`,
+    mingguan: `setiap ${d.days.length === 7 ? 'hari' : d.days.map(i => DL[i]).join(', ') || 'Senin'} pukul ${t}`, bulanan: `setiap tanggal ${d.dom} pukul ${t}` }[d.freq];
+}
+function upcoming() {
+  const [h, m] = hm(), out = [], now = new Date();
+  if (d.freq === 'sekali') { let t = d.date ? new Date(d.date + 'T' + d.time) : new Date(now); if (!d.date) { t.setHours(h, m, 0, 0); if (t <= now) t.setDate(t.getDate() + 1); } return [t]; }
+  let t = new Date(now); t.setSeconds(0, 0);
+  for (let i = 0; i < 60 * 24 * 62 && out.length < 5; i++) {
+    t = new Date(t.getTime() + 60000);
+    const ok = d.freq === 'tiap jam' ? t.getMinutes() === m && t.getHours() % d.every === 0
+      : t.getHours() === h && t.getMinutes() === m && (d.freq === 'harian' || (d.freq === 'mingguan' && (d.days.length ? d.days : [1]).includes(t.getDay())) || (d.freq === 'bulanan' && t.getDate() === d.dom));
+    if (ok) out.push(t);
+  }
+  return out;
+}
+function refresh() {
+  timeRow.style.display = ''; dateRow.style.display = d.freq === 'sekali' ? '' : 'none'; daysRow.style.display = d.freq === 'mingguan' ? '' : 'none';
+  everyBox.style.display = d.freq === 'tiap jam' ? '' : 'none'; domBox.style.display = d.freq === 'bulanan' ? '' : 'none';
+  sum.innerHTML = ''; sum.append(PG.el('div', {}, 'Jalan ' + human()), cron() ? PG.el('div', { class: 'cron', style: { marginTop: '6px' } }, cron()) : null);
+  next.innerHTML = ''; upcoming().forEach(t => next.append(PG.el('li', {}, t.toLocaleString('id-ID', { weekday: 'long', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))));
+  PG.update();
+}
+refresh();
+PG.prompt(() => `Buat jadwal (tool schedule): jalankan ${human()} — ${cron() ? `cron "${cron()}", ` : ''}zona waktu HP saya (${Intl.DateTimeFormat().resolvedOptions().timeZone}).\nTugas: ${d.task}`, { sendLabel: 'Buat jadwal' });
+</script>
+</body></html>

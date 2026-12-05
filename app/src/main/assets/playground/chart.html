@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Grafik dari CSV</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  #chart { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 8px; }
+  #chart svg { width: 100%; height: auto; display: block; }
+  .ychips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .stats div { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+  .stats b { display: block; font-size: 16px; } .stats span { font-size: 11px; color: var(--text3); }
+</style></head>
+<body>
+<script>
+const sampleCsv = 'bulan,penjualan,biaya\nJan,120,80\nFeb,150,90\nMar,90,85\nApr,180,100\nMei,210,120\nJun,170,110';
+const name = (PG.data && PG.data.name) || 'contoh.csv';
+const csv = (PG.data && PG.data.csv) || sampleCsv;
+function parse(text) {
+  const sep = (text.split('\n')[0].match(/;/g) || []).length > (text.split('\n')[0].match(/,/g) || []).length ? ';' : text.includes('\t') ? '\t' : ',';
+  const rows = []; for (const line of text.split(/\r?\n/)) { if (!line.trim()) continue; const out = []; let cur = '', q = false;
+    for (const ch of line) { if (ch === '"') q = !q; else if (ch === sep && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); rows.push(out.map(s => s.trim())); }
+  return rows;
+}
+const rows = parse(csv), head = rows[0] || [], body = rows.slice(1, 2001);
+const num = v => { if (v == null || v === '') return NaN; const s = String(v).replace(/[^\d,.\-]/g, ''); return parseFloat(/,\d{1,2}$/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '')); };
+const numericCols = head.map((h, i) => i).filter(i => body.filter(r => !isNaN(num(r[i]))).length >= body.length * 0.7);
+const textCols = head.map((h, i) => i).filter(i => !numericCols.includes(i));
+const d = { type: 'batang', x: textCols[0] ?? 0, ys: numericCols.filter(i => i !== (textCols[0] ?? 0)).slice(0, 2), sort: 'asli', top: Math.min(30, body.length) };
+const palette = ['#e5383b', '#4f8cff', '#3ccf7a', '#f2b84b', '#b67cff', '#2ec4c4'];
+PG.head('Grafik dari CSV', `${name} · ${body.length} baris · ${head.length} kolom`);
+const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+const box = PG.el('div', { id: 'chart' }); w.append(box);
+const stats = PG.el('div', { class: 'stats' }); w.append(stats);
+const c = PG.el('div'); w.append(c);
+PG.seg(c, 'Jenis', ['batang', 'garis', 'pai', 'sebar'], d.type, v => (d.type = v, draw()));
+const xs = PG.el('select'); head.forEach((h, i) => xs.append(PG.el('option', { value: i, selected: i === d.x }, h))); xs.onchange = () => { d.x = +xs.value; draw(); };
+c.append(PG.el('div', { class: 'row' }, PG.el('label', {}, 'Sumbu X / label'), xs));
+const yc = PG.el('div', { class: 'ychips' });
+numericCols.forEach(i => { const b = PG.el('button', { class: 'chip' + (d.ys.includes(i) ? ' on' : '') }, head[i]); b.onclick = () => { d.ys = d.ys.includes(i) ? d.ys.filter(x => x !== i) : [...d.ys, i]; b.classList.toggle('on'); draw(); }; yc.append(b); });
+c.append(PG.el('div', { class: 'row' }, PG.el('label', {}, 'Nilai'), yc));
+PG.seg(c, 'Urutkan', ['asli', 'terbesar', 'terkecil'], d.sort, v => (d.sort = v, draw()));
+PG.slider(c, 'Tampilkan', 3, Math.max(3, Math.min(100, body.length)), 1, d.top, v => (d.top = v, draw()), ' baris');
+const NS = 'http://www.w3.org/2000/svg';
+function S(tag, a, parent) { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); parent && parent.append(e); return e; }
+let data = [];
+function draw() {
+  data = body.map(r => ({ l: r[d.x], v: d.ys.map(i => num(r[i])) })).filter(r => r.v.every(v => !isNaN(v)));
+  if (d.sort !== 'asli') data.sort((a, b) => d.sort === 'terbesar' ? (b.v[0] ?? 0) - (a.v[0] ?? 0) : (a.v[0] ?? 0) - (b.v[0] ?? 0));
+  data = data.slice(0, d.top);
+  box.innerHTML = '';
+  const W = 640, H = 380, L = 54, R = 14, T = 30, B = 64, svg = S('svg', { viewBox: `0 0 ${W} ${H}`, xmlns: NS });
+  S('rect', { width: W, height: H, fill: '#141418' }, svg);
+  if (!d.ys.length || !data.length) { const t = S('text', { x: W / 2, y: H / 2, fill: '#7c7c86', 'text-anchor': 'middle', 'font-size': 16 }, svg); t.textContent = 'Pilih minimal satu kolom angka'; box.append(svg); return stat(); }
+  // legenda
+  d.ys.forEach((yi, k) => { S('rect', { x: L + k * 130, y: 8, width: 12, height: 12, rx: 3, fill: palette[k % 6] }, svg); const t = S('text', { x: L + 18 + k * 130, y: 18, fill: '#b4b4bd', 'font-size': 12 }, svg); t.textContent = head[yi]; });
+  if (d.type === 'pai') {
+    const tot = data.reduce((a, r) => a + Math.max(0, r.v[0]), 0) || 1; let ang = -Math.PI / 2; const cx = W / 2 - 80, cy = H / 2 + 10, rr = 130;
+    data.forEach((r, i) => { const a = Math.max(0, r.v[0]) / tot * Math.PI * 2, x1 = cx + rr * Math.cos(ang), y1 = cy + rr * Math.sin(ang), x2 = cx + rr * Math.cos(ang + a), y2 = cy + rr * Math.sin(ang + a);
+      S('path', { d: `M${cx},${cy} L${x1},${y1} A${rr},${rr} 0 ${a > Math.PI ? 1 : 0} 1 ${x2},${y2} Z`, fill: i < 6 ? palette[i] : `hsl(${i * 47},55%,55%)`, stroke: '#141418', 'stroke-width': 2 }, svg);
+      if (i < 12) { const t = S('text', { x: W / 2 + 80, y: 50 + i * 24, fill: '#d0d0d6', 'font-size': 12 }, svg); t.textContent = `${r.l} — ${(r.v[0] / tot * 100).toFixed(1)}%`; S('rect', { x: W / 2 + 64, y: 40 + i * 24, width: 10, height: 10, fill: i < 6 ? palette[i] : `hsl(${i * 47},55%,55%)` }, svg); }
+      ang += a; });
+    box.append(svg); return stat();
+  }
+  const all = data.flatMap(r => r.v), mx = Math.max(0, ...all), mn = Math.min(0, ...all), span = (mx - mn) || 1;
+  const y = v => T + (H - T - B) * (1 - (v - mn) / span), pw = (W - L - R) / data.length;
+  for (let i = 0; i <= 4; i++) { const v = mn + span * i / 4, yy = y(v); S('line', { x1: L, x2: W - R, y1: yy, y2: yy, stroke: '#26262d' }, svg); const t = S('text', { x: L - 6, y: yy + 4, fill: '#7c7c86', 'font-size': 11, 'text-anchor': 'end' }, svg); t.textContent = Math.abs(v) >= 1000 ? (v / 1000).toFixed(1) + 'rb' : +v.toFixed(1); }
+  data.forEach((r, i) => { if (data.length <= 16 || i % Math.ceil(data.length / 16) === 0) { const t = S('text', { x: L + pw * (i + .5), y: H - B + 16, fill: '#9a9aa4', 'font-size': 11, 'text-anchor': 'end', transform: `rotate(-35 ${L + pw * (i + .5)} ${H - B + 16})` }, svg); t.textContent = String(r.l).slice(0, 14); } });
+  d.ys.forEach((yi, k) => {
+    const col = palette[k % 6];
+    if (d.type === 'batang') { const bw = pw * 0.8 / d.ys.length; data.forEach((r, i) => { const v = r.v[k]; S('rect', { x: L + pw * i + pw * .1 + bw * k, y: Math.min(y(v), y(0)), width: Math.max(1, bw - 2), height: Math.abs(y(v) - y(0)), rx: 3, fill: col }, svg); }); }
+    else if (d.type === 'garis') { S('polyline', { points: data.map((r, i) => `${L + pw * (i + .5)},${y(r.v[k])}`).join(' '), fill: 'none', stroke: col, 'stroke-width': 2.5 }, svg); if (data.length <= 40) data.forEach((r, i) => S('circle', { cx: L + pw * (i + .5), cy: y(r.v[k]), r: 3.5, fill: col }, svg)); }
+    else data.forEach((r, i) => S('circle', { cx: L + pw * (i + .5), cy: y(r.v[k]), r: 5, fill: col, 'fill-opacity': .75 }, svg));
+  });
+  box.append(svg); stat();
+}
+function stat() {
+  stats.innerHTML = ''; if (!d.ys.length || !data.length) return PG.update();
+  const v = data.map(r => r.v[0]), sum = v.reduce((a, b) => a + b, 0), max = data.reduce((a, r) => r.v[0] > a.v[0] ? r : a, data[0]);
+  [['Total ' + head[d.ys[0]], sum.toLocaleString('id-ID')], ['Rata-rata', (sum / v.length).toLocaleString('id-ID', { maximumFractionDigits: 2 })], ['Tertinggi', `${max.l}`]].forEach(([k, val]) => stats.append(PG.el('div', {}, PG.el('b', {}, val), PG.el('span', {}, k))));
+  PG.update();
+}
+function exportPng() {
+  const svg = box.querySelector('svg'); if (!svg) return; const xml = new XMLSerializer().serializeToString(svg);
+  const img = new Image(); img.onload = () => { const cv = document.createElement('canvas'); cv.width = 1280; cv.height = 760; cv.getContext('2d').drawImage(img, 0, 0, 1280, 760); PG.share(name.replace(/\.\w+$/, '') + '-grafik.png', 'image/png', cv.toDataURL('image/png')); };
+  img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(xml)));
+}
+draw();
+PG.prompt(() => `Analisis data ${PG.data && PG.data.path ? '`/work/' + PG.data.path + '`' : name}: fokus pada ${d.ys.map(i => head[i]).join(' & ') || '(pilih kolom)'} per ${head[d.x]}. Saya sedang melihatnya sebagai grafik ${d.type}${d.sort !== 'asli' ? ` diurutkan ${d.sort}` : ''}.\nBeri 3–5 temuan utama dengan angka (hitung dengan kode), tren/anomali, dan saran tindakan. Buat juga grafik rapi (PNG) untuk laporan.`,
+  { extra: [{ t: 'Ekspor PNG', on: exportPng }] });
+</script>
+</body></html>

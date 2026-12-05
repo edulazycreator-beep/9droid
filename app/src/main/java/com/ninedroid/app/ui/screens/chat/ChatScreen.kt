@@ -177,7 +177,8 @@ data class ChatActions(
     val onShareLink: (String) -> Unit = {},
     val onSteer: () -> Unit = {},
     val onSchedule: () -> Unit = {},
-    val onFiles: () -> Unit = {}
+    val onFiles: () -> Unit = {},
+    val onPlayground: () -> Unit = {}
 )
 
 @Composable
@@ -197,6 +198,10 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
         viewModel.addAttachments(uris)
     }
     var showFiles by remember { mutableStateOf(false) }
+    var showPlayground by remember { mutableStateOf(false) }
+    if (showPlayground) PlaygroundSheet(onDismiss = { showPlayground = false }) { draft -> input = draft }
+    val studio by Playground.studio.collectAsState()
+    if (studio) com.ninedroid.app.ui.mascot.MascotStudioDialog(onDismiss = { Playground.studio.value = false })
     if (showFiles) {
         ProjectFilesSheet(state.currentSession?.id, onDismiss = { showFiles = false }) { p -> input = (input.trimEnd() + " `$p` ").trimStart() }
     }
@@ -302,6 +307,7 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
     FileCanvasHost(busy = state.streaming.active) { text ->
         if (state.streaming.active) viewModel.steer(text) else viewModel.send(text)
     }
+    PlaygroundHost { text -> if (state.streaming.active) viewModel.steer(text) else viewModel.send(text) }
     val latestState by androidx.compose.runtime.rememberUpdatedState(state)
     var wasActive by remember { mutableStateOf(false) }
     LaunchedEffect(state.streaming.active) {
@@ -309,6 +315,15 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
             kotlinx.coroutines.delay(700)
             val last = latestState.messages.lastOrNull { it.role != com.ninedroid.app.data.model.MessageRole.USER && !it.isError }
             last?.let { m ->
+                // Playground buatan agent langsung dibuka (seperti artifact Claude).
+                val pg = com.ninedroid.app.domain.attachments.AttachmentJson.decode(m.attachmentsJson).firstNotNullOfOrNull { a ->
+                    com.ninedroid.app.domain.agent.tools.CanvasTool.idFrom(a)?.let { id ->
+                        container.canvasStore.get(id)?.takeIf { it.type == "playground" }?.let { meta ->
+                            Playground.fromCanvas(meta.title, container.canvasStore.content(id))
+                        }
+                    }
+                }
+                if (pg != null) { Playground.open.value = pg; return@let }
                 WorkResults.extract(m.content).asSequence()
                     .mapNotNull { FileCanvas.targetFor(it.url) as? CanvasTarget.WsFile }
                     .firstOrNull { FileCanvas.ext(it.name) in FileCanvas.DOC_EXT }
@@ -333,6 +348,7 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
                 onStop = viewModel::stop,
                 onSchedule = { scheduling = true },
                 onFiles = { showFiles = true },
+                onPlayground = { showPlayground = true },
                 onSteer = {
                     viewModel.steer(input)
                     input = ""
@@ -430,8 +446,9 @@ fun ChatScreen(
     var showSessionMenu by remember { mutableStateOf(false) }
     var showVps by remember { mutableStateOf(false) }
     var showResults by remember { mutableStateOf(false) }
-    val mascotPos = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication)
-        .container.settingsRepository.settings.collectAsState().value.mascotPosition
+    val appSettings = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication)
+        .container.settingsRepository.settings.collectAsState().value
+    val mascotPos = appSettings.mascotPosition
 
     Box(
         Modifier
@@ -453,7 +470,7 @@ fun ChatScreen(
                 onMore = { showSessionMenu = true },
                 onNewChat = actions.onNewChat,
                 showMore = state.currentSession != null || state.vpsActive,
-                mascotMood = if (mascotPos == "top") com.ninedroid.app.ui.mascot.MascotMood.from(state) else null
+                mascotMood = if (mascotPos == "top") com.ninedroid.app.ui.mascot.MascotMoods.remap(com.ninedroid.app.ui.mascot.MascotMood.from(state), appSettings.mascotMoods) else null
             )
             Box(Modifier.weight(1f)) {
                 // Maskot memudar saat pesan digulir supaya tidak menutupi isi chat.
@@ -1791,6 +1808,10 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                             MenuRow(NineIcons.Folder, "File proyek (VPS)") {
                                 plusMenu = false
                                 actions.onFiles()
+                            }
+                            MenuRow(NineIcons.Sliders, "Playground (alat interaktif)") {
+                                plusMenu = false
+                                actions.onPlayground()
                             }
                             MenuRow(NineIcons.History, "Jadwalkan pesan ini…") {
                                 plusMenu = false

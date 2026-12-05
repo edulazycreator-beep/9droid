@@ -245,13 +245,17 @@ private fun CanvasCard(id: String) {
             .fillMaxWidth()
             .background(NineColors.Surface, Radius.Panel)
             .border(1.dp, NineColors.Hairline, Radius.Panel)
-            .pressable { open = true }
+            .pressable {
+                if (meta.type == "playground") Playground.fromCanvas(meta.title, store.content(id))?.let { Playground.open.value = it }
+                else open = true
+            }
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconBadge(
             when (meta.type) {
                 "html", "react" -> NineIcons.Eye
+                "playground" -> NineIcons.Sliders
                 "code" -> NineIcons.File
                 else -> NineIcons.Edit
             }
@@ -260,8 +264,8 @@ private fun CanvasCard(id: String) {
         Column(Modifier.weight(1f)) {
             Text(meta.title, style = MaterialTheme.typography.titleSmall, color = NineColors.PrimaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                "Kanvas · " + when (meta.type) { "html" -> "Halaman web"; "react" -> "Artifact interaktif"; "code" -> "Kode ${meta.language}".trim(); else -> "Dokumen" } +
-                    " · versi ${meta.versions}",
+                (if (meta.type == "playground") "Playground · ketuk untuk membuka" else "Kanvas · " + when (meta.type) { "html" -> "Halaman web"; "react" -> "Artifact interaktif"; "code" -> "Kode ${meta.language}".trim(); else -> "Dokumen" } +
+                    " · versi ${meta.versions}"),
                 style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
             )
         }

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Regex / JSON / cURL</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  .hl { white-space: pre-wrap; word-break: break-word; font: 13px/1.6 var(--mono); }
+  mark { background: #e5383b55; color: #fff; border-radius: 3px; outline: 1px solid #e5383b; }
+  .err { color: var(--accent); font-size: 13px; margin-top: 6px; }
+  .tree { font: 12.5px/1.6 var(--mono); overflow-x: auto; }
+  .tree .k { color: #8ab4ff; } .tree .s { color: #9ee69e; } .tree .n { color: #f2b84b; } .tree .b { color: #e5383b; }
+  .hdr { display: flex; gap: 6px; margin-top: 6px; } .hdr input { flex: 1; }
+  pre { margin: 0; white-space: pre-wrap; word-break: break-all; font: 12.5px/1.55 var(--mono); }
+</style></head>
+<body>
+<script>
+const d = Object.assign({ tab: 'regex', pattern: '(\\w+)@(\\w+)\\.com', flags: 'g', text: 'Hubungi andi@contoh.com atau budi@toko.com\nNomor: 0812-3456-7890',
+  json: '{"pengguna":{"nama":"Andi","umur":28,"hobi":["kopi","koding"]},"aktif":true}', path: 'pengguna.hobi[1]',
+  method: 'POST', url: 'https://api.contoh.com/v1/chat', headers: [['Authorization', 'Bearer KUNCI_API'], ['Content-Type', 'application/json']], body: '{"pesan":"halo"}' }, PG.data);
+PG.head('Regex · JSON · cURL', 'Uji pola, jelajahi JSON, dan rakit permintaan API — langsung di HP.');
+const tabs = PG.el('div', { class: 'tabs' }); document.body.append(tabs);
+const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+const panes = { regex: PG.el('div'), json: PG.el('div'), curl: PG.el('div') };
+PG.seg(tabs, null, [{ v: 'regex', t: 'Regex' }, { v: 'json', t: 'JSON' }, { v: 'curl', t: 'cURL / API' }], d.tab, v => (d.tab = v, show()));
+Object.values(panes).forEach(p => w.append(p));
+function show() { for (const [k, p] of Object.entries(panes)) p.style.display = k === d.tab ? '' : 'none'; }
+
+// ---- Regex
+const R = panes.regex, out = PG.el('div', { class: 'card hl' }), info = PG.el('div', { class: 'muted', style: { margin: '8px 0' } }), groups = PG.el('div', { class: 'card', style: { marginTop: '8px' } });
+PG.text(R, 'Pola', d.pattern, v => (d.pattern = v, runRegex()), { placeholder: '\\d+' }).classList.add('mono');
+PG.seg(R, 'Flag', [{ v: 'g', t: 'g global' }, { v: 'gi', t: 'gi + huruf besar/kecil' }, { v: 'gm', t: 'gm multibaris' }, { v: 'gim', t: 'gim' }], d.flags, v => (d.flags = v, runRegex()));
+PG.text(R, 'Teks uji', d.text, v => (d.text = v, runRegex()), { area: true, rows: 4 });
+PG.h2(R, 'Hasil'); R.append(info, out, groups);
+let matches = [];
+function runRegex() {
+  matches = []; out.innerHTML = ''; groups.innerHTML = '';
+  let re; try { re = new RegExp(d.pattern, d.flags); } catch (e) { info.innerHTML = '<span class="err">Pola tidak valid: ' + PG.esc(e.message) + '</span>'; out.textContent = d.text; return; }
+  let last = 0, html = '', m, guard = 0;
+  while ((m = re.exec(d.text)) && guard++ < 500) {
+    if (m[0] === '') { re.lastIndex++; continue; }
+    matches.push(m); html += PG.esc(d.text.slice(last, m.index)) + '<mark>' + PG.esc(m[0]) + '</mark>'; last = m.index + m[0].length;
+  }
+  out.innerHTML = html + PG.esc(d.text.slice(last));
+  info.textContent = matches.length ? `${matches.length} kecocokan` : 'Tidak ada kecocokan';
+  matches.slice(0, 20).forEach((m, i) => groups.append(PG.el('div', { class: 'mono', style: { fontSize: '12.5px', padding: '3px 0' } },
+    `#${i + 1} "${m[0]}"` + (m.length > 1 ? '  →  ' + m.slice(1).map((g, j) => `$${j + 1}=${g ?? '∅'}`).join('  ') : ''))));
+  if (!matches.length) groups.style.display = 'none'; else groups.style.display = '';
+}
+
+// ---- JSON
+const J = panes.json, tree = PG.el('div', { class: 'card tree' }), jres = PG.el('div', { class: 'card', style: { marginTop: '8px' } }), jerr = PG.el('div', { class: 'err' });
+PG.text(J, 'JSON', d.json, v => (d.json = v, runJson()), { area: true, rows: 6 });
+J.append(jerr);
+PG.text(J, 'Ambil nilai (path)', d.path, v => (d.path = v, runJson()), { placeholder: 'data.items[0].nama' }).classList.add('mono');
+J.append(PG.el('div', { class: 'row' }, PG.el('button', { class: 'btn small', onclick: () => { try { d.json = JSON.stringify(JSON.parse(d.json), null, 2); J.querySelector('textarea').value = d.json; runJson(); } catch (e) {} } }, 'Rapikan'),
+  PG.el('button', { class: 'btn small', onclick: () => { try { d.json = JSON.stringify(JSON.parse(d.json)); J.querySelector('textarea').value = d.json; runJson(); } catch (e) {} } }, 'Padatkan')));
+PG.h2(J, 'Nilai di path'); J.append(jres); PG.h2(J, 'Struktur'); J.append(tree);
+let jsonOk = false, jsonVal;
+function getPath(o, p) { if (!p.trim()) return o; for (const k of p.replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean)) { if (o == null) return undefined; o = o[k]; } return o; }
+function render(v, ind = 0) {
+  const pad = '  '.repeat(ind);
+  if (Array.isArray(v)) return '[\n' + v.map(x => pad + '  ' + render(x, ind + 1)).join(',\n') + '\n' + pad + ']';
+  if (v && typeof v === 'object') return '{\n' + Object.entries(v).map(([k, x]) => pad + '  <span class="k">"' + PG.esc(k) + '"</span>: ' + render(x, ind + 1)).join(',\n') + '\n' + pad + '}';
+  if (typeof v === 'string') return '<span class="s">"' + PG.esc(v) + '"</span>';
+  if (typeof v === 'number') return '<span class="n">' + v + '</span>';
+  return '<span class="b">' + v + '</span>';
+}
+function runJson() {
+  try { jsonVal = JSON.parse(d.json); jsonOk = true; jerr.textContent = ''; } catch (e) { jsonOk = false; jerr.textContent = 'JSON tidak valid: ' + e.message; tree.innerHTML = ''; jres.textContent = '—'; return; }
+  tree.innerHTML = '<pre>' + render(jsonVal) + '</pre>';
+  const v = getPath(jsonVal, d.path); jres.innerHTML = '<pre>' + (v === undefined ? '<span class="muted">tidak ada</span>' : render(v)) + '</pre>';
+}
+
+// ---- cURL
+const C = panes.curl, cmd = PG.el('div', { class: 'card' }), hdrBox = PG.el('div');
+PG.seg(C, 'Metode', ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], d.method, v => (d.method = v, runCurl()));
+PG.text(C, 'URL', d.url, v => (d.url = v, runCurl()), { type: 'url' }).classList.add('mono');
+PG.h2(C, 'Header'); C.append(hdrBox, PG.el('button', { class: 'btn small', style: { marginTop: '6px' }, onclick: () => { d.headers.push(['', '']); drawHdr(); } }, '+ Header'));
+function drawHdr() {
+  hdrBox.innerHTML = '';
+  d.headers.forEach((h, i) => {
+    const k = PG.el('input', { type: 'text', placeholder: 'Nama', value: h[0] }), v = PG.el('input', { type: 'text', placeholder: 'Nilai', value: h[1] });
+    k.oninput = () => { h[0] = k.value; runCurl(); }; v.oninput = () => { h[1] = v.value; runCurl(); };
+    hdrBox.append(PG.el('div', { class: 'hdr' }, k, v, PG.el('button', { class: 'btn small', onclick: () => { d.headers.splice(i, 1); drawHdr(); runCurl(); } }, '✕')));
+  });
+}
+PG.text(C, 'Body', d.body, v => (d.body = v, runCurl()), { area: true, rows: 3 });
+PG.h2(C, 'Hasil'); C.append(cmd);
+const q = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
+function curlText() {
+  const hs = d.headers.filter(h => h[0]);
+  return `curl -X ${d.method} ${q(d.url)}` + hs.map(h => ` \\\n  -H ${q(h[0] + ': ' + h[1])}`).join('') + (d.body && d.method !== 'GET' ? ` \\\n  -d ${q(d.body)}` : '');
+}
+function okhttpText() {
+  const hs = d.headers.filter(h => h[0]);
+  const body = d.body && d.method !== 'GET' ? `"""${d.body}""".toRequestBody("application/json".toMediaType())` : 'null';
+  return `val req = Request.Builder()\n  .url("${d.url}")\n` + hs.map(h => `  .header("${h[0]}", "${h[1]}")\n`).join('') + `  .method("${d.method}", ${body})\n  .build()`;
+}
+function runCurl() { cmd.innerHTML = ''; cmd.append(PG.el('pre', {}, curlText()), PG.el('h2', {}, 'Kotlin (OkHttp)'), PG.el('pre', {}, okhttpText())); }
+drawHdr(); runRegex(); runJson(); runCurl(); show();
+
+PG.prompt(() => {
+  if (d.tab === 'regex') return `Regex yang saya uji: /${d.pattern}/${d.flags} → ${matches.length} kecocokan pada teks contoh` +
+    (matches.length ? ` (mis. "${matches[0][0]}")` : '') + `.\nPakai pola ini di kode (jelaskan artinya singkat), atau perbaiki bila belum cocok dengan yang saya maksud.\n\nTeks contoh:\n${d.text}`;
+  if (d.tab === 'json') return `Struktur JSON berikut${jsonOk ? '' : ' (TIDAK VALID — tolong perbaiki)'}; saya butuh nilai di path "${d.path}".\nBuatkan data class Kotlin (kotlinx.serialization) + kode untuk mengambil nilai itu.\n\n${d.json}`;
+  return `Buat pemanggilan API ini di proyek (fungsi Kotlin OkHttp dengan penanganan error & timeout). Jangan menulis kunci API asli di kode — ambil dari pengaturan.\n\n${curlText()}`;
+}, { extra: [{ t: 'Salin hasil', on: () => PG.copy(d.tab === 'curl' ? curlText() : d.tab === 'json' ? JSON.stringify(getPath(jsonVal, d.path), null, 2) : `/${d.pattern}/${d.flags}`) }] });
+</script>
+</body></html>

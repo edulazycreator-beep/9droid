@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Peta konsep</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  svg { width: 100%; height: 56vh; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); touch-action: none; display: block; }
+  .node rect { stroke-width: 1.5; } .node text { font: 600 12px system-ui, sans-serif; fill: #f3f3f5; pointer-events: none; }
+  .edge { stroke: #3a3a44; stroke-width: 1.4; } .elabel { font: 10px system-ui; fill: #7c7c86; }
+  .info { margin-top: 10px; } .info b { font-size: 15px; }
+  .legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--text3); margin: 8px 0; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+  .zoom { position: absolute; right: 26px; margin-top: -52px; display: flex; gap: 6px; }
+</style></head>
+<body>
+<script>
+const sample = { topic: 'Dasar aplikasi Android', nodes: [
+  { id: 'app', label: 'Aplikasi Android', desc: 'Satu APK berisi kode, sumber daya, dan manifest.', group: 'inti' },
+  { id: 'act', label: 'Activity', desc: 'Satu layar yang berinteraksi dengan pengguna.', group: 'komponen' },
+  { id: 'compose', label: 'Jetpack Compose', desc: 'Cara modern membuat UI dengan fungsi @Composable.', group: 'ui' },
+  { id: 'vm', label: 'ViewModel', desc: 'Menyimpan state layar agar tidak hilang saat rotasi.', group: 'arsitektur' },
+  { id: 'repo', label: 'Repository', desc: 'Satu pintu untuk data: database lokal & jaringan.', group: 'arsitektur' },
+  { id: 'room', label: 'Room', desc: 'Database SQLite dengan anotasi Kotlin.', group: 'data' },
+  { id: 'net', label: 'Retrofit/OkHttp', desc: 'Memanggil API lewat internet.', group: 'data' },
+  { id: 'svc', label: 'Service', desc: 'Pekerjaan di latar belakang tanpa layar.', group: 'komponen' },
+  { id: 'manifest', label: 'Manifest', desc: 'Daftar komponen, izin, dan pengaturan aplikasi.', group: 'inti' }],
+  edges: [['app', 'act', 'punya'], ['app', 'svc', 'punya'], ['app', 'manifest', 'didaftarkan di'], ['act', 'compose', 'menampilkan'], ['compose', 'vm', 'membaca state'],
+    ['vm', 'repo', 'meminta data'], ['repo', 'room', 'lokal'], ['repo', 'net', 'online']] };
+const D = (PG.data && PG.data.nodes && PG.data.nodes.length) ? PG.data : sample;
+const state = {}; let sel = null;
+const colors = ['#e5383b', '#4f8cff', '#3ccf7a', '#f2b84b', '#b67cff', '#2ec4c4', '#ff7ab6', '#9aa0a6'];
+const groups = [...new Set(D.nodes.map(n => n.group || 'umum'))];
+const gc = g => colors[groups.indexOf(g || 'umum') % colors.length];
+PG.head(D.topic || 'Peta konsep', 'Ketuk konsep untuk penjelasan singkat, tandai yang belum paham, lalu minta dijelaskan.');
+const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+w.append(PG.el('div', { class: 'legend' }, groups.map(g => PG.el('span', {}, PG.el('i', { style: { background: gc(g) } }), g))));
+const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'); w.append(svg);
+w.append(PG.el('div', { class: 'zoom' }, PG.el('button', { class: 'btn small', onclick: () => zoom(0.8) }, '＋'), PG.el('button', { class: 'btn small', onclick: () => zoom(1.25) }, '－'), PG.el('button', { class: 'btn small', onclick: fit }, 'Pas')));
+const info = PG.el('div', { class: 'card info' }, PG.el('span', { class: 'muted' }, 'Ketuk sebuah konsep.')); w.append(info);
+
+// Tata letak force-directed sederhana.
+const N = D.nodes.map((n, i) => ({ ...n, x: Math.cos(i / D.nodes.length * 6.283) * 220, y: Math.sin(i / D.nodes.length * 6.283) * 220, vx: 0, vy: 0 }));
+const byId = Object.fromEntries(N.map(n => [n.id, n]));
+const E = (D.edges || []).map(e => Array.isArray(e) ? { a: e[0], b: e[1], l: e[2] || '' } : { a: e.from, b: e.to, l: e.label || '' }).filter(e => byId[e.a] && byId[e.b]);
+for (let it = 0; it < 400; it++) {
+  for (const a of N) for (const b of N) if (a !== b) { const dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy + 0.01, f = 9000 / d2; a.vx += dx * f / Math.sqrt(d2); a.vy += dy * f / Math.sqrt(d2); }
+  for (const e of E) { const a = byId[e.a], b = byId[e.b], dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy) || 1, f = (d - 150) * 0.02; a.vx += dx / d * f * 10; a.vy += dy / d * f * 10; b.vx -= dx / d * f * 10; b.vy -= dy / d * f * 10; }
+  for (const n of N) { n.vx -= n.x * 0.01; n.vy -= n.y * 0.01; n.x += Math.max(-20, Math.min(20, n.vx * 0.1)); n.y += Math.max(-20, Math.min(20, n.vy * 0.1)); n.vx *= 0.5; n.vy *= 0.5; }
+}
+let vb = [0, 0, 0, 0];
+function fit() { const xs = N.map(n => n.x), ys = N.map(n => n.y); vb = [Math.min(...xs) - 90, Math.min(...ys) - 40, Math.max(...xs) - Math.min(...xs) + 180, Math.max(...ys) - Math.min(...ys) + 80]; applyVb(); }
+function applyVb() { svg.setAttribute('viewBox', vb.join(' ')); }
+function zoom(f) { const cx = vb[0] + vb[2] / 2, cy = vb[1] + vb[3] / 2; vb[2] *= f; vb[3] *= f; vb[0] = cx - vb[2] / 2; vb[1] = cy - vb[3] / 2; applyVb(); }
+function draw() {
+  svg.innerHTML = '';
+  for (const e of E) {
+    const a = byId[e.a], b = byId[e.b];
+    const l = document.createElementNS(NS, 'line'); Object.entries({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: 'edge' }).forEach(([k, v]) => l.setAttribute(k, v));
+    if (sel && (sel === e.a || sel === e.b)) l.style.stroke = '#e5383b'; svg.append(l);
+    if (e.l) { const t = document.createElementNS(NS, 'text'); t.setAttribute('x', (a.x + b.x) / 2); t.setAttribute('y', (a.y + b.y) / 2 - 3); t.setAttribute('text-anchor', 'middle'); t.setAttribute('class', 'elabel'); t.textContent = e.l; svg.append(t); }
+  }
+  for (const n of N) {
+    const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'node'); g.setAttribute('transform', `translate(${n.x},${n.y})`);
+    const wdt = Math.max(70, n.label.length * 7.4 + 22);
+    const r = document.createElementNS(NS, 'rect'); Object.entries({ x: -wdt / 2, y: -16, width: wdt, height: 32, rx: 16 }).forEach(([k, v]) => r.setAttribute(k, v));
+    const st = state[n.id];
+    r.setAttribute('fill', st === 'belum' ? '#e5383b33' : st === 'paham' ? '#3ccf7a22' : '#1c1c22');
+    r.setAttribute('stroke', sel === n.id ? '#fff' : gc(n.group));
+    const t = document.createElementNS(NS, 'text'); t.setAttribute('text-anchor', 'middle'); t.setAttribute('dy', '4'); t.textContent = (st === 'paham' ? '✓ ' : st === 'belum' ? '? ' : '') + n.label;
+    g.append(r, t); g.addEventListener('click', ev => { ev.stopPropagation(); select(n.id); }); svg.append(g);
+  }
+}
+function select(id) {
+  sel = id; const n = byId[id]; draw();
+  const near = E.filter(e => e.a === id || e.b === id).map(e => (e.a === id ? '→ ' + byId[e.b].label : '← ' + byId[e.a].label) + (e.l ? ` (${e.l})` : ''));
+  info.innerHTML = '';
+  info.append(PG.el('b', {}, n.label), PG.el('p', { style: { margin: '6px 0', color: 'var(--text2)' } }, n.desc || '—'),
+    near.length ? PG.el('div', { class: 'muted' }, near.join(' · ')) : null,
+    PG.el('div', { class: 'row' }, PG.el('button', { class: 'btn small', onclick: () => mark(id, 'paham') }, '✓ Sudah paham'), PG.el('button', { class: 'btn small', onclick: () => mark(id, 'belum') }, '? Belum paham'), PG.el('button', { class: 'btn small', onclick: () => mark(id, null) }, 'Hapus tanda')));
+}
+function mark(id, v) { if (v) state[id] = v; else delete state[id]; draw(); PG.update(); }
+// Geser kanvas.
+let drag = null;
+svg.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, vb: [...vb] }; });
+svg.addEventListener('pointermove', e => { if (!drag) return; const s = vb[2] / svg.clientWidth; vb[0] = drag.vb[0] - (e.clientX - drag.x) * s; vb[1] = drag.vb[1] - (e.clientY - drag.y) * s; applyVb(); });
+window.addEventListener('pointerup', () => drag = null);
+fit(); draw();
+PG.prompt(() => {
+  const belum = N.filter(n => state[n.id] === 'belum').map(n => n.label), paham = N.filter(n => state[n.id] === 'paham').map(n => n.label);
+  if (!belum.length && !paham.length) return `Topik "${D.topic || 'peta konsep'}": tandai konsep yang belum dipahami dulu (ketuk konsep → "Belum paham"), atau kirim ini untuk minta kuis singkat 5 soal tentang topik ini.`;
+  return `Topik: ${D.topic || 'peta konsep'}.\n` + (belum.length ? `Jelaskan dengan sederhana + contoh nyata konsep yang belum saya pahami: ${belum.join(', ')}. Jelaskan juga hubungannya dengan konsep lain di peta.\n` : '') +
+    (paham.length ? `Yang sudah saya pahami: ${paham.join(', ')} (tidak perlu diulang).\n` : '') + 'Setelah itu beri 3 soal latihan singkat.';
+});
+</script>
+</body></html>

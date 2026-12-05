@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Peta kode</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  svg { width: 100%; height: 58vh; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); touch-action: none; display: block; }
+  .grp { font: 600 11px system-ui; fill: #7c7c86; text-transform: uppercase; letter-spacing: .05em; }
+  .nd rect { fill: #1c1c22; stroke-width: 1.3; } .nd text { font: 11.5px var(--mono); fill: #e9e9ee; pointer-events: none; }
+  .nd.dim { opacity: .25; } .ed { fill: none; stroke: #3a3a44; stroke-width: 1.2; } .ed.hot { stroke: #e5383b; stroke-width: 2; } .ed.dim { opacity: .15; }
+  .side { margin-top: 10px; } .side b { font: 600 14px var(--mono); }
+  .picked { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+</style></head>
+<body>
+<script>
+const sample = { root: 'contoh', nodes: [
+  { id: 'app/MainActivity.kt', label: 'MainActivity.kt', group: 'app' }, { id: 'ui/HomeScreen.kt', label: 'HomeScreen.kt', group: 'ui' },
+  { id: 'ui/LoginScreen.kt', label: 'LoginScreen.kt', group: 'ui' }, { id: 'data/UserRepo.kt', label: 'UserRepo.kt', group: 'data' },
+  { id: 'data/Api.kt', label: 'Api.kt', group: 'data' }, { id: 'data/Db.kt', label: 'Db.kt', group: 'data' }],
+  edges: [['app/MainActivity.kt', 'ui/HomeScreen.kt'], ['app/MainActivity.kt', 'ui/LoginScreen.kt'], ['ui/LoginScreen.kt', 'data/UserRepo.kt'],
+    ['ui/HomeScreen.kt', 'data/UserRepo.kt'], ['data/UserRepo.kt', 'data/Api.kt'], ['data/UserRepo.kt', 'data/Db.kt']] };
+const D = (PG.data && PG.data.nodes && PG.data.nodes.length) ? PG.data : sample;
+const groups = [...new Set(D.nodes.map(n => n.group || '/'))];
+const colors = ['#e5383b', '#4f8cff', '#3ccf7a', '#f2b84b', '#b67cff', '#2ec4c4', '#ff7ab6', '#9aa0a6'];
+PG.head('Peta kode', `${D.nodes.length} file · ${(D.edges || []).length} hubungan · ketuk file untuk melihat yang terhubung.`);
+const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'); w.append(svg);
+const side = PG.el('div', { class: 'card side' }, PG.el('span', { class: 'muted' }, 'Ketuk sebuah file.')); w.append(side);
+const picked = new Set(); const pickBox = PG.el('div', { class: 'picked' }); w.append(pickBox);
+// Tata letak: satu kolom per folder.
+const colW = 190, rowH = 44, pos = {};
+groups.forEach((g, gi) => D.nodes.filter(n => (n.group || '/') === g).forEach((n, i) => pos[n.id] = { x: gi * colW + 20, y: i * rowH + 40, n, c: colors[gi % colors.length] }));
+const E = (D.edges || []).map(e => Array.isArray(e) ? { a: e[0], b: e[1] } : { a: e.from, b: e.to }).filter(e => pos[e.a] && pos[e.b]);
+const H = Math.max(...Object.values(pos).map(p => p.y)) + 60;
+let vb = [0, 0, Math.max(groups.length * colW + 20, 380), Math.max(H, 300)];
+svg.setAttribute('viewBox', vb.join(' '));
+let sel = null;
+function draw() {
+  svg.innerHTML = '';
+  const near = new Set(); if (sel) { near.add(sel); E.forEach(e => { if (e.a === sel) near.add(e.b); if (e.b === sel) near.add(e.a); }); }
+  groups.forEach((g, gi) => { const t = document.createElementNS(NS, 'text'); t.setAttribute('x', gi * colW + 20); t.setAttribute('y', 22); t.setAttribute('class', 'grp'); t.textContent = g; svg.append(t); });
+  for (const e of E) {
+    const a = pos[e.a], b = pos[e.b], x1 = a.x + 160, y1 = a.y + 15, x2 = b.x, y2 = b.y + 15;
+    const p = document.createElementNS(NS, 'path');
+    const same = a.x === b.x;
+    p.setAttribute('d', same ? `M${a.x + 160},${y1} C${a.x + 185},${y1} ${a.x + 185},${y2} ${a.x + 160},${y2}` : `M${x1},${y1} C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2} ${x2},${y2}`);
+    p.setAttribute('class', 'ed' + (sel ? (e.a === sel || e.b === sel ? ' hot' : ' dim') : '')); svg.append(p);
+  }
+  for (const [id, p] of Object.entries(pos)) {
+    const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'nd' + (sel && !near.has(id) ? ' dim' : '')); g.setAttribute('transform', `translate(${p.x},${p.y})`);
+    const r = document.createElementNS(NS, 'rect'); Object.entries({ width: 160, height: 30, rx: 8, stroke: sel === id ? '#fff' : p.c }).forEach(([k, v]) => r.setAttribute(k, v));
+    if (picked.has(id)) r.style.fill = '#e5383b33';
+    const t = document.createElementNS(NS, 'text'); t.setAttribute('x', 10); t.setAttribute('y', 19); const lbl = p.n.label || id.split('/').pop(); t.textContent = lbl.length > 20 ? lbl.slice(0, 19) + '…' : lbl;
+    g.append(r, t); g.addEventListener('click', ev => { ev.stopPropagation(); select(id); }); svg.append(g);
+  }
+}
+function select(id) {
+  sel = sel === id ? null : id; draw(); side.innerHTML = '';
+  if (!sel) return side.append(PG.el('span', { class: 'muted' }, 'Ketuk sebuah file.'));
+  const uses = E.filter(e => e.a === id).map(e => e.b.split('/').pop()), usedBy = E.filter(e => e.b === id).map(e => e.a.split('/').pop());
+  side.append(PG.el('b', {}, id), PG.el('div', { class: 'muted', style: { margin: '6px 0' } }, `Memakai: ${uses.join(', ') || '—'}`), PG.el('div', { class: 'muted' }, `Dipakai oleh: ${usedBy.join(', ') || '—'}`),
+    PG.el('div', { class: 'row' }, PG.el('button', { class: 'btn small', onclick: () => PG.openFile(pos[id].n.path || id) }, 'Buka file'),
+      PG.el('button', { class: 'btn small', onclick: () => { picked.has(id) ? picked.delete(id) : picked.add(id); drawPicked(); sel = null; select(id); } }, picked.has(id) ? 'Batal pilih' : '+ Pilih untuk ditanyakan')));
+}
+function drawPicked() { pickBox.innerHTML = ''; picked.forEach(id => pickBox.append(PG.el('span', { class: 'chip on' }, id.split('/').pop()))); PG.update(); }
+let drag = null;
+svg.addEventListener('pointerdown', e => drag = { x: e.clientX, y: e.clientY, vb: [...vb] });
+svg.addEventListener('pointermove', e => { if (!drag) return; const s = vb[2] / svg.clientWidth; vb[0] = drag.vb[0] - (e.clientX - drag.x) * s; vb[1] = drag.vb[1] - (e.clientY - drag.y) * s; svg.setAttribute('viewBox', vb.join(' ')); });
+window.addEventListener('pointerup', () => drag = null);
+draw();
+let ask = 'jelaskan';
+const q = PG.el('div'); w.append(q);
+PG.seg(q, 'Permintaan', [{ v: 'jelaskan', t: 'Jelaskan' }, { v: 'rapikan', t: 'Rapikan struktur' }, { v: 'uji', t: 'Buat tes' }, { v: 'cari', t: 'Cari masalah' }], ask, v => ask = v);
+PG.prompt(() => {
+  const files = [...picked]; const scope = files.length ? `file: ${files.join(', ')}` : `seluruh proyek ${D.root || ''}`.trim();
+  return { jelaskan: `Jelaskan cara kerja ${scope}: peran tiap file, alur data antar-file, dan titik masuknya. Sertakan diagram singkat.`,
+    rapikan: `Tinjau struktur ${scope}: hubungan yang terlalu rumit, ketergantungan melingkar, file yang terlalu besar. Usulkan perapian (jangan ubah apa pun sebelum saya setujui).`,
+    uji: `Buat tes untuk ${scope} (unit test yang paling penting dulu), jalankan, dan laporkan hasilnya.`,
+    cari: `Periksa ${scope} untuk bug, error yang tidak ditangani, dan masalah keamanan. Urutkan dari yang paling serius.` }[ask];
+});
+</script>
+</body></html>

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Format pesan</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  .chatbg { border-radius: var(--r); padding: 14px 12px; min-height: 150px; }
+  .wa { background: #0b141a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Ccircle cx='2' cy='2' r='1' fill='%23ffffff08'/%3E%3C/svg%3E"); }
+  .tg { background: linear-gradient(160deg, #1d3b2c, #2b4a3a 40%, #3c5b45); }
+  .bub { max-width: 86%; margin-left: auto; padding: 7px 10px 18px; border-radius: 10px 10px 2px 10px; position: relative; font-size: 15px; line-height: 1.38; white-space: pre-wrap; word-wrap: break-word; color: #e9edef; }
+  .wa .bub { background: #005c4b; } .tg .bub { background: #2b5278; border-radius: 14px 14px 4px 14px; }
+  .bub .tm { position: absolute; right: 8px; bottom: 3px; font-size: 11px; color: #ffffff99; }
+  .bub code { font-family: var(--mono); font-size: 13px; background: #00000033; padding: 1px 4px; border-radius: 4px; }
+  .bub pre { font-family: var(--mono); font-size: 13px; background: #00000033; padding: 6px 8px; border-radius: 6px; margin: 4px 0; white-space: pre-wrap; }
+  .bub blockquote { margin: 2px 0; padding-left: 8px; border-left: 3px solid #ffffff66; color: #ffffffcc; }
+  .tools { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+  .cnt { text-align: right; font-size: 12px; color: var(--text3); margin-top: 4px; }
+</style></head>
+<body>
+<script>
+const d = Object.assign({ app: 'wa', text: '*Promo akhir pekan* 🎉\nDiskon _20%_ untuk semua kue tart!\n\n- Bolu pandan\n- Tart cokelat\n- ~Brownies~ (habis)\n\n> Berlaku Sabtu–Minggu\nPesan: ```0812-3456-7890```' }, PG.data);
+PG.head('Format pesan WA / Telegram', 'Tulis pesan dengan format, lihat persis tampilannya sebelum dikirim.');
+const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+PG.seg(w, 'Aplikasi', [{ v: 'wa', t: 'WhatsApp' }, { v: 'tg', t: 'Telegram' }], d.app, v => { d.app = v; conv(); render(); });
+const tools = PG.el('div', { class: 'tools' }); w.append(tools);
+const ta = PG.text(w, null, d.text, v => { d.text = v; render(); }, { area: true, rows: 6 });
+const cnt = PG.el('div', { class: 'cnt' }); w.append(cnt);
+PG.h2(w, 'Pratinjau'); const bg = PG.el('div', { class: 'chatbg' }); w.append(bg);
+const marks = () => d.app === 'wa' ? { b: ['*', '*'], i: ['_', '_'], s: ['~', '~'], m: ['```', '```'] } : { b: ['**', '**'], i: ['__', '__'], s: ['~~', '~~'], m: ['`', '`'] };
+[['b', 'Tebal'], ['i', 'Miring'], ['s', 'Coret'], ['m', 'Kode'], ['q', '> Kutip'], ['l', '- Daftar']].forEach(([k, t]) => tools.append(PG.el('button', { class: 'chip', onclick: () => wrap(k) }, t)));
+function wrap(k) {
+  const s = ta.selectionStart, e = ta.selectionEnd, v = ta.value;
+  if (k === 'q' || k === 'l') { const ls = v.lastIndexOf('\n', s - 1) + 1; ta.value = v.slice(0, ls) + (k === 'q' ? '> ' : '- ') + v.slice(ls); }
+  else { const [a, b] = marks()[k]; ta.value = v.slice(0, s) + a + (v.slice(s, e) || 'teks') + b + v.slice(e); }
+  d.text = ta.value; render(); ta.focus();
+}
+function conv() { // ubah sintaks saat ganti aplikasi
+  const t = d.text;
+  d.text = d.app === 'tg' ? t.replace(/```([^`]+)```/g, '`$1`').replace(/(^|\s)\*([^*\n]+)\*/g, '$1**$2**').replace(/(^|\s)_([^_\n]+)_/g, '$1__$2__').replace(/(^|\s)~([^~\n]+)~/g, '$1~~$2~~')
+    : t.replace(/\*\*([^*\n]+)\*\*/g, '*$1*').replace(/__([^_\n]+)__/g, '_$1_').replace(/~~([^~\n]+)~~/g, '~$1~').replace(/(^|[^`])`([^`\n]+)`(?!`)/g, '$1```$2```');
+  ta.value = d.text;
+}
+function fmt(t) {
+  let h = PG.esc(t);
+  if (d.app === 'wa') {
+    h = h.replace(/```([\s\S]+?)```/g, '<code>$1</code>').replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s.,!?)])/gm, '$1<b>$2</b>')
+      .replace(/(^|[\s(])_([^_\n]+)_(?=$|[\s.,!?)])/gm, '$1<i>$2</i>').replace(/(^|[\s(])~([^~\n]+)~(?=$|[\s.,!?)])/gm, '$1<s>$2</s>');
+  } else {
+    h = h.replace(/```([\s\S]+?)```/g, '<pre>$1</pre>').replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+      .replace(/__([^_\n]+)__/g, '<i>$1</i>').replace(/~~([^~\n]+)~~/g, '<s>$1</s>').replace(/\|\|([^|\n]+)\|\|/g, '<span style="background:#ffffff33;color:transparent;border-radius:3px">$1</span>');
+  }
+  return h.replace(/^&gt; ?(.*)$/gm, '<blockquote>$1</blockquote>').replace(/^- (.*)$/gm, '• $1').replace(/<\/blockquote>\n/g, '</blockquote>');
+}
+function render() {
+  bg.className = 'chatbg ' + d.app; const now = new Date();
+  bg.innerHTML = `<div class="bub">${fmt(d.text)}<span class="tm">${now.getHours().toString().padStart(2, '0')}.${now.getMinutes().toString().padStart(2, '0')} ✓✓</span></div>`;
+  cnt.textContent = `${d.text.length} karakter`; PG.update();
+}
+render();
+PG.prompt(() => `Rapikan pesan ${d.app === 'wa' ? 'WhatsApp' : 'Telegram'} ini supaya lebih menarik & jelas (pertahankan format ${d.app === 'wa' ? '*tebal* _miring_ ~coret~' : '**tebal** __miring__ ~~coret~~'}, emoji secukupnya, tetap dengan gaya tulisan saya). Beri 2 versi: singkat dan lengkap.\n\n${d.text}`,
+  { extra: [{ t: 'Salin pesan', on: () => PG.copy(d.text) }], sendLabel: 'Minta dirapikan' });
+</script>
+</body></html>

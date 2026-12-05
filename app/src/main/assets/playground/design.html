@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Desain UI</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  .stage { padding: 26px 16px; border-radius: var(--r); display: flex; flex-direction: column; gap: 14px; align-items: stretch; transition: background .2s; }
+  .d-btn { border: none; font-weight: 650; cursor: pointer; transition: all .15s; }
+  .d-card { transition: all .15s; }
+  .d-input { width: 100%; outline: none; transition: all .15s; }
+  .d-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .d-chip { font-weight: 550; }
+</style></head>
+<body>
+<script>
+const d = Object.assign({ comp: 'semua', theme: 'gelap', primary: '#e5383b', radius: 14, padY: 14, padX: 22, font: 16,
+  family: 'sans', weight: 650, shadow: 6, border: false, gap: 14 }, PG.data);
+const families = { sans: 'system-ui, sans-serif', rounded: '"Nunito", "Varela Round", system-ui, sans-serif', serif: 'Georgia, serif', mono: 'ui-monospace, monospace' };
+PG.head('Desain UI', 'Atur tampilan komponen, lihat langsung, lalu kirim ke agent.');
+const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+const stage = PG.el('div', { class: 'stage' }); w.append(stage);
+
+function render() {
+  const dark = d.theme === 'gelap';
+  const bg = dark ? '#0f0f12' : '#f6f6f8', surf = dark ? '#1b1b21' : '#ffffff', txt = dark ? '#f2f2f4' : '#17171b', sub = dark ? '#9a9aa4' : '#6a6a74';
+  const on = PG.contrast(d.primary, '#ffffff') >= PG.contrast(d.primary, '#111111') ? '#fff' : '#111';
+  const sh = d.shadow ? `0 ${d.shadow / 2}px ${d.shadow * 2}px rgba(0,0,0,${dark ? .45 : .14})` : 'none';
+  const bd = d.border ? `1px solid ${dark ? '#33333b' : '#dcdce2'}` : '1px solid transparent';
+  const fam = families[d.family];
+  stage.style.background = bg; stage.style.gap = d.gap + 'px'; stage.innerHTML = '';
+  const show = c => d.comp === 'semua' || d.comp === c;
+  if (show('tombol')) stage.append(PG.el('div', { style: { display: 'flex', gap: '10px', flexWrap: 'wrap' } },
+    PG.el('button', { class: 'd-btn', style: { background: d.primary, color: on, borderRadius: d.radius + 'px', padding: `${d.padY}px ${d.padX}px`, fontSize: d.font + 'px', fontFamily: fam, fontWeight: d.weight, boxShadow: sh } }, 'Simpan'),
+    PG.el('button', { class: 'd-btn', style: { background: 'transparent', color: txt, border: `1.5px solid ${dark ? '#3a3a44' : '#cfcfd6'}`, borderRadius: d.radius + 'px', padding: `${d.padY}px ${d.padX}px`, fontSize: d.font + 'px', fontFamily: fam, fontWeight: d.weight } }, 'Batal')));
+  if (show('kartu')) stage.append(PG.el('div', { class: 'd-card', style: { background: surf, borderRadius: d.radius + 4 + 'px', padding: d.padX - 4 + 'px', boxShadow: sh, border: bd, fontFamily: fam } },
+    PG.el('div', { style: { fontSize: d.font + 1 + 'px', fontWeight: d.weight, color: txt } }, 'Judul kartu'),
+    PG.el('div', { style: { fontSize: d.font - 2 + 'px', color: sub, marginTop: '4px' } }, 'Deskripsi singkat isi kartu ini.'),
+    PG.el('div', { style: { marginTop: '12px', display: 'inline-block', background: d.primary, color: on, borderRadius: d.radius + 'px', padding: `${Math.max(6, d.padY - 6)}px ${d.padX - 6}px`, fontSize: d.font - 2 + 'px', fontWeight: d.weight } }, 'Buka')));
+  if (show('input')) stage.append(PG.el('input', { class: 'd-input', placeholder: 'Ketik email…', style: { background: surf, color: txt, border: d.border ? bd : `1.5px solid ${dark ? '#2c2c34' : '#e2e2e8'}`, borderRadius: d.radius + 'px', padding: `${d.padY}px ${d.padY + 2}px`, fontSize: d.font + 'px', fontFamily: fam } }));
+  if (show('chip')) stage.append(PG.el('div', { class: 'd-chips' }, ['Semua', 'Favorit', 'Terbaru'].map((t, i) =>
+    PG.el('span', { class: 'd-chip', style: { background: i === 0 ? d.primary : surf, color: i === 0 ? on : txt, border: bd, borderRadius: Math.max(d.radius, 99) + 'px', padding: `${Math.max(5, d.padY - 7)}px ${Math.max(10, d.padX - 8)}px`, fontSize: d.font - 2 + 'px', fontFamily: fam } }, t))));
+}
+const c = PG.el('div'); w.append(c);
+PG.seg(c, 'Komponen', ['semua', 'tombol', 'kartu', 'input', 'chip'], d.comp, v => (d.comp = v, render()));
+PG.seg(c, 'Tema', ['gelap', 'terang'], d.theme, v => (d.theme = v, render()));
+PG.color(c, 'Warna utama', d.primary, v => (d.primary = v, render()));
+PG.slider(c, 'Sudut', 0, 32, 1, d.radius, v => (d.radius = v, render()), 'dp');
+PG.slider(c, 'Padding atas/bawah', 4, 24, 1, d.padY, v => (d.padY = v, render()), 'dp');
+PG.slider(c, 'Padding samping', 8, 40, 1, d.padX, v => (d.padX = v, render()), 'dp');
+PG.slider(c, 'Ukuran teks', 11, 22, 1, d.font, v => (d.font = v, render()), 'sp');
+PG.seg(c, 'Ketebalan', [{ v: 400, t: 'Normal' }, { v: 550, t: 'Sedang' }, { v: 650, t: 'Tebal' }, { v: 800, t: 'Ekstra' }], d.weight, v => (d.weight = v, render()));
+PG.seg(c, 'Font', [{ v: 'sans', t: 'Sans' }, { v: 'rounded', t: 'Bulat' }, { v: 'serif', t: 'Serif' }, { v: 'mono', t: 'Mono' }], d.family, v => (d.family = v, render()));
+PG.slider(c, 'Bayangan', 0, 20, 1, d.shadow, v => (d.shadow = v, render()), 'dp');
+PG.slider(c, 'Jarak antar komponen', 6, 28, 1, d.gap, v => (d.gap = v, render()), 'dp');
+PG.toggle(c, 'Garis tepi', d.border, v => (d.border = v, render()));
+render();
+
+PG.prompt(() => {
+  const fw = { 400: 'FontWeight.Normal', 550: 'FontWeight.Medium', 650: 'FontWeight.SemiBold', 800: 'FontWeight.ExtraBold' }[d.weight];
+  const shadowTxt = d.shadow === 0 ? 'tanpa bayangan' : d.shadow < 8 ? 'bayangan lembut' : 'bayangan tegas';
+  return `Terapkan gaya komponen UI ini ke aplikasi (${d.comp === 'semua' ? 'tombol, kartu, input, chip' : d.comp}), tema ${d.theme}:
+- Warna utama ${d.primary.toUpperCase()}, sudut ${PG.describeRadius(d.radius)} (${d.radius}dp), ${shadowTxt}${d.border ? ', dengan garis tepi tipis' : ''}.
+- Padding ${d.padY}×${d.padX}dp, teks ${d.font}sp ${({400: 'normal', 550: 'sedang', 650: 'tebal', 800: 'ekstra tebal'})[d.weight]}, font ${d.family}, jarak antar komponen ${d.gap}dp.
+
+Contoh Compose:
+Button(onClick = {}, shape = RoundedCornerShape(${d.radius}.dp),
+  colors = ButtonDefaults.buttonColors(containerColor = ${PG.kColor(d.primary)}),
+  contentPadding = PaddingValues(horizontal = ${d.padX}.dp, vertical = ${d.padY}.dp),
+  elevation = ButtonDefaults.buttonElevation(${d.shadow}.dp)
+) { Text("Simpan", fontSize = ${d.font}.sp, fontWeight = ${fw}) }`;
+});
+</script>
+</body></html>

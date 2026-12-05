@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Review dokumen</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  .sg { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 12px; transition: opacity .2s, border-color .2s; }
+  .sg.ok { border-color: #3ccf7a88; } .sg.no { opacity: .5; }
+  .before { background: #e5383b1f; color: #ffb3b4; text-decoration: line-through; border-radius: 8px; padding: 8px 10px; font-size: 14px; white-space: pre-wrap; }
+  .after { background: #3ccf7a1c; color: #b8f5cf; border-radius: 8px; padding: 8px 10px; margin-top: 6px; font-size: 14px; white-space: pre-wrap; }
+  .why { color: var(--text3); font-size: 13px; margin-top: 8px; }
+  .acts2 { display: flex; gap: 6px; margin-top: 10px; } .acts2 .btn { flex: 1; }
+  .acts2 .on-ok { background: #3ccf7a; border-color: #3ccf7a; color: #111; } .acts2 .on-no { background: var(--text3); color: #111; }
+  .sum { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+  textarea.cm { margin-top: 8px; font-family: system-ui, sans-serif; font-size: 13px; }
+</style></head>
+<body>
+<script>
+const sample = { path: 'Surat-Lamaran.docx', suggestions: [
+  { id: 1, before: 'Saya ingin melamar kerja di perusahaan bapak.', after: 'Dengan ini saya mengajukan lamaran untuk posisi Staf Administrasi di PT Maju Jaya.', reason: 'Sebutkan posisi & nama perusahaan.' },
+  { id: 2, before: 'Saya orangnya rajin dan bisa kerja sama.', after: 'Saya terbiasa bekerja teliti dan berpengalaman dua tahun mengelola arsip di tim lima orang.', reason: 'Ganti klaim umum dengan bukti.' },
+  { id: 3, before: 'Demikian surat ini saya buat.', after: 'Besar harapan saya dapat mengikuti tahap wawancara. Terima kasih atas perhatian Bapak/Ibu.', reason: 'Penutup yang lebih kuat.' }] };
+const D = (PG.data && PG.data.suggestions && PG.data.suggestions.length) ? PG.data : sample;
+const S = D.suggestions.map((s, i) => ({ ...s, id: s.id ?? i + 1, st: null, note: '' }));
+const file = D.path || D.file || 'dokumen';
+PG.head('Review dokumen', `${S.length} saran untuk ${file.split('/').pop()} — terima, tolak, atau beri komentar.`);
+const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+const sum = PG.el('div', { class: 'sum' }); w.append(sum);
+const list = PG.el('div', { class: 'list' }); w.append(list);
+function counts() { return { ok: S.filter(s => s.st === 'ok').length, no: S.filter(s => s.st === 'no').length, open: S.filter(s => !s.st).length }; }
+function drawSum() {
+  const c = counts(); sum.innerHTML = '';
+  sum.append(PG.el('span', { class: 'chip' }, `✓ ${c.ok} diterima`), PG.el('span', { class: 'chip' }, `✗ ${c.no} ditolak`), PG.el('span', { class: 'chip' }, `${c.open} belum`),
+    PG.el('button', { class: 'btn small', onclick: () => { S.forEach(s => { if (!s.st) s.st = 'ok'; }); draw(); } }, 'Terima sisanya'));
+}
+function draw() {
+  list.innerHTML = '';
+  for (const s of S) {
+    const ok = PG.el('button', { class: 'btn small ' + (s.st === 'ok' ? 'on-ok' : ''), onclick: () => { s.st = s.st === 'ok' ? null : 'ok'; draw(); } }, '✓ Terima');
+    const no = PG.el('button', { class: 'btn small ' + (s.st === 'no' ? 'on-no' : ''), onclick: () => { s.st = s.st === 'no' ? null : 'no'; draw(); } }, '✗ Tolak');
+    const cm = PG.el('textarea', { class: 'cm', rows: 2, placeholder: 'Komentar / versi saya sendiri (opsional)', style: { display: s.showNote || s.note ? '' : 'none' } }); cm.value = s.note;
+    cm.oninput = () => { s.note = cm.value; PG.update(); };
+    const cb = PG.el('button', { class: 'btn small', onclick: () => { s.showNote = true; cm.style.display = ''; cm.focus(); } }, '💬');
+    list.append(PG.el('div', { class: 'sg ' + (s.st || '') }, PG.el('div', { class: 'muted', style: { marginBottom: '6px' } }, `#${s.id}`),
+      s.before ? PG.el('div', { class: 'before' }, s.before) : null, PG.el('div', { class: 'after' }, s.after), s.reason ? PG.el('div', { class: 'why' }, s.reason) : null,
+      PG.el('div', { class: 'acts2' }, ok, no, cb), cm));
+  }
+  drawSum(); PG.update();
+}
+draw();
+PG.prompt(() => {
+  const ok = S.filter(s => s.st === 'ok'), no = S.filter(s => s.st === 'no'), notes = S.filter(s => s.note.trim());
+  if (!ok.length && !notes.length) return 'Pilih saran yang diterima dulu (✓ Terima) atau beri komentar.';
+  return `Hasil review saya untuk ${D.path ? '`/work/' + D.path.replace(/^\/?work\//, '') + '`' : file}:\n` +
+    (ok.length ? `TERAPKAN saran: ${ok.map(s => '#' + s.id).join(', ')}.\n` + ok.map(s => `  #${s.id}: "${(s.before || '').slice(0, 60)}" → "${s.after}"`).join('\n') + '\n' : '') +
+    (no.length ? `JANGAN terapkan: ${no.map(s => '#' + s.id).join(', ')}.\n` : '') +
+    (notes.length ? 'Komentar saya:\n' + notes.map(s => `  #${s.id}: ${s.note.trim()}`).join('\n') + '\n' : '') +
+    'Edit file yang sama (jangan buat file baru), lalu cek hasilnya dengan read_file dan kirim link-nya.';
+}, { sendLabel: 'Terapkan ke file' });
+</script>
+</body></html>

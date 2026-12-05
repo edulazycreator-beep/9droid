@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Uji responsif</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  .dev { margin-top: 12px; } .dev .cap { display: flex; justify-content: space-between; font-size: 13px; color: var(--text2); margin-bottom: 6px; }
+  .frame { border: 6px solid #2a2a31; border-radius: 18px; overflow: hidden; background: #fff; position: relative; margin: 0 auto; }
+  .frame iframe { border: 0; transform-origin: 0 0; position: absolute; left: 0; top: 0; background: #fff; }
+  .note { margin-top: 6px; font-family: system-ui, sans-serif; font-size: 13px; }
+</style></head>
+<body>
+<script>
+const d = Object.assign({ url: '', path: '' }, PG.data);
+const devices = [{ id: 'hp', n: 'HP', w: 390, h: 780 }, { id: 'tablet', n: 'Tablet', w: 820, h: 1100 }, { id: 'desktop', n: 'Desktop', w: 1366, h: 820 }];
+const on = { hp: true, tablet: true, desktop: true }, notes = {};
+PG.head('Uji responsif', d.path ? `/${d.path} — tanpa diterbitkan` : 'Lihat website di beberapa ukuran layar sekaligus.');
+const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+const urlIn = PG.text(w, d.url ? null : 'URL (https://…)', d.url, v => { d.url = v.trim(); }, { type: 'url', placeholder: 'https://contoh.9droid.my.id' });
+if (d.url) urlIn.style.display = 'none';
+else w.append(PG.el('button', { class: 'btn small', style: { marginTop: '8px' }, onclick: build }, 'Muat'));
+const sel = PG.el('div'); w.append(sel);
+const area = PG.el('div'); w.append(area);
+PG.seg(sel, 'Tampilkan', devices.map(x => ({ v: x.id, t: x.n })).concat([{ v: 'semua', t: 'Semua' }]), 'semua', v => { devices.forEach(x => on[x.id] = v === 'semua' || v === x.id); build(); });
+function build() {
+  area.innerHTML = ''; if (!d.url) return area.append(PG.el('div', { class: 'card muted', style: { marginTop: '12px' } }, 'Masukkan URL lalu ketuk Muat.'));
+  const avail = Math.min(document.body.clientWidth - 32, 720);
+  devices.filter(x => on[x.id]).forEach(x => {
+    const scale = Math.min(1, avail / (x.w + 12)), fw = x.w * scale, fh = Math.min(x.h, 900) * scale;
+    const ifr = PG.el('iframe', { src: d.url, width: x.w, height: Math.min(x.h, 900), loading: 'lazy' }); ifr.style.transform = `scale(${scale})`;
+    const note = PG.el('textarea', { class: 'note', rows: 2, placeholder: `Catatan untuk tampilan ${x.n} (mis. menu terpotong, teks terlalu kecil)…` }); note.value = notes[x.id] || '';
+    note.oninput = () => { notes[x.id] = note.value; PG.update(); };
+    area.append(PG.el('div', { class: 'dev' }, PG.el('div', { class: 'cap' }, PG.el('b', {}, x.n), `${x.w}×${x.h}`),
+      PG.el('div', { class: 'frame', style: { width: fw + 12 + 'px', height: fh + 12 + 'px' } }, ifr), note));
+  });
+  PG.update();
+}
+build();
+PG.prompt(() => {
+  const ns = devices.filter(x => (notes[x.id] || '').trim()).map(x => `- ${x.n} (${x.w}px): ${notes[x.id].trim()}`);
+  const where = d.path ? `\`/work/${d.path}\`` : d.url;
+  if (!ns.length) return `Periksa tampilan responsif ${where} di HP (390px), tablet (820px), dan desktop (1366px) dengan browse path lokal. Perbaiki yang terpotong/bertabrakan/terlalu kecil, lalu tunjukkan screenshot sebelum–sesudah.`;
+  return `Perbaiki tampilan responsif ${where}:\n${ns.join('\n')}\nCek ulang dengan browse (mobile & desktop) sebelum melapor.`;
+});
+</script>
+</body></html>

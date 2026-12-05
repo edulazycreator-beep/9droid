@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pembuat formulir</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  .fp { background: #fff; color: #222; border-radius: var(--r); padding: 18px; } .fp h3 { margin: 0 0 4px; } .fp p.desc { margin: 0 0 14px; color: #666; font-size: 13px; }
+  .fp label.l { display: block; font-weight: 600; font-size: 13px; margin: 12px 0 6px; } .fp .req { color: #e5383b; }
+  .fp input[type=text], .fp input[type=email], .fp input[type=number], .fp input[type=date], .fp textarea, .fp select { width: 100%; background: #f6f6f8; color: #222; border: 1px solid #ddd; border-radius: 10px; padding: 10px; font: 14px system-ui, sans-serif; }
+  .fp .opt { display: flex; gap: 8px; align-items: center; font-size: 14px; margin: 4px 0; }
+  .fp button { margin-top: 16px; width: 100%; border: 0; border-radius: 10px; padding: 12px; font-weight: 700; color: #fff; }
+  .fr { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px; margin-top: 8px; }
+  .fr .top { display: flex; gap: 6px; } .fr .top input { flex: 1; } .fr .top select { width: 120px; }
+  .fr .bot { display: flex; gap: 6px; margin-top: 6px; align-items: center; font-size: 13px; color: var(--text2); flex-wrap: wrap; }
+</style></head>
+<body>
+<script>
+const types = { text: 'Teks singkat', email: 'Email', number: 'Angka', tel: 'Nomor HP', date: 'Tanggal', area: 'Paragraf', select: 'Pilihan (dropdown)', radio: 'Pilih satu', check: 'Centang (banyak)' };
+const d = Object.assign({ title: 'Pendaftaran workshop', desc: 'Isi data berikut untuk mendaftar.', color: '#e5383b', submit: 'Daftar',
+  fields: [{ label: 'Nama lengkap', type: 'text', req: true, opts: '' }, { label: 'Email', type: 'email', req: true, opts: '' }, { label: 'Nomor WhatsApp', type: 'tel', req: false, opts: '' },
+    { label: 'Pilih sesi', type: 'radio', req: true, opts: 'Pagi, Siang, Malam' }, { label: 'Catatan', type: 'area', req: false, opts: '' }] }, PG.data);
+PG.head('Pembuat formulir', 'Tambah kolom isian, lihat hasilnya, lalu ekspor HTML atau minta agent memasangnya.');
+const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+const prev = PG.el('div', { class: 'fp' }); w.append(prev);
+const c = PG.el('div'); w.append(c);
+PG.text(c, 'Judul', d.title, v => (d.title = v, drawPrev()));
+PG.text(c, 'Keterangan', d.desc, v => (d.desc = v, drawPrev()));
+PG.text(c, 'Teks tombol', d.submit, v => (d.submit = v, drawPrev()));
+PG.color(c, 'Warna', d.color, v => (d.color = v, drawPrev()));
+PG.h2(w, 'Kolom isian'); const fl = PG.el('div'); w.append(fl, PG.el('button', { class: 'btn small', style: { marginTop: '8px' }, onclick: () => { d.fields.push({ label: 'Kolom baru', type: 'text', req: false, opts: '' }); drawFields(); drawPrev(); } }, '+ Kolom'));
+function drawFields() {
+  fl.innerHTML = '';
+  d.fields.forEach((f, i) => {
+    const lab = PG.el('input', { type: 'text', value: f.label }); lab.oninput = () => { f.label = lab.value; drawPrev(); };
+    const ty = PG.el('select'); Object.entries(types).forEach(([k, v]) => ty.append(PG.el('option', { value: k, selected: k === f.type }, v))); ty.onchange = () => { f.type = ty.value; drawFields(); drawPrev(); };
+    const req = PG.el('input', { type: 'checkbox' }); req.checked = f.req; req.onchange = () => { f.req = req.checked; drawPrev(); };
+    const opts = PG.el('input', { type: 'text', value: f.opts, placeholder: 'Pilihan, pisahkan koma', style: { display: ['select', 'radio', 'check'].includes(f.type) ? '' : 'none' } }); opts.oninput = () => { f.opts = opts.value; drawPrev(); };
+    fl.append(PG.el('div', { class: 'fr' }, PG.el('div', { class: 'top' }, lab, ty), opts.style.display === '' ? PG.el('div', { style: { marginTop: '6px' } }, opts) : null,
+      PG.el('div', { class: 'bot' }, PG.el('label', {}, req, ' Wajib'), PG.el('span', { style: { flex: 1 } }),
+        PG.el('button', { class: 'btn small', onclick: () => { if (i) { [d.fields[i - 1], d.fields[i]] = [d.fields[i], d.fields[i - 1]]; drawFields(); drawPrev(); } } }, '↑'),
+        PG.el('button', { class: 'btn small', onclick: () => { d.fields.splice(i, 1); drawFields(); drawPrev(); } }, '✕'))));
+  });
+}
+const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'kolom';
+function fieldHtml(f) {
+  const n = slug(f.label), r = f.req ? ' required' : '', os = f.opts.split(',').map(s => s.trim()).filter(Boolean);
+  const lab = `<label class="l">${PG.esc(f.label)}${f.req ? ' <span class="req">*</span>' : ''}</label>`;
+  switch (f.type) {
+    case 'area': return lab + `<textarea name="${n}" rows="3"${r}></textarea>`;
+    case 'select': return lab + `<select name="${n}"${r}><option value="">Pilih…</option>${os.map(o => `<option>${PG.esc(o)}</option>`).join('')}</select>`;
+    case 'radio': return lab + os.map(o => `<label class="opt"><input type="radio" name="${n}" value="${PG.esc(o)}"${r}> ${PG.esc(o)}</label>`).join('');
+    case 'check': return lab + os.map(o => `<label class="opt"><input type="checkbox" name="${n}" value="${PG.esc(o)}"> ${PG.esc(o)}</label>`).join('');
+    default: return lab + `<input type="${f.type}" name="${n}"${r}>`;
+  }
+}
+function formInner() { return `<h3>${PG.esc(d.title)}</h3><p class="desc">${PG.esc(d.desc)}</p>` + d.fields.map(fieldHtml).join('\n') + `<button type="submit" style="background:${d.color}">${PG.esc(d.submit)}</button>`; }
+function drawPrev() { prev.innerHTML = `<form onsubmit="event.preventDefault();PG.toast('Contoh saja — data tidak dikirim')">${formInner()}</form>`; PG.update(); }
+function fullHtml() {
+  return `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${PG.esc(d.title)}</title>
+<style>body{font-family:system-ui,sans-serif;background:#f2f2f5;margin:0;padding:24px}form{max-width:520px;margin:auto;background:#fff;border-radius:16px;padding:22px;box-shadow:0 2px 12px #0001}
+h3{margin:0 0 4px}.desc{color:#666;font-size:14px}.l{display:block;font-weight:600;font-size:14px;margin:14px 0 6px}.req{color:${d.color}}
+input[type=text],input[type=email],input[type=number],input[type=tel],input[type=date],textarea,select{width:100%;box-sizing:border-box;border:1px solid #ddd;border-radius:10px;padding:11px;font:15px system-ui}
+.opt{display:flex;gap:8px;align-items:center;margin:4px 0}button{margin-top:18px;width:100%;border:0;border-radius:10px;padding:13px;font-weight:700;color:#fff;font-size:15px}</style></head>
+<body><form method="post">${formInner()}</form></body></html>`;
+}
+drawFields(); drawPrev();
+PG.prompt(() => `Buat formulir "${d.title}" (${d.fields.length} kolom) dan pasang di proyek: simpan setiap jawaban (mis. ke database/Google Sheet/file CSV di VPS) dan tampilkan pesan terima kasih setelah dikirim. Validasi kolom wajib.\nKolom: ` +
+  d.fields.map(f => `${f.label} (${types[f.type]}${f.req ? ', wajib' : ''}${f.opts && ['select', 'radio', 'check'].includes(f.type) ? ': ' + f.opts : ''})`).join('; ') + '.',
+  { extra: [{ t: 'Ekspor HTML', on: () => PG.share(slug(d.title) + '.html', 'text/html', fullHtml()) }] });
+</script>
+</body></html>

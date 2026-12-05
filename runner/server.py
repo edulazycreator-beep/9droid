@@ -31,7 +31,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -2342,6 +2342,17 @@ def tool_web_fetch(a):
 
 AGENT_TOOLS = ["shell", "job_status", "write_files", "read_file", "list_files", "file_link", "build_android",
                "publish_preview", "browse", "transcribe", "service", "database"]
+PLAYGROUND_TEMPLATES = ["design", "palette", "regex", "concept", "review-doc", "diff", "codemap", "icon", "easing", "schedule",
+                        "chart", "flow", "wireframe", "responsive", "form", "chatfmt", "custom"]
+PLAYGROUND_HELP = (
+    "Template & data: design/palette/regex/easing/schedule/icon/form/chatfmt/wireframe/flow (data opsional: nilai awal); "
+    "concept {topic, nodes:[{id,label,desc,group}], edges:[[from,to,label]]} untuk peta konsep belajar; "
+    "review-doc {path, suggestions:[{id,before,after,reason}]} untuk saran perbaikan dokumen yang diterima/ditolak pengguna; "
+    "diff {diff?} (kosong = git diff workspace); codemap {} (diisi otomatis dari workspace); chart {path} (CSV di workspace); "
+    "responsive {path} (index.html di workspace, tanpa diterbitkan); custom {html} untuk playground buatanmu sendiri "
+    "(satu file HTML; panggil PG.send(teks) untuk mengirim hasil ke agent). Saat pengguna minta 'playground'/alat interaktif, pakai ini.")
+
+
 WEB_TOOL_DEFS = [
     {"name": "web_search", "description": "Cari di internet (DuckDuckGo). Kembalikan judul, URL, cuplikan.",
      "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "count": {"type": "integer"}}, "required": ["query"]}},
@@ -3133,10 +3144,15 @@ ENGINE_TOOL_DEFS = WEB_TOOL_DEFS + [
      "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["save", "update", "delete"]},
                                                       "text": {"type": "string"}, "id": {"type": "string"}}, "required": ["action"]}},
     {"name": "canvas", "description": ("Tampilkan hasil panjang yang akan disimpan/diedit/dibagikan di layar Kanvas: dokumen (markdown), "
-                                       "halaman HTML satu file (html), atau kode (code+language). action=create/update(isi penuh)/edit(old_text→new_text)."),
+                                       "halaman HTML satu file (html), atau kode (code+language). action=create/update(isi penuh)/edit(old_text→new_text). "
+                                       "type=playground: alat interaktif di aplikasi (kontrol + pratinjau + tombol 'Kirim ke agent') — isi template & data. "
+                                       + PLAYGROUND_HELP),
      "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["create", "update", "edit"]},
                                                       "id": {"type": "string"}, "title": {"type": "string"},
-                                                      "type": {"type": "string", "enum": ["markdown", "html", "code"]},
+                                                      "type": {"type": "string", "enum": ["markdown", "html", "code", "react", "playground"]},
+                                                      "template": {"type": "string", "enum": PLAYGROUND_TEMPLATES,
+                                                                   "description": "type=playground: jenis playground"},
+                                                      "data": {"type": "object", "description": "type=playground: data awal (lihat deskripsi)"},
                                                       "language": {"type": "string"}, "content": {"type": "string"},
                                                       "old_text": {"type": "string"}, "new_text": {"type": "string"}},
                      "required": ["action"]}},
@@ -3168,6 +3184,9 @@ VPS_CHAT_NOTE = """
 - Komputer: container Linux per workspace (/work permanen; lampiran pengguna di /uploads) dengan git, gh (GitHub CLI, sudah login lewat GH_TOKEN bila tersedia), Node 22, Python, JDK 17 + Android SDK, ffmpeg.
 - GitHub di mode ini lewat shell: `git clone https://github.com/OWNER/REPO`, edit dengan write_files, lalu `git add -A && git commit -m ... && git push`; repo baru: `gh repo create NAMA --public --clone`; status Actions: `gh run list -R OWNER/REPO`; GitHub Pages: `gh api -X POST repos/OWNER/REPO/pages -f source[branch]=main -f source[path]=/`. Tool github_* versi HP tidak ada di sini — pakai git/gh.
 - Aplikasi Android: android_scaffold → kode → build_android (APK ditandatangani kunci tetap) → kirim link APK.
+- Playground (alat interaktif: desain UI, palet, regex, peta konsep, review dokumen/diff, peta kode, grafik CSV, alur, wireframe,
+  uji responsif, formulir, format pesan, ikon, kurva animasi, jadwal): canvas type=playground + template + data. Pengguna mengatur,
+  lalu menekan "Kirim ke agent" — hasilnya datang sebagai pesan berikutnya.
 - Melihat hasil sendiri: read_file langsung menampilkan gambar, PDF, dan docx/xlsx/pptx sebagai gambar halaman; browse menerima path
   lokal (/work/situs/index.html). Tidak perlu menerbitkan website/subdomain untuk mengecek — publish_preview hanya bila pengguna
   butuh link. Dokumen dikirim dengan file_link (pengguna membukanya di kanvas aplikasi).
@@ -3433,8 +3452,84 @@ def exec_tool(run, agent, name, args, depth, parent_step):
     return f"Tool '{name}' tidak tersedia di mode VPS."
 
 
+def _pg_codemap(ws: str) -> dict:
+    """Peta kode sederhana: file sumber + hubungan import antar-file (heuristik nama)."""
+    base = ws_path(ws)
+    exts = {".kt", ".java", ".py", ".js", ".jsx", ".ts", ".tsx", ".vue", ".svelte", ".go", ".rs", ".php", ".dart", ".swift", ".html", ".css"}
+    skip = {"node_modules", ".git", "build", "dist", ".gradle", "__pycache__", ".venv", "venv", ".next", ".idea"}
+    files = []
+    for f in sorted(base.rglob("*")):
+        if len(files) >= 80:
+            break
+        rel = f.relative_to(base)
+        if f.is_file() and f.suffix.lower() in exts and not any(p in skip or p.startswith(".") for p in rel.parts[:-1]):
+            files.append(rel)
+    stems = {}
+    for r in files:
+        stems.setdefault(r.stem, str(r))
+    nodes, edges = [], []
+    for r in files:
+        group = r.parts[0] if len(r.parts) > 1 else "/"
+        nodes.append({"id": str(r), "label": r.name, "group": group, "path": str(r)})
+        try:
+            txt = (base / r).read_text(errors="ignore")[:60000]
+        except OSError:
+            continue
+        seen = set()
+        for line in txt.splitlines():
+            l = line.strip()
+            if not (l.startswith(("import ", "from ", "#include", "require(", "use ")) or " from " in l or "require(" in l or "<script" in l or "<link" in l):
+                continue
+            for tok in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", l):
+                tgt = stems.get(tok)
+                if tgt and tgt != str(r) and tgt not in seen:
+                    seen.add(tgt)
+                    edges.append([str(r), tgt, ""])
+    return {"nodes": nodes, "edges": edges[:300], "root": ws}
+
+
+def _pg_fill(run, template: str, data: dict) -> dict:
+    ws = run.get("workspace") or "default"
+    data = dict(data or {})
+    if template == "codemap" and not data.get("nodes"):
+        data.update(_pg_codemap(ws))
+    elif template == "diff" and not data.get("diff"):
+        r = exec_raw(ws, ["sh", "-c", "git diff HEAD 2>/dev/null || git diff 2>/dev/null"], timeout=60)
+        data["diff"] = clip(r.stdout or "", 200_000)
+        if not data["diff"].strip():
+            raise ValueError("Tidak ada perubahan git di workspace (git diff kosong). Kirim data.diff sendiri.")
+    elif template == "chart" and data.get("path") and not data.get("csv"):
+        f = safe_join(ws_path(ws), str(data["path"]))
+        data["csv"] = f.read_text(errors="ignore")[:300_000]
+        data.setdefault("name", f.name)
+    elif template == "responsive" and data.get("path") and not data.get("url"):
+        f = safe_join(ws_path(ws), str(data["path"]))
+        if f.is_dir():
+            f = f / "index.html"
+        if not f.is_file():
+            raise ValueError(f"File tidak ada: {data['path']}")
+        sub = str(f.parent.resolve().relative_to(ws_path(ws).resolve()))
+        key = f"{ws}/{'' if sub == '.' else sub}".rstrip("/")
+        data["url"] = f"{public_url()}/live/{sign('live:' + key)}/{key}/{urllib.parse.quote(f.name)}"
+    elif template == "review-doc" and not data.get("suggestions"):
+        raise ValueError("review-doc butuh data.suggestions: [{id, before, after, reason}]")
+    elif template == "custom" and not data.get("html"):
+        raise ValueError("custom butuh data.html (satu file HTML)")
+    return data
+
+
 def canvas_op(run, a):
     action = str(a.get("action") or "create")
+    if str(a.get("type") or "") == "playground" and action != "edit":
+        tpl = str(a.get("template") or "custom")
+        if tpl not in PLAYGROUND_TEMPLATES:
+            return f"template tidak dikenal: {tpl}. Pilihan: {', '.join(PLAYGROUND_TEMPLATES)}"
+        data = a.get("data") if isinstance(a.get("data"), dict) else {}
+        try:
+            data = _pg_fill(run, tpl, data)
+        except (ValueError, OSError, subprocess.TimeoutExpired) as e:
+            return f"Playground gagal disiapkan: {e}"
+        a = dict(a, content=json.dumps({"template": tpl, "data": data}, ensure_ascii=False))
     canv = run.setdefault("canvases", {})
     cid = str(a.get("id") or "")
     if action == "create" or not cid:

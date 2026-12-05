@@ -36,6 +36,9 @@ fun MascotSettingsRows() {
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Mascot(preview, 168.dp)
         Text("Ketuk, tekan lama, geser, atau goyangkan HP", style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText)
+        var studio by remember { mutableStateOf(false) }
+        com.ninedroid.app.ui.components.GhostButton("Atur ekspresi per keadaan…", icon = com.ninedroid.app.ui.theme.NineIcons.Sliders, onClick = { studio = true })
+        if (studio) MascotStudioDialog(onDismiss = { studio = false })
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             MascotMood.entries.filter { it != MascotMood.WINK && it != MascotMood.LISTENING }.forEach { m ->
                 val on = m == preview

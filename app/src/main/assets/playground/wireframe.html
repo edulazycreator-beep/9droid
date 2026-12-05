@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wireframe layar</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  .phone { width: 250px; margin: 0 auto; border: 8px solid #2a2a31; border-radius: 30px; background: #f4f4f6; min-height: 440px; padding: 10px 10px 0; position: relative; overflow: hidden; color: #333; }
+  .phone .it { border: 1.5px dashed transparent; border-radius: 8px; margin-bottom: 8px; position: relative; } .phone .it.sel { border-color: #e5383b; }
+  .w-bar { display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 14px; padding: 6px 2px; }
+  .w-title { font-size: 18px; font-weight: 800; } .w-text { font-size: 12px; color: #666; line-height: 1.4; }
+  .w-img { height: 90px; background: #d6d6dc; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: #888; font-size: 12px; }
+  .w-btn { background: #333; color: #fff; text-align: center; border-radius: 10px; padding: 10px; font-size: 13px; font-weight: 600; }
+  .w-input { border: 1.5px solid #bbb; border-radius: 10px; padding: 9px; font-size: 12px; color: #999; background: #fff; }
+  .w-card { background: #fff; border-radius: 12px; padding: 10px; box-shadow: 0 1px 4px #0002; font-size: 12px; } .w-card b { display: block; font-size: 13px; }
+  .w-list div { display: flex; gap: 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid #ddd; font-size: 12px; } .w-list i { width: 26px; height: 26px; border-radius: 50%; background: #ccc; display: inline-block; }
+  .w-chips { display: flex; gap: 6px; } .w-chips span { border: 1px solid #aaa; border-radius: 99px; padding: 4px 10px; font-size: 11px; }
+  .w-switch { display: flex; justify-content: space-between; align-items: center; font-size: 12px; } .w-switch i { width: 34px; height: 18px; border-radius: 99px; background: #333; display: inline-block; }
+  .w-tabs { position: sticky; bottom: 0; display: flex; justify-content: space-around; background: #fff; border-top: 1px solid #ddd; padding: 9px 0; margin: 0 -10px; font-size: 11px; }
+  .w-fab { position: absolute; right: 14px; bottom: 54px; width: 42px; height: 42px; border-radius: 14px; background: #333; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 22px; }
+  .pal { display: flex; flex-wrap: wrap; gap: 6px; } .ed { display: flex; gap: 6px; margin-top: 8px; } .ed input { flex: 1; }
+</style></head>
+<body>
+<script>
+const kinds = { bar: 'Bilah atas', title: 'Judul', text: 'Teks', img: 'Gambar', input: 'Kolom isian', btn: 'Tombol', card: 'Kartu', list: 'Daftar', chips: 'Chip', switch: 'Saklar', fab: 'Tombol melayang', tabs: 'Tab bawah' };
+const defaults = { bar: 'Beranda', title: 'Selamat datang', text: 'Deskripsi singkat tentang layar ini.', img: 'Banner', input: 'Cari produk…', btn: 'Lanjut', card: 'Promo hari ini', list: 'Item', chips: 'Semua, Baru, Diskon', switch: 'Notifikasi', fab: '+', tabs: 'Beranda, Cari, Profil' };
+const d = Object.assign({ name: 'Beranda toko', items: [{ k: 'bar', t: 'Toko Kue' }, { k: 'input', t: 'Cari kue…' }, { k: 'chips', t: 'Semua, Bolu, Tart' }, { k: 'card', t: 'Promo akhir pekan' }, { k: 'list', t: 'Kue' }, { k: 'tabs', t: 'Beranda, Pesanan, Profil' }] }, PG.data);
+let sel = -1;
+PG.head('Wireframe layar HP', 'Tambah & susun komponen, ketuk untuk mengubah teks, lalu minta agent membuatnya.');
+const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+PG.text(w, 'Nama layar', d.name, v => d.name = v);
+const ph = PG.el('div', { class: 'phone' }); w.append(PG.el('div', { style: { marginTop: '12px' } }, ph));
+const edit = PG.el('div', { class: 'card', style: { marginTop: '10px' } }); w.append(edit);
+PG.h2(w, 'Tambah komponen'); const pal = PG.el('div', { class: 'pal' }); w.append(pal);
+Object.entries(kinds).forEach(([k, t]) => pal.append(PG.el('button', { class: 'chip', onclick: () => { const at = d.items.findIndex(i => i.k === 'tabs'); const it = { k, t: defaults[k] }; if (k === 'tabs' || at < 0) d.items.push(it); else d.items.splice(at, 0, it); sel = d.items.indexOf(it); draw(); } }, '+ ' + t)));
+function view(it) {
+  const t = it.t;
+  switch (it.k) {
+    case 'bar': return PG.el('div', { class: 'w-bar' }, PG.el('span', {}, '☰'), t, PG.el('span', {}, '⋮'));
+    case 'title': return PG.el('div', { class: 'w-title' }, t);
+    case 'text': return PG.el('div', { class: 'w-text' }, t);
+    case 'img': return PG.el('div', { class: 'w-img' }, '🖼 ' + t);
+    case 'input': return PG.el('div', { class: 'w-input' }, t);
+    case 'btn': return PG.el('div', { class: 'w-btn' }, t);
+    case 'card': return PG.el('div', { class: 'w-card' }, PG.el('b', {}, t), 'Keterangan kartu');
+    case 'list': return PG.el('div', { class: 'w-list' }, [1, 2, 3].map(i => PG.el('div', {}, PG.el('i'), `${t} ${i}`)));
+    case 'chips': return PG.el('div', { class: 'w-chips' }, t.split(',').map(s => PG.el('span', {}, s.trim())));
+    case 'switch': return PG.el('div', { class: 'w-switch' }, t, PG.el('i'));
+    case 'fab': return PG.el('div', { class: 'w-fab' }, t);
+    case 'tabs': return PG.el('div', { class: 'w-tabs' }, t.split(',').map(s => PG.el('span', {}, s.trim())));
+  }
+}
+function draw() { drawPhone(); drawEdit(); }
+function drawPhone() {
+  ph.innerHTML = '';
+  d.items.forEach((it, i) => { const v = view(it); const box = it.k === 'fab' || it.k === 'tabs' ? v : PG.el('div', { class: 'it' + (i === sel ? ' sel' : '') }, v);
+    if (i === sel && (it.k === 'fab' || it.k === 'tabs')) v.style.outline = '2px dashed #e5383b';
+    box.addEventListener('click', () => { sel = i; draw(); }); ph.append(box); });
+}
+function drawEdit() {
+  edit.innerHTML = '';
+  if (sel < 0 || !d.items[sel]) { edit.append(PG.el('span', { class: 'muted' }, 'Ketuk komponen di layar untuk mengubahnya.')); return PG.update(); }
+  const it = d.items[sel], inp = PG.el('input', { type: 'text', value: it.t }); inp.oninput = () => { it.t = inp.value; drawPhone(); PG.update(); };
+  edit.append(PG.el('div', { class: 'muted' }, kinds[it.k] + (it.k === 'chips' || it.k === 'tabs' ? ' (pisahkan dengan koma)' : '')), PG.el('div', { class: 'ed' }, inp),
+    PG.el('div', { class: 'ed' }, PG.el('button', { class: 'btn small', onclick: () => mv(-1) }, '↑ Naik'), PG.el('button', { class: 'btn small', onclick: () => mv(1) }, '↓ Turun'),
+      PG.el('button', { class: 'btn small', onclick: () => { d.items.splice(sel, 1); sel = -1; draw(); } }, '✕ Hapus')));
+  PG.update();
+}
+function mv(dir) { const j = sel + dir; if (j < 0 || j >= d.items.length) return; [d.items[sel], d.items[j]] = [d.items[j], d.items[sel]]; sel = j; draw(); }
+draw();
+PG.prompt(() => `Buat layar Compose "${d.name}" sesuai wireframe ini (urutan dari atas ke bawah), pakai gaya & warna aplikasi yang sudah ada, data contoh dulu:\n` +
+  d.items.map((it, i) => `${i + 1}. ${kinds[it.k]}: "${it.t}"`).join('\n') + '\nSetelah selesai, tunjukkan screenshot/pratinjau layarnya.');
+</script>
+</body></html>

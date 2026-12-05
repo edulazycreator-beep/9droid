@@ -74,10 +74,14 @@ fun Mascot(
     interactive: Boolean = true,
     level: () -> Float = { 0f },
     talking: Boolean = false,
-    listening: Boolean = false
+    listening: Boolean = false,
+    /** true = tampilkan [mood] apa adanya (studio ekspresi); false = pakai ekspresi pilihan pengguna. */
+    raw: Boolean = false
 ) {
     val c = (LocalContext.current.applicationContext as NineDroidApplication).container
     val settings by c.settingsRepository.settings.collectAsState()
+    @Suppress("NAME_SHADOWING")
+    val mood = if (raw) mood else MascotMoods.remap(mood, settings.mascotMoods)
     var failed by remember { mutableStateOf(false) }
     val use3d = settings.mascot3d && !failed && size >= 64.dp && MascotRenderer.available
     Box(modifier.size(size), contentAlignment = Alignment.Center) {

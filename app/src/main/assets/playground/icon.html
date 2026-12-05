@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pembuat ikon</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  .big { display: flex; justify-content: center; padding: 18px; background: repeating-conic-gradient(#1b1b20 0 25%, #141418 0 50%) 0 0/20px 20px; border-radius: var(--r); border: 1px solid var(--line); }
+  canvas#c { width: 180px; height: 180px; }
+  .home { margin-top: 10px; border-radius: var(--r); padding: 18px 10px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px 6px; text-align: center;
+    background: linear-gradient(160deg, #2b3a67, #5b2a52 60%, #1d1d2b); }
+  .home img, .home .ph { width: 52px; height: 52px; margin: 0 auto; display: block; border-radius: 50%; }
+  .home .ph { background: #ffffff22; }
+  .home span { display: block; font-size: 11px; color: #fff; margin-top: 4px; text-shadow: 0 1px 2px #0008; }
+  .sizes { display: flex; gap: 12px; align-items: flex-end; margin-top: 10px; flex-wrap: wrap; } .sizes div { text-align: center; font: 10px var(--mono); color: var(--text3); }
+</style></head>
+<body>
+<script>
+const d = Object.assign({ shape: 'lingkaran', bg1: '#111114', bg2: '#e5383b', grad: true, glyph: '9', fg: '#ffffff', size: 56, weight: 800, shadow: true, name: '9droid', font: 'sans' }, PG.data);
+const fonts = { sans: 'system-ui, sans-serif', serif: 'Georgia, serif', mono: 'ui-monospace, monospace', bulat: '"Nunito", "Varela Round", system-ui' };
+PG.head('Pembuat ikon & splash', 'Atur ikon aplikasi, lihat di layar utama, lalu ekspor PNG.');
+const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+const cv = PG.el('canvas', { id: 'c', width: 512, height: 512 }); w.append(PG.el('div', { class: 'big' }, cv));
+const home = PG.el('div', { class: 'home' }); w.append(home);
+const sizes = PG.el('div', { class: 'sizes' }); w.append(sizes);
+function paint(ctx, S) {
+  ctx.clearRect(0, 0, S, S);
+  const path = new Path2D(); const r = S / 2;
+  if (d.shape === 'lingkaran') path.arc(r, r, r, 0, Math.PI * 2);
+  else if (d.shape === 'kotak') { if (path.roundRect) path.roundRect(0, 0, S, S, S * .22); else path.rect(0, 0, S, S); }
+  else if (d.shape === 'squircle') { const k = S * .5; path.moveTo(0, k); path.bezierCurveTo(0, 0, 0, 0, k, 0); path.bezierCurveTo(S, 0, S, 0, S, k); path.bezierCurveTo(S, S, S, S, k, S); path.bezierCurveTo(0, S, 0, S, 0, k); }
+  else path.rect(0, 0, S, S);
+  ctx.save(); ctx.clip(path);
+  if (d.grad) { const g = ctx.createLinearGradient(0, 0, S, S); g.addColorStop(0, d.bg1); g.addColorStop(1, d.bg2); ctx.fillStyle = g; } else ctx.fillStyle = d.bg1;
+  ctx.fillRect(0, 0, S, S);
+  ctx.fillStyle = d.fg; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = `${d.weight} ${S * d.size / 100}px ${fonts[d.font]}`;
+  if (d.shadow) { ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = S * .04; ctx.shadowOffsetY = S * .015; }
+  ctx.fillText(d.glyph || '?', r, r + S * .02);
+  ctx.restore();
+}
+function render() {
+  paint(cv.getContext('2d'), 512);
+  const url = cv.toDataURL('image/png');
+  home.innerHTML = '';
+  ['Kamera', 'Galeri', d.name, 'Pesan', 'Peta', 'Musik', 'Cuaca', 'Kalender'].forEach((t, i) =>
+    home.append(PG.el('div', {}, i === 2 ? PG.el('img', { src: url, style: { borderRadius: d.shape === 'lingkaran' ? '50%' : '0' } }) : PG.el('div', { class: 'ph' }), PG.el('span', {}, t))));
+  sizes.innerHTML = '';
+  [['mdpi', 48], ['hdpi', 72], ['xhdpi', 96], ['xxhdpi', 144], ['xxxhdpi', 192]].forEach(([n, px]) => sizes.append(PG.el('div', {}, PG.el('img', { src: url, style: { width: px / 2.4 + 'px', height: px / 2.4 + 'px', display: 'block', margin: '0 auto 4px' } }), `${n}\n${px}px`)));
+}
+const c = PG.el('div'); w.append(c);
+PG.text(c, 'Nama aplikasi', d.name, v => (d.name = v, render()));
+PG.text(c, 'Simbol (huruf/angka/emoji)', d.glyph, v => (d.glyph = v.slice(0, 3), render()));
+PG.seg(c, 'Bentuk', ['lingkaran', 'squircle', 'kotak', 'penuh'], d.shape, v => (d.shape = v, render()));
+PG.color(c, 'Latar 1', d.bg1, v => (d.bg1 = v, render()));
+PG.toggle(c, 'Gradasi', d.grad, v => (d.grad = v, render()));
+PG.color(c, 'Latar 2', d.bg2, v => (d.bg2 = v, render()));
+PG.color(c, 'Warna simbol', d.fg, v => (d.fg = v, render()));
+PG.slider(c, 'Ukuran simbol', 20, 90, 1, d.size, v => (d.size = v, render()), '%');
+PG.seg(c, 'Font', [{ v: 'sans', t: 'Sans' }, { v: 'bulat', t: 'Bulat' }, { v: 'serif', t: 'Serif' }, { v: 'mono', t: 'Mono' }], d.font, v => (d.font = v, render()));
+PG.seg(c, 'Tebal', [{ v: 500, t: 'Sedang' }, { v: 700, t: 'Tebal' }, { v: 900, t: 'Hitam' }], d.weight, v => (d.weight = v, render()));
+PG.toggle(c, 'Bayangan simbol', d.shadow, v => (d.shadow = v, render()));
+render();
+PG.prompt(() => `Buat ikon aplikasi "${d.name}" sebagai adaptive icon Android (vector drawable + semua ukuran mipmap): bentuk ${d.shape}, latar ${d.grad ? `gradasi diagonal ${d.bg1.toUpperCase()} → ${d.bg2.toUpperCase()}` : d.bg1.toUpperCase()}, simbol "${d.glyph}" warna ${d.fg.toUpperCase()} ukuran ${d.size}% dari ikon, font ${d.font} ${d.weight}${d.shadow ? ', bayangan lembut' : ''}. Pakai juga untuk splash screen (latar ${d.bg1.toUpperCase()}).`,
+  { extra: [{ t: 'Ekspor PNG', on: () => PG.share((d.name || 'ikon').replace(/\W+/g, '-') + '-512.png', 'image/png', cv.toDataURL('image/png')) }] });
+</script>
+</body></html>

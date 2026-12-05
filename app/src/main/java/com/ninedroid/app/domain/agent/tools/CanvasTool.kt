@@ -16,13 +16,17 @@ class CanvasTool(private val store: CanvasStore) : AgentTool {
             "(artikel, proposal, surat, laporan → type=markdown), halaman/website/game HTML satu file (type=html, CSS & JS di dalam " +
             "file), artifact interaktif React (type=react: satu file `export default function App()`, boleh Tailwind & Chart.js via " +
             "window.Chart, tanpa import pustaka lain — langsung jalan di aplikasi), atau kode lengkap satu file (type=code + language). action=create untuk baru; action=update untuk mengganti " +
-            "seluruh isi (versi baru); action=edit untuk mengganti potongan old_text → new_text. Jawaban di chat cukup ringkasan singkat."
+            "seluruh isi (versi baru); action=edit untuk mengganti potongan old_text → new_text. Jawaban di chat cukup ringkasan singkat. " +
+            "type=playground: alat interaktif di aplikasi (kontrol + pratinjau + tombol Kirim ke agent); content = JSON " +
+            "{\"template\": design|palette|regex|concept|review-doc|diff|codemap|icon|easing|schedule|chart|flow|wireframe|responsive|form|chatfmt|custom, " +
+            "\"data\": {...}} — concept {topic,nodes:[{id,label,desc,group}],edges:[[a,b,label]]}; review-doc {path,suggestions:[{id,before,after,reason}]}; " +
+            "diff {diff}; chart {name,csv}; responsive {url}; custom {html} (satu file, panggil PG.send(teks))."
     override val parameters = Schema.obj(
         listOf("action"),
         "action" to Schema.string("create, update, atau edit", listOf("create", "update", "edit")),
         "id" to Schema.string("id kanvas (untuk update/edit)"),
         "title" to Schema.string("Judul singkat"),
-        "type" to Schema.string("Jenis isi", listOf("markdown", "html", "react", "code")),
+        "type" to Schema.string("Jenis isi", listOf("markdown", "html", "react", "code", "playground")),
         "language" to Schema.string("Bahasa pemrograman bila type=code"),
         "content" to Schema.string("Isi lengkap (create/update)"),
         "old_text" to Schema.string("Teks persis yang diganti (edit)"),

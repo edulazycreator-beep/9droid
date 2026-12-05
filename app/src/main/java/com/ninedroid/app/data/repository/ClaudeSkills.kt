@@ -180,6 +180,21 @@ Buka hasilnya dengan browse (device mobile DAN desktop), lihat screenshot, perba
 6. Laporan: penyebab (1–2 kalimat), apa yang diubah (file:baris), bukti sudah beres (output build/tes), dan cara mencegahnya."""
         ),
         SkillStore.Skill(
+            "playground",
+            "Membuat alat interaktif (playground) di aplikasi: kontrol + pratinjau langsung + tombol Kirim ke agent",
+            """# Playground
+Pakai saat pengguna minta "playground", alat interaktif, atau keputusannya lebih mudah dipilih secara visual daripada lewat teks
+(warna/desain, data/grafik, review saran, peta konsep, alur layar, susunan UI).
+1. Pilih template bawaan bila cocok — tool canvas, type=playground, template + data:
+   design, palette, regex, icon, easing, schedule, flow, wireframe, form, chatfmt (data opsional = nilai awal);
+   concept {topic, nodes:[{id,label,desc,group}], edges:[[dari,ke,label]]} — 8–20 konsep, deskripsi 1 kalimat;
+   review-doc {path, suggestions:[{id,before,after,reason}]} — baca dokumennya dulu (read_file), saran konkret & kutip teks asli;
+   diff {} (git diff otomatis) · codemap {} (otomatis dari workspace) · chart {path: file CSV} · responsive {path: folder website}.
+2. Tidak ada yang cocok → template custom, data.html = satu file HTML (CSS & JS di dalam, tema gelap, ramah layar HP):
+   kontrol di atas, pratinjau langsung, lalu teks prompt yang dibuat dari pilihan pengguna + tombol yang memanggil PG.send(teks).
+3. Di chat cukup 1–2 kalimat: apa yang bisa diatur. Hasil pilihan pengguna datang sebagai pesan berikutnya — kerjakan itu."""
+        ),
+        SkillStore.Skill(
             "gaya-tulisan",
             "Mempelajari dan meniru gaya tulisan pengguna untuk draf pesan, email, caption, atau postingan",
             """# Gaya tulisan pengguna

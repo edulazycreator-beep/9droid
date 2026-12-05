@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Palet & tema</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  .sw { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .sw div { border-radius: 12px; padding: 12px; min-height: 64px; display: flex; flex-direction: column; justify-content: space-between; font-size: 12px; }
+  .sw b { font-size: 13px; }
+  .mock { border-radius: var(--r); padding: 14px; margin-top: 12px; }
+  .mock .bar { display: flex; justify-content: space-between; align-items: center; font-weight: 650; }
+  .mock .c { border-radius: 12px; padding: 12px; margin-top: 10px; }
+  .mock .b { display: inline-block; border-radius: 10px; padding: 8px 14px; margin-top: 10px; font-weight: 600; font-size: 13px; }
+  .badge { font: 600 11px var(--mono); padding: 2px 6px; border-radius: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td { padding: 6px 4px; border-bottom: 1px solid var(--line); }
+</style></head>
+<body>
+<script>
+const d = Object.assign({ base: '#e5383b', harmony: 'monokromatik', mode: 'gelap', sat: 0 }, PG.data);
+PG.head('Palet & tema', 'Pilih warna dasar — palet, kontras, dan kode tema dibuat otomatis.');
+const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+const sw = PG.el('div', { class: 'sw' }), mock = PG.el('div', { class: 'mock' }), tbl = PG.el('table');
+w.append(sw, mock); const ctl = PG.el('div'); w.append(ctl); PG.h2(w, 'Cek kontras (WCAG)'); w.append(PG.el('div', { class: 'card' }, tbl));
+let P = {};
+function build() {
+  const [h, s0, l] = PG.hsl(d.base); const s = Math.max(10, Math.min(100, s0 + d.sat));
+  const second = { monokromatik: [h, s * .7, Math.min(80, l + 18)], analog: [h + 30, s, l], komplementer: [h + 180, s * .85, l], triad: [h + 120, s * .85, l] }[d.harmony];
+  const dark = d.mode === 'gelap';
+  P = {
+    Primary: PG.fromHsl(h, s, l), Secondary: PG.fromHsl(...second), Accent: PG.fromHsl(h + (d.harmony === 'triad' ? 240 : 0), s, dark ? 70 : 42),
+    Background: dark ? PG.fromHsl(h, 8, 5) : PG.fromHsl(h, 20, 98), Surface: dark ? PG.fromHsl(h, 7, 10) : '#ffffff',
+    Elevated: dark ? PG.fromHsl(h, 7, 15) : PG.fromHsl(h, 14, 94), Text: dark ? PG.fromHsl(h, 6, 95) : PG.fromHsl(h, 12, 10),
+    TextMuted: dark ? PG.fromHsl(h, 5, 64) : PG.fromHsl(h, 6, 40), Border: dark ? PG.fromHsl(h, 6, 20) : PG.fromHsl(h, 10, 86),
+  };
+  P.OnPrimary = PG.contrast(P.Primary, '#ffffff') >= PG.contrast(P.Primary, '#111111') ? '#ffffff' : '#111111';
+  sw.innerHTML = '';
+  for (const [k, v] of Object.entries(P)) {
+    const fg = PG.contrast(v, '#fff') > PG.contrast(v, '#111') ? '#fff' : '#111';
+    sw.append(PG.el('div', { style: { background: v, color: fg, border: '1px solid #ffffff14' }, onclick: () => PG.copy(v) }, PG.el('b', {}, k), PG.el('span', { class: 'mono' }, v.toUpperCase())));
+  }
+  mock.style.background = P.Background; mock.style.border = '1px solid ' + P.Border;
+  mock.innerHTML = '';
+  mock.append(PG.el('div', { class: 'bar', style: { color: P.Text } }, 'Beranda', PG.el('span', { style: { color: P.Primary } }, '●')),
+    PG.el('div', { class: 'c', style: { background: P.Surface, color: P.Text, border: '1px solid ' + P.Border } }, PG.el('div', { style: { fontWeight: 650 } }, 'Contoh kartu'),
+      PG.el('div', { style: { color: P.TextMuted, fontSize: '13px' } }, 'Teks sekunder di atas permukaan.'),
+      PG.el('span', { class: 'b', style: { background: P.Primary, color: P.OnPrimary } }, 'Tombol utama'), ' ',
+      PG.el('span', { class: 'b', style: { background: P.Elevated, color: P.Secondary } }, 'Sekunder')));
+  tbl.innerHTML = '';
+  for (const [a, b, label] of [['Text', 'Background', 'Teks di latar'], ['TextMuted', 'Surface', 'Teks sekunder'], ['OnPrimary', 'Primary', 'Teks di tombol'], ['Primary', 'Background', 'Aksen di latar']]) {
+    const r = PG.contrast(P[a], P[b]); const ok = r >= 4.5 ? ['AA', 'var(--ok)'] : r >= 3 ? ['AA besar', 'var(--warn)'] : ['Gagal', 'var(--accent)'];
+    tbl.append(PG.el('tr', {}, PG.el('td', {}, label), PG.el('td', { class: 'mono' }, r.toFixed(2) + ':1'), PG.el('td', {}, PG.el('span', { class: 'badge', style: { background: ok[1], color: '#111' } }, ok[0]))));
+  }
+}
+PG.color(ctl, 'Warna dasar', d.base, v => (d.base = v, build()));
+PG.seg(ctl, 'Harmoni', ['monokromatik', 'analog', 'komplementer', 'triad'], d.harmony, v => (d.harmony = v, build()));
+PG.seg(ctl, 'Mode', ['gelap', 'terang'], d.mode, v => (d.mode = v, build()));
+PG.slider(ctl, 'Kejenuhan', -40, 40, 5, d.sat, v => (d.sat = v, build()));
+build();
+const kotlin = () => 'object AppColors {\n' + Object.entries(P).map(([k, v]) => `    val ${k} = ${PG.kColor(v)}`).join('\n') + '\n}';
+PG.prompt(() => `Terapkan palet tema ${d.mode} ini ke aplikasi (harmoni ${d.harmony}, warna dasar ${d.base.toUpperCase()}). Pastikan semua teks lolos kontras WCAG AA.\n\n${kotlin()}`,
+  { extra: [{ t: 'Salin kode', on: () => PG.copy(kotlin()) }] });
+</script>
+</body></html>
