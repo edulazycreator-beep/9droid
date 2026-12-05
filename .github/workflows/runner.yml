@@ -139,6 +139,13 @@ jobs:
           call i18n '{"workspace":"aset","action":"write","project":"proj","locale":"en","entries":{"app_name":"Shop","halo":"Hi %1$s"}}' | tee /tmp/t.txt
           grep -q "2/2" /tmp/t.txt || { echo "::error::i18n"; exit 1; }
           call icon_audit '{"workspace":"aset","path":"proj"}'
+          call write_files '{"workspace":"aset","files":[{"path":"src/Login.kt","content":"fun login(email: String) {\n    api.signIn(email)\n}\n"}]}'
+          call edit_file '{"workspace":"aset","path":"src/Login.kt","old_text":"api.signIn(email)","new_text":"api.signIn(email.trim())"}' | tee /tmp/e.txt
+          grep -q "1 edit diterapkan" /tmp/e.txt || { echo "::error::edit_file"; exit 1; }
+          call grep '{"workspace":"aset","pattern":"signIn","output":"content"}' | tee /tmp/g.txt
+          grep -q "src/Login.kt:2:" /tmp/g.txt || { echo "::error::grep"; exit 1; }
+          call glob '{"workspace":"aset","pattern":"**/*.kt"}' | tee /tmp/gl.txt
+          grep -q "src/Login.kt" /tmp/gl.txt || { echo "::error::glob"; exit 1; }
           curl -sf "http://127.0.0.1:8787/api/font?family=Inter&weight=Bold" -H "Authorization: Bearer $TOKEN" -o /tmp/inter.ttf && test $(stat -c %s /tmp/inter.ttf) -gt 10000 || { echo "::error::api font"; exit 1; }
 
       - name: AI lokal (OCR, pencarian makna, pembersih rekaman, hapus latar, gambar gratis, Hugging Face)

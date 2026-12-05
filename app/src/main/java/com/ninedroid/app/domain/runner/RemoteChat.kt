@@ -105,6 +105,10 @@ class RemoteChat(
                 .map { mapOf("role" to if (it.role == MessageRole.USER) "user" else "assistant", "content" to it.content.take(20_000)) },
             "endpoints" to eps,
             "image_endpoints" to runCatching { vps.endpoints(null, 3, com.ninedroid.app.domain.router.ApiRouterEngine.Kind.IMAGE) }.getOrDefault(emptyList()),
+            // Model cepat (grup Ringan) untuk sub-agent Penjelajah & pemadatan konteks; kosong = runner memilih endpoint tercepat.
+            "explore_endpoints" to (agent.lightRouterGroupId ?: s.utilityGroupId)?.let { gid ->
+                runCatching { vps.endpoints(gid, 3) }.getOrDefault(emptyList())
+            }.orEmpty(),
             "github_token" to runCatching { github.requireToken() }.getOrNull(),
             "approval_mode" to mode,
             "auto_rounds" to s.autoContinueRounds,

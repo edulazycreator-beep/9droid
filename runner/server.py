@@ -32,7 +32,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.12.0"
+VERSION = "1.13.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -645,6 +645,38 @@ TOOLS = [
         "description": ("Cari emoji/simbol yang dipakai sebagai ikon UI di kode (Kotlin, HTML, JSX, Vue) — mis. '🔍', '⚙', '✕', '☰' — "
                         "dan usulkan ikon pengganti dari pustaka brand (lihat ui_icon). Juga memberi tahu bila pustaka ikon tercampur."),
         "inputSchema": {"type": "object", "properties": {"workspace": WS_PROP, "path": {"type": "string"}}},
+    },
+    {
+        "name": "edit_file",
+        "description": ("Ubah file teks dengan mengganti potongan PERSIS: old_text → new_text (seperti Claude). Jauh lebih cepat & aman "
+                        "daripada menulis ulang seluruh file — pakai ini untuk SEMUA perubahan pada file yang sudah ada; write_files hanya "
+                        "untuk file baru atau penulisan ulang total. Wajib read_file dulu. old_text harus unik (sertakan 1–3 baris sekitar "
+                        "bila perlu) dan sama persis termasuk indentasi; replace_all=true untuk mengganti semua kemunculan (mis. ganti nama). "
+                        "Banyak perubahan di satu file → kirim sekaligus lewat edits=[…] (diterapkan berurutan; gagal satu = tidak ada yang ditulis)."),
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP, "path": {"type": "string"},
+            "old_text": {"type": "string"}, "new_text": {"type": "string"}, "replace_all": {"type": "boolean"},
+            "edits": {"type": "array", "items": {"type": "object", "properties": {
+                "old_text": {"type": "string"}, "new_text": {"type": "string"}, "replace_all": {"type": "boolean"}}}},
+        }, "required": ["path"]},
+    },
+    {
+        "name": "grep",
+        "description": ("Cari isi file dengan regex di workspace (cepat, melewati node_modules/build/.git). output: files (default, daftar file "
+                        "+ jumlah), content (baris bernomor; context=N baris sekitar), count. Filter: path (folder/file), glob ('*.kt', "
+                        "'**/*.{ts,tsx}'), type (kt, java, py, js, ts, web, xml, json, md, gradle). Pakai ini, bukan grep/find lewat shell."),
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP, "pattern": {"type": "string"}, "path": {"type": "string"}, "glob": {"type": "string"},
+            "type": {"type": "string"}, "output": {"type": "string", "enum": ["files", "content", "count"]},
+            "context": {"type": "integer"}, "case_insensitive": {"type": "boolean"}, "limit": {"type": "integer"}, "hidden": {"type": "boolean"},
+        }, "required": ["pattern"]},
+    },
+    {
+        "name": "glob",
+        "description": "Cari file menurut pola nama ('**/*.kt', 'app/**/Login*', '*.md'); hasil urut terbaru diubah. Melewati node_modules/build/.git.",
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP, "pattern": {"type": "string"}, "path": {"type": "string"}, "limit": {"type": "integer"}, "hidden": {"type": "boolean"},
+        }, "required": ["pattern"]},
     },
     {
         "name": "huggingface",
@@ -4340,7 +4372,8 @@ DELEGATE_DEF = {"name": "delegate_to_agent", "description": "Serahkan sub-tugas 
 CORE_RUNNER = ["shell", "job_status", "write_files", "read_file", "list_files", "file_link", "build_android",
                "publish_preview", "browse", "transcribe", "service", "database", "schedule", "workspace",
                "semantic_search", "ocr", "image_tools", "clean_audio", "local_image", "huggingface",
-               "make_app_icon", "ui_icon", "vectorize", "brand_kit", "fonts", "ui_kit", "i18n", "icon_audit"]
+               "make_app_icon", "ui_icon", "vectorize", "brand_kit", "fonts", "ui_kit", "i18n", "icon_audit",
+               "edit_file", "grep", "glob"]
 
 VERIFY_NUDGE = ("[Pemeriksaan otomatis 9droid] Sebelum melapor selesai, VERIFIKASI hasilmu dengan bukti nyata: jalankan/build/tes "
                 "kode yang diubah, lihat dokumen/PDF/gambar dengan read_file (tampil sebagai gambar), buka website dengan browse "
@@ -4363,6 +4396,9 @@ VPS_CHAT_NOTE = """
   → generate_image (BUKAN untuk ikon). Bila /work/brand/brand.json ada, semua warna/font/sudut/ikon WAJIB mengikutinya; minta gaya → brand_kit.
 - Font: fonts (unduh font Google apa pun, pasangan font → pengguna memilih di playground, subset sebelum rilis). Aplikasi Android baru:
   brand_kit → ui_kit components (+ screens) → build_android. Rilis dua bahasa → i18n. Ganti emoji-sebagai-ikon → icon_audit + ui_icon.
+- Cara kerja cepat & tepat (ala Claude): ubah file yang sudah ada dengan edit_file (potongan persis), BUKAN menulis ulang lewat
+  write_files; cari dengan grep/glob, bukan grep/find di shell; pencarian luas di proyek besar → explore (beberapa sekaligus bila
+  terpisah); baca hanya bagian yang perlu (offset/limit); panggil tool yang tidak saling bergantung sekaligus dalam satu langkah.
 - Melihat hasil sendiri: read_file langsung menampilkan gambar, PDF, dan docx/xlsx/pptx sebagai gambar halaman; browse menerima path
   lokal (/work/situs/index.html). Tidak perlu menerbitkan website/subdomain untuk mengecek — publish_preview hanya bila pengguna
   butuh link. Dokumen dikirim dengan file_link (pengguna membukanya di kanvas aplikasi).
@@ -4392,7 +4428,7 @@ def risk_of(name: str, args: dict) -> str:
         return "write" if args.get("action") in ("download", "space_run") else "none"
     if name in ("image_tools", "clean_audio", "local_image"):
         return "write"
-    if name in ("write_files", "build_android", "publish_preview", "service", "database", "schedule", "android_scaffold",
+    if name in ("write_files", "edit_file", "build_android", "publish_preview", "service", "database", "schedule", "android_scaffold",
                 "generate_image", "http_request"):
         if name == "http_request" and str(args.get("method") or "GET").upper() == "GET":
             return "none"
@@ -4411,7 +4447,7 @@ def persist_run(run: dict) -> None:
         run["rev"] = run.get("rev", 0) + 1
         run["updated"] = time.time()
         # API key model tidak ditulis ke disk (hanya di memori selama run berjalan).
-        data = {k: v for k, v in run.items() if not k.startswith("_") and k not in ("endpoints", "image_endpoints")}
+        data = {k: v for k, v in run.items() if not k.startswith("_") and k not in ("endpoints", "image_endpoints", "explore_endpoints")}
         tmp = run_path(run["id"]).with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False))
         os.chmod(tmp, 0o600)
@@ -4459,11 +4495,12 @@ def wait_user(run, kind: str, payload: dict, timeout: int = 1800):
     return ans
 
 
-def engine_call(run, messages, tools, temperature, on_text=None):
+def engine_call(run, messages, tools, temperature, on_text=None, endpoints=None, deep=None):
     run_key_ctx["key"] = "9droid-" + str(run.get("session_id") or run.get("id") or "")[:40]
-    eps = order_fastest(run["endpoints"]) if run.get("prefer_fast") else run["endpoints"]
+    eps = endpoints or (order_fastest(run["endpoints"]) if run.get("prefer_fast") else run["endpoints"])
+    deep = run.get("deep_think") if deep is None else deep
     try:
-        data = call_llm(eps, messages, tools, temperature=temperature, deep=run.get("deep_think"),
+        data = call_llm(eps, messages, tools, temperature=temperature, deep=deep,
                         cancel=lambda: run.get("_cancel"), on_text=on_text)
     except RuntimeError:
         # Model tanpa dukungan gambar: buang screenshot lalu coba sekali lagi.
@@ -4472,7 +4509,7 @@ def engine_call(run, messages, tools, temperature, on_text=None):
         for m in messages:
             if isinstance(m.get("content"), list):
                 m["content"] = "[Screenshot tidak bisa dikirim ke model ini (tidak mendukung gambar)]"
-        data = call_llm(eps, messages, tools, temperature=temperature, deep=run.get("deep_think"),
+        data = call_llm(eps, messages, tools, temperature=temperature, deep=deep,
                         cancel=lambda: run.get("_cancel"), on_text=on_text)
     u = data.get("usage") or {}
     pt, ct = int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
@@ -4521,8 +4558,8 @@ def msgs_size(messages) -> int:
     return total
 
 
-def summarize_middle(run, messages):
-    """Ringkas langkah lama bila konteks membengkak (seperti compaction)."""
+def summarize_middle(run, messages, agent=None):
+    """Pemadatan ala Claude: langkah lama diringkas terstruktur (pakai model cepat) bila konteks membengkak."""
     if len(messages) < 8:
         return
     head, middle, tail = messages[:2], messages[2:-4], messages[-4:]
@@ -4532,15 +4569,22 @@ def summarize_middle(run, messages):
                            + (" " + json.dumps([c['function']['name'] for c in m.get('tool_calls', [])]) if m.get('tool_calls') else "")
                            for m in middle)[:60000]
     try:
-        data = engine_call(run, [{"role": "system", "content": "Ringkas progres kerja agent ini (maks 250 kata): tujuan, yang sudah dilakukan & hasil penting (file, commit, link), error yang dicoba, langkah berikutnya."},
-                                 {"role": "user", "content": transcript}], [], 0.2)
+        data = engine_call(run, [{"role": "system", "content": (
+            "Padatkan riwayat kerja agent berikut supaya ia bisa melanjutkan tanpa kehilangan apa pun yang penting (maks ±400 kata), "
+            "dengan bagian: 1) Permintaan & batasan pengguna (kutip kalimat penting apa adanya); 2) Keputusan yang sudah diambil; "
+            "3) File yang dibuat/diubah (path + perubahan singkat) dan file penting yang sudah dibaca; 4) Hasil verifikasi & link yang "
+            "sudah diberikan; 5) Error yang sudah dicoba & penyebabnya; 6) Langkah berikutnya. Jangan menambah info yang tidak ada.")},
+                                 {"role": "user", "content": transcript}], [], 0.2,
+                           endpoints=run.get("explore_endpoints") or order_fastest(run["endpoints"]), deep=False)
         summary = data["choices"][0]["message"].get("content") or ""
     except Exception:
         return
     todo = run.get("todos_text") or ""
     messages[:] = head + [{"role": "assistant", "content": "[Ringkasan progres]\n" + summary + (f"\n\n[Daftar tugas]\n{todo}" if todo else "")},
-                          {"role": "user", "content": "[Sistem] Riwayat lama sudah diringkas. Lanjutkan dari langkah terakhir."}] + tail
-    new_step(run, "ROUTING", "Konteks diringkas", output="Langkah lama diringkas agar konteks tetap ringan.")
+                          {"role": "user", "content": "[Sistem] Riwayat lama sudah dipadatkan (isi file yang dibaca sebelumnya tidak lagi di "
+                                                      "konteks — baca ulang bagian yang perlu sebelum mengedit). Lanjutkan dari langkah terakhir."}] + tail
+    new_step(run, "ROUTING", "🗜️ Konteks dipadatkan", output="Langkah lama diringkas (permintaan, keputusan, file, error, langkah berikutnya) "
+             "agar setiap langkah tetap cepat.")
 
 
 def exec_tool(run, agent, name, args, depth, parent_step):
@@ -4552,6 +4596,36 @@ def exec_tool(run, agent, name, args, depth, parent_step):
         return out["text"]
     if name == "search_knowledge":
         return knowledge_search(run.get("_knowledge") or [], str(args.get("query") or ""))
+    if name == "explore":
+        return explore(run, agent, args, depth, parent_step)
+    scope = f"{depth}:{agent.get('name', '')}"
+    if name in ("read_file", "edit_file", "grep", "glob", "write_files"):
+        args["workspace"] = run["workspace"]
+    if name == "edit_file":
+        out = tool_edit_file(args, run, scope)
+        if out.startswith("✓"):
+            run["_wrote"] = True
+            record_session_files(run, [str(args.get("path", ""))])
+            index_soon(run["workspace"])
+        return out
+    if name == "read_file":
+        # Pelacakan file yang sudah dibaca (ala Claude): bacaan identik yang isinya masih ada di konteks tidak dikirim ulang.
+        try:
+            tgt = safe_join(ws_path(run["workspace"]), str(args.get("path") or "").removeprefix("/work/").lstrip("/"))
+            st = tgt.stat() if tgt.is_file() else None
+        except (ValueError, OSError):
+            tgt, st = None, None
+        seen_all = run.setdefault("_seen", {}).setdefault(scope, {})
+        if st is not None:
+            key, sig, rng = str(tgt), (st.st_mtime_ns, st.st_size), (args.get("offset"), args.get("limit"), args.get("pages"))
+            prev = seen_all.get(key)
+            now_it = (run.get("_iter") or {}).get(scope, 0)
+            if prev and prev["sig"] == sig and prev.get("args") == rng and prev.get("it", -1) >= 0 \
+                    and now_it - prev["it"] <= 6 and (run.get("_pruned_at") or {}).get(scope, -1) < prev["it"] \
+                    and tgt.suffix.lower() not in DOC_EXT | {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+                return (f"[Tidak dikirim ulang] /work/{_rel(ws_path(run['workspace']), tgt)} belum berubah sejak kamu baca di langkah "
+                        f"{prev['it']} — isinya masih ada di atas. Lanjutkan dengan isi itu.")
+            seen_all[key] = {"sig": sig, "it": now_it, "args": rng}
     if name in HANDLERS and name in CORE_RUNNER:
         # Workspace dikunci ke workspace chat/proyek ini — agent tidak bisa "nyasar" ke folder lain.
         if name not in ("job_status", "database", "schedule") and args.get("workspace") != "_uploads":
@@ -4562,7 +4636,15 @@ def exec_tool(run, agent, name, args, depth, parent_step):
         out = HANDLERS[name](args)
         if name == "write_files":
             fl = args.get("files") or []
-            record_session_files(run, [str(f.get("path", "")) for f in ([fl] if isinstance(fl, dict) else fl) if isinstance(f, dict)])
+            paths_ = [str(f.get("path", "")) for f in ([fl] if isinstance(fl, dict) else fl) if isinstance(f, dict)]
+            record_session_files(run, paths_)
+            for p_ in paths_:  # file yang ditulis agent sendiri dianggap sudah diketahui isinya → boleh langsung edit_file
+                try:
+                    t_ = safe_join(ws_path(run["workspace"]), p_.removeprefix("/work/").lstrip("/"))
+                    st_ = t_.stat()
+                    run.setdefault("_seen", {}).setdefault(scope, {})[str(t_)] = {"sig": (st_.st_mtime_ns, st_.st_size), "it": -1, "args": None}
+                except (ValueError, OSError):
+                    pass
         elif name == "workspace" and args.get("action") == "import" and args.get("path"):
             record_session_files(run, [str(args["path"])])
         elif name == "shell" and not READONLY_SHELL.match(str(args.get("command") or "")):
@@ -4752,7 +4834,282 @@ def delegate(run, agent, a, depth, parent_step):
     return text
 
 
+# ---------------------------------------------------------------------------
+# Cara kerja ala Claude: edit presisi, alat cari khusus, sub-agent Penjelajah, pelacakan file yang dibaca.
+# ---------------------------------------------------------------------------
+SEARCH_SKIP = {".git", "node_modules", "build", ".gradle", "dist", ".venv", "venv", "__pycache__", ".next", ".idea",
+               ".9droid-tmp", ".9droid-render", "target", ".cache", ".pytest_cache", ".dart_tool", "Pods"}
+TYPE_EXT = {"kt": [".kt", ".kts"], "java": [".java"], "py": [".py"], "js": [".js", ".mjs", ".cjs", ".jsx"], "ts": [".ts", ".tsx"],
+            "web": [".html", ".css", ".js", ".jsx", ".ts", ".tsx", ".vue", ".svelte"], "xml": [".xml"], "json": [".json"],
+            "md": [".md"], "gradle": [".gradle", ".kts"], "go": [".go"], "rs": [".rs"], "php": [".php"], "dart": [".dart"]}
+
+
+def _glob_rx(pat: str):
+    pat = pat.strip().lstrip("./") or "*"
+    out, i = "", 0
+    while i < len(pat):
+        ch = pat[i]
+        if pat[i:i + 3] == "**/":
+            out += "(?:.*/)?"
+            i += 3
+            continue
+        if pat[i:i + 2] == "**":
+            out += ".*"
+            i += 2
+            continue
+        if ch == "*":
+            out += "[^/]*"
+        elif ch == "?":
+            out += "[^/]"
+        elif ch == "{":
+            j = pat.find("}", i)
+            if j > i:
+                out += "(?:" + "|".join(re.escape(x) for x in pat[i + 1:j].split(",")) + ")"
+                i = j + 1
+                continue
+            out += re.escape(ch)
+        else:
+            out += re.escape(ch)
+        i += 1
+    # Pola tanpa "/" berlaku untuk nama file di folder mana pun (seperti rg --glob).
+    return re.compile(("(?:.*/)?" if "/" not in pat else "") + out + "$")
+
+
+def _walk_files(root: Path, hidden: bool = False):
+    for dp, dns, fns in os.walk(root):
+        dns[:] = [d for d in dns if d not in SEARCH_SKIP and (hidden or not d.startswith("."))]
+        for f in fns:
+            if hidden or not f.startswith("."):
+                yield Path(dp) / f
+
+
+def _rel(base: Path, p: Path) -> str:
+    try:
+        return str(p.resolve().relative_to(base.resolve()))
+    except ValueError:
+        return str(p)
+
+
+def tool_glob(a):
+    ws = ws_name(a.get("workspace", "default"))
+    base = ws_path(ws)
+    root = safe_join(base, str(a.get("path") or ".").removeprefix("/work/").lstrip("/") or ".")
+    rx = _glob_rx(str(a.get("pattern") or "*"))
+    hits = []
+    for f in _walk_files(root, bool(a.get("hidden"))):
+        r = _rel(root, f)
+        if rx.match(r):
+            try:
+                hits.append((f.stat().st_mtime, _rel(base, f)))
+            except OSError:
+                pass
+        if len(hits) > 5000:
+            break
+    hits.sort(reverse=True)
+    lim = int(a.get("limit") or 200)
+    if not hits:
+        return f"Tidak ada file cocok '{a.get('pattern')}' di /work/{_rel(base, root)}."
+    return (f"{len(hits)} file (terbaru diubah dulu):\n" + "\n".join(p for _, p in hits[:lim]) +
+            (f"\n… {len(hits) - lim} lainnya — persempit pola/path." if len(hits) > lim else ""))
+
+
+def tool_grep(a):
+    ws = ws_name(a.get("workspace", "default"))
+    base = ws_path(ws)
+    root = safe_join(base, str(a.get("path") or ".").removeprefix("/work/").lstrip("/") or ".")
+    pat = str(a.get("pattern") or "")
+    if not pat:
+        return "pattern wajib (regex)."
+    try:
+        rx = re.compile(pat, re.I if a.get("case_insensitive") else 0)
+    except re.error as e:
+        return f"Regex tidak valid: {e}. Escape karakter khusus, mis. \\( \\. \\{{"
+    mode = str(a.get("output") or "files")
+    ctx = max(0, min(10, int(a.get("context") or 0)))
+    lim = int(a.get("limit") or (100 if mode == "content" else 60))
+    grx = _glob_rx(a["glob"]) if a.get("glob") else None
+    exts = TYPE_EXT.get(str(a.get("type") or "").lower())
+    files = [root] if root.is_file() else _walk_files(root, bool(a.get("hidden")))
+    res_files, lines_out, total, scanned = [], [], 0, 0
+    for f in files:
+        r = _rel(root, f) if root.is_dir() else f.name
+        if grx and not grx.match(r):
+            continue
+        if exts and f.suffix.lower() not in exts:
+            continue
+        try:
+            if f.stat().st_size > 1_500_000:
+                continue
+            raw = f.read_bytes()
+        except OSError:
+            continue
+        if b"\0" in raw[:4096]:
+            continue
+        scanned += 1
+        text = raw.decode("utf-8", errors="replace")
+        lines = text.splitlines()
+        hit_idx = [i for i, l in enumerate(lines) if rx.search(l)]
+        if not hit_idx:
+            continue
+        total += len(hit_idx)
+        relp = _rel(base, f)
+        res_files.append((relp, len(hit_idx)))
+        if mode == "content" and len(lines_out) < lim:
+            shown = set()
+            for i in hit_idx:
+                lo, hi = max(0, i - ctx), min(len(lines) - 1, i + ctx)
+                if ctx and lines_out and lo > 0 and (lo - 1) not in shown:
+                    lines_out.append("--")
+                for j in range(lo, hi + 1):
+                    if j in shown:
+                        continue
+                    shown.add(j)
+                    sep = ":" if j == i or j in hit_idx else "-"
+                    lines_out.append(f"{relp}{sep}{j + 1}{sep}{lines[j][:300]}")
+                if len(lines_out) >= lim:
+                    break
+    if not res_files:
+        return f"Tidak ada yang cocok dengan /{pat}/ ({scanned} file diperiksa)."
+    if mode == "count":
+        return f"{total} kecocokan di {len(res_files)} file:\n" + "\n".join(f"{p}: {n}" for p, n in res_files[:lim])
+    if mode == "content":
+        more = "" if len(lines_out) < lim else f"\n… dipotong di {lim} baris — persempit path/glob atau naikkan limit."
+        return "\n".join(lines_out[:lim]) + more
+    return (f"{total} kecocokan di {len(res_files)} file:\n" + "\n".join(f"{p} ({n})" for p, n in res_files[:lim]) +
+            (f"\n… {len(res_files) - lim} file lainnya." if len(res_files) > lim else "") +
+            "\n(Lihat barisnya: output=content, context=2.)")
+
+
+def _closest_hint(text: str, old: str) -> str:
+    import difflib
+    lines = text.split("\n")
+    first = next((l.strip() for l in old.split("\n") if l.strip()), "")
+    if not first:
+        return ""
+    # Cocok bila spasi/indentasi diabaikan?
+    norm = lambda s: re.sub(r"\s+", " ", s).strip()
+    on = norm(old)
+    if on and on in norm(text):
+        idx = next((i for i, l in enumerate(lines) if norm(l) and norm(l) in on and first[:20] in l), None)
+        return (f"Teksnya ada bila spasi/indentasi diabaikan" + (f" (sekitar baris {idx + 1})" if idx is not None else "") +
+                " — salin persis termasuk indentasi.")
+    stripped = [l.strip() for l in lines]
+    m = difflib.get_close_matches(first, stripped, n=1, cutoff=0.6)
+    if m:
+        i = stripped.index(m[0])
+        return f"Paling mirip di baris {i + 1}: `{lines[i].strip()[:160]}`."
+    return ""
+
+
+def tool_edit_file(a, run=None, scope=None):
+    ws = ws_name(a.get("workspace", "default"))
+    base = ws_path(ws)
+    rel = str(a.get("path") or "").removeprefix("/work/").lstrip("/")
+    if not rel:
+        return "Error: path wajib."
+    target = safe_join(base, rel)
+    if not target.is_file():
+        return f"Error: file /work/{rel} tidak ada — untuk file baru pakai write_files."
+    edits = a.get("edits")
+    if isinstance(edits, str):
+        edits = json.loads(edits)
+    if not edits:
+        edits = [{"old_text": a.get("old_text"), "new_text": a.get("new_text"), "replace_all": a.get("replace_all")}]
+    if run is not None:
+        seen = (run.get("_seen") or {}).get(scope, {}).get(str(target))
+        if not seen:
+            return (f"Error: baca dulu /work/{rel} dengan read_file sebelum mengedit (supaya old_text persis sama dengan isi file). "
+                    "Cukup bagian yang mau diubah (offset/limit).")
+        st = target.stat()
+        if seen["sig"] != (st.st_mtime_ns, st.st_size):
+            return f"Error: /work/{rel} berubah sejak terakhir kamu baca (oleh perintah lain) — baca ulang bagian itu lalu edit lagi."
+    raw = target.read_bytes()
+    if b"\0" in raw[:8192]:
+        return "Error: file biner tidak bisa diedit dengan edit_file."
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return "Error: file bukan UTF-8 — pakai write_files atau shell."
+    crlf = "\r\n" in text
+    work = text.replace("\r\n", "\n") if crlf else text
+    for i, e in enumerate(edits, 1):
+        old = str(e.get("old_text") or "")
+        new = "" if e.get("new_text") is None else str(e.get("new_text"))
+        if crlf:
+            old, new = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
+        if not old:
+            return f"Error: edit #{i}: old_text kosong. (Untuk menambah di awal/akhir file, sertakan baris yang sudah ada sebagai patokan.)"
+        if old == new:
+            return f"Error: edit #{i}: old_text dan new_text sama."
+        n = work.count(old)
+        if n == 0:
+            return (f"Error: edit #{i}: old_text tidak ditemukan persis di /work/{rel}. {_closest_hint(work, old)} "
+                    "Tidak ada perubahan yang ditulis. Baca ulang bagian itu (read_file offset/limit) lalu salin persis.").replace("  ", " ")
+        if n > 1 and not e.get("replace_all"):
+            return (f"Error: edit #{i}: old_text muncul {n} kali — tambahkan baris di sekitarnya supaya unik, atau replace_all=true "
+                    "bila semuanya memang mau diganti. Tidak ada perubahan yang ditulis.")
+        work = work.replace(old, new) if e.get("replace_all") else work.replace(old, new, 1)
+    import difflib
+    before, after = text.replace("\r\n", "\n").split("\n"), work.split("\n")
+    diff = [l for l in difflib.unified_diff(before, after, lineterm="", n=1)][2:]
+    add = sum(1 for l in diff if l.startswith("+") and not l.startswith("+++"))
+    rem = sum(1 for l in diff if l.startswith("-") and not l.startswith("---"))
+    target.write_bytes((work.replace("\n", "\r\n") if crlf else work).encode("utf-8"))
+    if run is not None:
+        st = target.stat()
+        run.setdefault("_seen", {}).setdefault(scope, {})[str(target)] = {"sig": (st.st_mtime_ns, st.st_size), "it": -1, "args": None}
+    shown = "\n".join(l[:200] for l in diff[:60]) + (f"\n… (+{len(diff) - 60} baris diff)" if len(diff) > 60 else "")
+    return f"✓ {len(edits)} edit diterapkan ke /work/{rel} (+{add} −{rem} baris).\n{shown}"
+
+
+EXPLORE_DEF = {
+    "name": "explore",
+    "description": ("Kirim sub-agent Penjelajah (baca-saja, model cepat) untuk pencarian LUAS di workspace: menemukan file/fungsi, "
+                    "memahami alur, 'di mana X ditangani', 'bagian mana yang memakai Y'. Ia memakai grep/glob/read_file sendiri dan hanya "
+                    "mengembalikan kesimpulan + lokasi file:baris — konteksmu tetap bersih. Pakai bila butuh lebih dari ±3 kali cari/baca; "
+                    "untuk satu file/simbol yang jelas langsung grep/read_file. Beberapa explore boleh dipanggil sekaligus (paralel). "
+                    "Tulis task yang lengkap (apa yang dicari & kenapa) karena ia tidak melihat percakapan ini."),
+    "inputSchema": {"type": "object", "properties": {
+        "task": {"type": "string", "description": "Apa yang harus ditemukan/dijawab, selengkap mungkin"},
+        "thoroughness": {"type": "string", "enum": ["quick", "medium", "thorough"], "description": "quick ±6 langkah, medium ±12, thorough ±24"},
+    }, "required": ["task"]},
+}
+EXPLORE_SYSTEM = (
+    "Kamu Penjelajah: sub-agent BACA-SAJA yang mencari & memahami kode/file di workspace /work untuk agent lain. "
+    "Pakai glob (cari nama file), grep (cari isi; output=content context=2 untuk melihat baris), read_file (offset/limit untuk "
+    "bagian yang perlu), list_files. Panggil beberapa tool sekaligus bila tidak saling bergantung. Jangan mengubah apa pun. "
+    "Berhenti segera setelah jawabannya cukup jelas. Jawaban akhir (bahasa Indonesia, ringkas, maks ±250 kata): kesimpulan langsung, "
+    "lalu daftar lokasi penting sebagai `path:baris` + satu kalimat peran masing-masing. Jangan menempelkan isi file panjang; "
+    "kutip potongan pendek hanya bila penting. Sebutkan bila sesuatu tidak ditemukan.")
+
+
+def explore(run, agent, a, depth, parent_step):
+    if depth >= 2:
+        return "Penjelajah tidak bisa dipanggil dari sub-agent tingkat ini — pakai grep/glob/read_file langsung."
+    task = str(a.get("task") or "").strip()
+    if not task:
+        return "task wajib."
+    steps = {"quick": 6, "medium": 12, "thorough": 24}.get(str(a.get("thoroughness") or "medium"), 12)
+    eps = run.get("explore_endpoints") or order_fastest(run["endpoints"])
+    sub = {"name": "Penjelajah", "emoji": "🔎", "system": EXPLORE_SYSTEM, "max_iterations": steps, "temperature": 0.2,
+           "_lean": True, "_endpoints": eps, "_no_think": True,
+           "_tools": ["read_file", "list_files", "grep", "glob"] + (["semantic_search"] if ai_available() else [])}
+    step = new_step(run, "TOOL_CALL", "🔎 Penjelajah", input_=task, status="RUNNING", parent=parent_step)
+    t0 = time.time()
+    try:
+        text = agent_loop(run, sub, [{"role": "user", "content": task}], depth + 1, step)
+    finally:
+        step["status"] = "DONE"
+        step["durationMs"] = int((time.time() - t0) * 1000)
+    step["output"] = text[:4000]
+    return "[Hasil Penjelajah]\n" + clip(text, 6000)
+
+
 def tools_for(agent, depth, run):
+    if agent.get("_tools"):  # sub-agent khusus (mis. Penjelajah): hanya tool yang ditentukan
+        want = set(agent["_tools"])
+        return [{"type": "function", "function": {"name": d["name"], "description": d["description"], "parameters": d["inputSchema"]}}
+                for d in TOOLS if d["name"] in want]
     names = set(CORE_RUNNER) | {"web_search", "web_fetch", "http_request", "calculator", "run_javascript",
                                  "android_scaffold", "update_todos", "canvas"}
     if run.get("image_endpoints") or ai_available():
@@ -4777,6 +5134,8 @@ def tools_for(agent, depth, run):
     for exposed, m in (run.get("_mcp_map") or {}).items():
         defs.append({"name": exposed, "description": m["description"] or f"Tool {m['tool']} dari {m['server']['name']}",
                      "inputSchema": m["schema"] if isinstance(m.get("schema"), dict) else {"type": "object", "properties": {}}})
+    if depth < 2:
+        defs.append(EXPLORE_DEF)
     if depth < 2 and len(run.get("agents") or []) > 1:
         roster = "; ".join(f"{x['name']}: {x.get('role', '')[:90]}" for x in run["agents"] if x["name"] != agent["name"])
         defs.append(dict(DELEGATE_DEF, description=DELEGATE_DEF["description"] + " Agent: " + roster))
@@ -4785,7 +5144,7 @@ def tools_for(agent, depth, run):
 
 
 PARALLEL_SAFE = {"read_file", "list_files", "web_search", "web_fetch", "job_status", "runner_info", "search_knowledge",
-                 "calculator", "load_skill", "file_link"}
+                 "calculator", "load_skill", "file_link", "grep", "glob"}
 _ERR_RX = re.compile(r"(?i)(error|exception|failed|failure|fatal|unresolved|cannot|not found|e: )")
 
 
@@ -4842,7 +5201,8 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
     # Instruksi sistem dibuat STABIL supaya cache prompt penyedia kena; konteks workspace (berubah tiap pesan)
     # ditempel di pesan pengguna terakhir. Jalur cepat (pertanyaan ringan): tanpa tool & konteks.
     fast = depth == 0 and run.get("fast")
-    system = agent["system"] if fast else agent["system"] + VPS_CHAT_NOTE
+    system = agent["system"] if fast or agent.get("_lean") else agent["system"] + VPS_CHAT_NOTE
+    scope = f"{depth}:{agent.get('name', '')}"
     messages_tail = list(messages_tail)
     if not fast and messages_tail and messages_tail[-1].get("role") == "user" and isinstance(messages_tail[-1].get("content"), str) \
             and "[Konteks workspace" not in messages_tail[-1]["content"]:
@@ -4858,6 +5218,7 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
     last_summary = -99
     guard = LoopGuard()
     for it in range(1, max_iter + 1):
+        run.setdefault("_iter", {})[scope] = it
         if run.get("_cancel"):
             raise RuntimeError("Dihentikan pengguna")
         # Arahan pengguna yang dikirim saat agent bekerja (tombol "Arahkan").
@@ -4876,13 +5237,16 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
             for m in messages[1:-6]:
                 c = m.get("content") if m.get("role") == "tool" else None
                 if isinstance(c, str) and len(c) > 3000 and "[hasil lama dipangkas" not in c:
+                    run.setdefault("_pruned_at", {})[scope] = it
                     errs = [l for l in c.splitlines() if re.search(r"(?i)error|gagal|exception|failed|traceback|warning:", l)][:15]
                     m["content"] = (c[:1200] + "\n…[hasil lama dipangkas — baca/jalankan ulang bila perlu detailnya]\n"
                                     + ("Baris penting:\n" + "\n".join(errs) + "\n" if errs else "") + c[-600:])
             # Ringkas paling sering tiap 6 langkah agar tidak berulang terus.
-            if msgs_size(messages) > 240_000 and it - last_summary >= 6:
+            # Pemadatan ala Claude: konteks dijaga ramping supaya tiap langkah tetap cepat.
+            if msgs_size(messages) > 150_000 and it - last_summary >= 6:
                 last_summary = it
-                summarize_middle(run, messages)
+                summarize_middle(run, messages, agent)
+                run.setdefault("_pruned_at", {})[scope] = it
         if it == max_iter:
             messages.append({"role": "user", "content": "[Sistem] Ini langkah terakhir. Berikan jawaban akhir sekarang tanpa memanggil tool."})
         stream_cb = None
@@ -4894,7 +5258,8 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                 if time.time() - last_push[0] > 0.6:
                     last_push[0] = time.time()
                     persist_run(run)
-        data = engine_call(run, messages, tools if it < max_iter else [], float(agent.get("temperature") or 0.5), stream_cb)
+        data = engine_call(run, messages, tools if it < max_iter else [], float(agent.get("temperature") or 0.5), stream_cb,
+                           endpoints=agent.get("_endpoints"), deep=False if agent.get("_no_think") else None)
         choice = data["choices"][0]
         msg = choice.get("message") or {}
         content = msg.get("content") or ""
@@ -4939,7 +5304,7 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
         # Delegasi & tool baca-saja paralel; tool lain berurutan.
         results = {}
         safe = [c for c in calls if c.get("function", {}).get("name") in PARALLEL_SAFE and not (run.get("_mcp_map") or {}).get(c["function"]["name"])]
-        if len(safe) > 1 and len(safe) == len([c for c in calls if c.get("function", {}).get("name") != "delegate_to_agent"]):
+        if len(safe) > 1 and len(safe) == len([c for c in calls if c.get("function", {}).get("name") not in ("delegate_to_agent", "explore")]):
             pre = {}
 
             def read_work(c):
@@ -4972,13 +5337,14 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                     new_step(run, "ROUTING", "⚠️ Agent tersendat — diminta ganti pendekatan", output=reason, status="ERROR",
                              iteration=it, parent=parent_step)
                 results[c["id"]] = None
-        dels = [c for c in calls if c.get("function", {}).get("name") == "delegate_to_agent"]
+        dels = [c for c in calls if c.get("function", {}).get("name") in ("delegate_to_agent", "explore")]
         if len(dels) > 1:
             threads = []
             for c in dels:
                 def work(c=c):
                     try:
-                        results[c["id"]] = delegate(run, agent, json.loads(c["function"].get("arguments") or "{}"), depth, parent_step)
+                        fn_ = delegate if c["function"]["name"] == "delegate_to_agent" else explore
+                        results[c["id"]] = fn_(run, agent, json.loads(c["function"].get("arguments") or "{}"), depth, parent_step)
                     except BaseException as e:  # termasuk BudgetStop
                         results[c["id"]] = f"Error: {e}"
                 th = threading.Thread(target=work, daemon=True)
@@ -5003,7 +5369,7 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                                      "content": "Argumen terpotong batas output — TIDAK dijalankan. Pecah jadi panggilan lebih kecil (satu file per panggilan)."})
                     continue
             # Snapshot workspace (dibuat di latar sejak awal run) dipastikan selesai sebelum perubahan pertama.
-            if name in ("write_files", "shell", "android_scaffold") and risk_of(name, args) != "none" and not run.get("_snapped") \
+            if name in ("write_files", "edit_file", "shell", "android_scaffold") and risk_of(name, args) != "none" and not run.get("_snapped") \
                     and not (name == "shell" and READONLY_SHELL.match(str(args.get("command") or ""))):
                 run["_snapped"] = True
                 th = run.get("_snap_thread")
@@ -5017,7 +5383,7 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                     new_step(run, "ROUTING", "📸 Snapshot dilewati", output="Workspace >150 MB — snapshot tidak dibuat untuk tugas ini.",
                              iteration=it, parent=parent_step)
             step = new_step(run, "TOOL_CALL", name, input_=json.dumps(args, ensure_ascii=False, indent=1), status="RUNNING",
-                            iteration=it, parent=parent_step) if name != "delegate_to_agent" else None
+                            iteration=it, parent=parent_step) if name not in ("delegate_to_agent", "explore") else None
             if step is not None:
                 persist_run(run)
             started = time.time()
@@ -5204,6 +5570,7 @@ def start_chat_run(data: dict) -> dict:
         "id": secrets.token_hex(6), "session_id": str(data.get("session_id") or ""), "status": "running", "_last_poll": time.time(),
         "created": time.time(), "finished": None, "agent": agent, "agents": data.get("agents") or [],
         "input": str(data.get("input") or ""), "endpoints": data["endpoints"], "image_endpoints": data.get("image_endpoints") or [],
+        "explore_endpoints": data.get("explore_endpoints") or [],
         "workspace": ws_name(data.get("workspace") or "chat"), "approval_mode": data.get("approval_mode") or "auto",
         "auto_rounds": int(data.get("auto_rounds") or 0), "deep_think": bool(data.get("deep_think")),
         "fast": bool(data.get("fast")), "prefer_fast": bool(data.get("prefer_fast")),
@@ -5232,7 +5599,7 @@ def start_chat_run(data: dict) -> dict:
 
 
 def public_run(run: dict) -> dict:
-    return {k: v for k, v in run.items() if not k.startswith("_") and k not in ("endpoints", "image_endpoints", "agents", "skills", "canvases")}
+    return {k: v for k, v in run.items() if not k.startswith("_") and k not in ("endpoints", "image_endpoints", "explore_endpoints", "agents", "skills", "canvases")}
 
 
 
@@ -6037,6 +6404,7 @@ HANDLERS = {
     "local_image": tool_local_image, "huggingface": tool_huggingface,
     "make_app_icon": tool_make_app_icon, "ui_icon": tool_ui_icon, "vectorize": tool_vectorize, "brand_kit": tool_brand_kit,
     "fonts": tool_fonts, "ui_kit": tool_ui_kit, "i18n": tool_i18n, "icon_audit": tool_icon_audit,
+    "edit_file": tool_edit_file, "grep": tool_grep, "glob": tool_glob,
 }
 
 # ---------------------------------------------------------------------------
