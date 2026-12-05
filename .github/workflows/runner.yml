@@ -99,8 +99,9 @@ jobs:
           TOKEN=$(sudo sed -n 's/^RUNNER_TOKEN=//p' /etc/9runner/env)
           call() {
             printf '%s' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}" > /tmp/req.json
-            curl -sf -m 600 -X POST http://127.0.0.1:8787/mcp -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary @/tmp/req.json \
-              | python3 -c "import json,sys;r=json.load(sys.stdin)['result'];c=r['content'];print(c[0]['text'][:1500]);print('GAMBAR', sum(1 for x in c if x.get('type')=='image'));sys.exit(1 if r['isError'] else 0)"
+            code=$(curl -s -m 600 -o /tmp/resp.json -w '%{http_code}' -X POST http://127.0.0.1:8787/mcp -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary @/tmp/req.json)
+            if [ "$code" != "200" ]; then echo "HTTP $code"; head -c 2000 /tmp/resp.json; echo; sudo journalctl -u 9runner -n 60 --no-pager; return 1; fi
+            python3 -c "import json,sys;r=json.load(open('/tmp/resp.json'))['result'];c=r['content'];print(c[0]['text'][:1500]);print('GAMBAR', sum(1 for x in c if x.get('type')=='image'));sys.exit(1 if r['isError'] else 0)"
           }
           cmp runner/brandkits.json app/src/main/assets/playground/brandkits.json || { echo "::error::brandkits.json di runner & aplikasi berbeda"; exit 1; }
           sudo ls /srv/9runner/assets/icons/lucide | head -3; sudo cat /srv/9runner/assets/LICENSES.md
