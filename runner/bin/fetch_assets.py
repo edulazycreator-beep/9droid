@@ -120,6 +120,12 @@ def main(root: Path) -> None:
 
     (tmp / "LICENSES.md").write_text("# Aset desain bebas lisensi\n\n" + "\n".join(f"- {x}" for x in licenses) + "\n")
     (tmp / ".rev").write_text(REV)
+    # Font yang diunduh sesuai permintaan (di luar daftar bawaan) dipertahankan.
+    old_fonts = root / "fonts"
+    if old_fonts.is_dir():
+        for d in old_fonts.iterdir():
+            if d.is_dir() and not (tmp / "fonts" / d.name).exists():
+                shutil.copytree(d, tmp / "fonts" / d.name)
     shutil.rmtree(root, ignore_errors=True)
     tmp.rename(root)
     print(f"aset siap: {len(index)} ikon, {len(FONTS)} keluarga font, 2 palet")

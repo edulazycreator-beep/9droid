@@ -118,6 +118,29 @@ jobs:
           call vectorize '{"workspace":"aset","path":"logo.png","colors":1}' | tee /tmp/v.txt
           grep -q "Vektor jadi" /tmp/v.txt || { echo "::error::vektorisasi"; exit 1; }
 
+      - name: Font, komponen UI, teks dua bahasa, pembersih ikon
+        run: |
+          TOKEN=$(sudo sed -n 's/^RUNNER_TOKEN=//p' /etc/9runner/env)
+          call() {
+            printf '%s' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}" > /tmp/req.json
+            code=$(curl -s -m 600 -o /tmp/resp.json -w '%{http_code}' -X POST http://127.0.0.1:8787/mcp -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary @/tmp/req.json)
+            if [ "$code" != "200" ]; then echo "HTTP $code"; head -c 2000 /tmp/resp.json; echo; sudo journalctl -u 9runner -n 60 --no-pager; return 1; fi
+            python3 -c "import json,sys;r=json.load(open('/tmp/resp.json'))['result'];c=r['content'];print(c[0]['text'][:1500]);print('GAMBAR', sum(1 for x in c if x.get('type')=='image'));sys.exit(1 if r['isError'] else 0)"
+          }
+          call fonts '{"workspace":"aset","action":"get","families":["Fredoka"],"project":"proj"}' | tee /tmp/f.txt
+          grep -q "Fredoka" /tmp/f.txt || { echo "::error::unduh font"; exit 1; }
+          call fonts '{"workspace":"aset","action":"pairs","mood":"kuliner santai"}' | tee /tmp/p.txt
+          grep -q "GAMBAR 1" /tmp/p.txt || { echo "::error::pasangan font"; exit 1; }
+          call fonts '{"workspace":"aset","action":"subset","paths":["proj/app/src/main/res/font"]}' | tee /tmp/s.txt
+          grep -q "dirampingkan" /tmp/s.txt || { echo "::error::subset font"; exit 1; }
+          call write_files '{"workspace":"aset","files":[{"path":"proj/app/build.gradle.kts","content":"android { namespace = \"com.toko.kue\" }"},{"path":"proj/app/src/main/res/values/strings.xml","content":"<resources><string name=\"app_name\">Toko</string><string name=\"halo\">Halo %1$s</string></resources>"}]}'
+          call ui_kit '{"workspace":"aset","action":"screens","project":"proj","names":["login","toko"]}' | tee /tmp/k.txt
+          grep -q "StoreHomeScreen.kt" /tmp/k.txt || { echo "::error::ui_kit"; exit 1; }
+          call i18n '{"workspace":"aset","action":"write","project":"proj","locale":"en","entries":{"app_name":"Shop","halo":"Hi %1$s"}}' | tee /tmp/t.txt
+          grep -q "2/2" /tmp/t.txt || { echo "::error::i18n"; exit 1; }
+          call icon_audit '{"workspace":"aset","path":"proj"}'
+          curl -sf "http://127.0.0.1:8787/api/font?family=Inter&weight=Bold" -H "Authorization: Bearer $TOKEN" -o /tmp/inter.ttf && test $(stat -c %s /tmp/inter.ttf) -gt 10000 || { echo "::error::api font"; exit 1; }
+
       - name: AI lokal (OCR, pencarian makna, pembersih rekaman, hapus latar, gambar gratis, Hugging Face)
         run: |
           TOKEN=$(sudo sed -n 's/^RUNNER_TOKEN=//p' /etc/9runner/env)

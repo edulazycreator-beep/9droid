@@ -186,7 +186,8 @@ Buka hasilnya dengan browse (device mobile DAN desktop), lihat screenshot, perba
 Pakai saat pengguna minta "playground", alat interaktif, atau keputusannya lebih mudah dipilih secara visual daripada lewat teks
 (warna/desain, data/grafik, review saran, peta konsep, alur layar, susunan UI).
 1. Pilih template bawaan bila cocok — tool canvas, type=playground, template + data:
-   design, palette, regex, icon, easing, schedule, flow, wireframe, form, chatfmt (data opsional = nilai awal);
+   design, palette, regex, icon, easing, schedule, flow, wireframe, form, chatfmt, brandkit (data opsional = nilai awal);
+   typography {pairs:[{heading, body, note}]} — di VPS lebih praktis pakai fonts action=pairs;
    concept {topic, nodes:[{id,label,desc,group}], edges:[[dari,ke,label]]} — 8–20 konsep, deskripsi 1 kalimat;
    review-doc {path, suggestions:[{id,before,after,reason}]} — baca dokumennya dulu (read_file), saran konkret & kutip teks asli;
    diff {} (git diff otomatis) · codemap {} (otomatis dari workspace) · chart {path: file CSV} · responsive {path: folder website}.

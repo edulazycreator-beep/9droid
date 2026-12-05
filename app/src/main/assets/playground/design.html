@@ -12,8 +12,10 @@
 <body>
 <script>
 const d = Object.assign({ comp: 'semua', theme: 'gelap', primary: '#e5383b', radius: 14, padY: 14, padX: 22, font: 16,
-  family: 'sans', weight: 650, shadow: 6, border: false, gap: 14 }, PG.data);
-const families = { sans: 'system-ui, sans-serif', rounded: '"Nunito", "Varela Round", system-ui, sans-serif', serif: 'Georgia, serif', mono: 'ui-monospace, monospace' };
+  family: 'Inter', weight: 650, shadow: 6, border: false, gap: 14 }, PG.data);
+const fontNames = ['Sistem', 'Inter', 'Poppins', 'Plus Jakarta Sans', 'Nunito', 'DM Sans', 'Space Grotesk', 'Playfair Display', 'JetBrains Mono'];
+PG.useFonts(fontNames.slice(1));
+const famOf = f => f === 'Sistem' ? 'system-ui, sans-serif' : PG.fontStack(f);
 PG.head('Desain UI', 'Atur tampilan komponen, lihat langsung, lalu kirim ke agent.');
 const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
 const stage = PG.el('div', { class: 'stage' }); w.append(stage);
@@ -24,7 +26,7 @@ function render() {
   const on = PG.contrast(d.primary, '#ffffff') >= PG.contrast(d.primary, '#111111') ? '#fff' : '#111';
   const sh = d.shadow ? `0 ${d.shadow / 2}px ${d.shadow * 2}px rgba(0,0,0,${dark ? .45 : .14})` : 'none';
   const bd = d.border ? `1px solid ${dark ? '#33333b' : '#dcdce2'}` : '1px solid transparent';
-  const fam = families[d.family];
+  const fam = famOf(d.family);
   stage.style.background = bg; stage.style.gap = d.gap + 'px'; stage.innerHTML = '';
   const show = c => d.comp === 'semua' || d.comp === c;
   if (show('tombol')) stage.append(PG.el('div', { style: { display: 'flex', gap: '10px', flexWrap: 'wrap' } },
@@ -47,7 +49,7 @@ PG.slider(c, 'Padding atas/bawah', 4, 24, 1, d.padY, v => (d.padY = v, render())
 PG.slider(c, 'Padding samping', 8, 40, 1, d.padX, v => (d.padX = v, render()), 'dp');
 PG.slider(c, 'Ukuran teks', 11, 22, 1, d.font, v => (d.font = v, render()), 'sp');
 PG.seg(c, 'Ketebalan', [{ v: 400, t: 'Normal' }, { v: 550, t: 'Sedang' }, { v: 650, t: 'Tebal' }, { v: 800, t: 'Ekstra' }], d.weight, v => (d.weight = v, render()));
-PG.seg(c, 'Font', [{ v: 'sans', t: 'Sans' }, { v: 'rounded', t: 'Bulat' }, { v: 'serif', t: 'Serif' }, { v: 'mono', t: 'Mono' }], d.family, v => (d.family = v, render()));
+PG.seg(c, 'Font', fontNames, d.family, v => (d.family = v, render()));
 PG.slider(c, 'Bayangan', 0, 20, 1, d.shadow, v => (d.shadow = v, render()), 'dp');
 PG.slider(c, 'Jarak antar komponen', 6, 28, 1, d.gap, v => (d.gap = v, render()), 'dp');
 PG.toggle(c, 'Garis tepi', d.border, v => (d.border = v, render()));

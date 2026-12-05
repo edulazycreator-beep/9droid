@@ -73,3 +73,8 @@ jobs:
             --notes "$(git log -1 --pretty=%B | head -20)" --latest
           # Simpan 10 rilis terakhir saja.
           gh release list --limit 100 --json tagName -q '.[].tagName' | tail -n +11 | xargs -r -I{} gh release delete {} --yes --cleanup-tag
+
+      - name: Cek template UI agent (ui_kit) bisa dikompilasi
+        run: |
+          python3 runner/ci/gen_ui_kit.py "$PWD"
+          ./gradlew :app:compileReleaseKotlin --stacktrace

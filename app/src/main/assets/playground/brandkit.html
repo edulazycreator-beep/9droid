@@ -16,6 +16,7 @@
 <script>
 const kits = (PG.data && PG.data.kits) || [];
 let mode = 'dark', pick = null, primary = null;
+PG.useFonts(kits.flatMap(k => [k.fonts.heading, k.fonts.body]));
 PG.head('Brand kit', `${kits.length} gaya siap pakai — warna, font, sudut, ikon. Pilih satu untuk proyekmu.`);
 const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
 PG.seg(w, 'Tampilan', [{ v: 'dark', t: 'Gelap' }, { v: 'light', t: 'Terang' }], mode, v => { mode = v; draw(); });

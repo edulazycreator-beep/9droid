@@ -27,11 +27,12 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -600,6 +601,50 @@ TOOLS = [
             "workspace": WS_PROP, "action": {"type": "string", "enum": ["list", "apply", "set", "get"]},
             "id": {"type": "string"}, "overrides": {"type": "object"}, "project": {"type": "string"},
         }, "required": ["action"]},
+    },
+    {
+        "name": "fonts",
+        "description": ("Font Google (lisensi OFL, TTF) untuk aplikasi/website/aset. list = terpasang + pilihan populer per kategori; "
+                        "search query; get families=[…] (unduh; project = salin ke res/font Android, dest = folder lain); "
+                        "pairs = 2–4 pasangan judul+isi (isi pairs sendiri atau mood=…) → lembar perbandingan dikirim ke kamu + playground "
+                        "pilihan untuk pengguna; subset paths=[file/folder] (project = pertahankan semua huruf yang dipakai proyek, web=true "
+                        "juga buat .woff2) → ukuran font turun 70–90%."),
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP, "action": {"type": "string", "enum": ["list", "search", "get", "pairs", "subset"]},
+            "query": {"type": "string"}, "family": {"type": "string"}, "families": {"type": "array", "items": {"type": "string"}},
+            "project": {"type": "string"}, "dest": {"type": "string"}, "mood": {"type": "string"},
+            "pairs": {"type": "array", "items": {"type": "object"}}, "sample": {"type": "object"},
+            "paths": {"type": "array", "items": {"type": "string"}}, "path": {"type": "string"}, "text": {"type": "string"}, "web": {"type": "boolean"},
+        }, "required": ["action"]},
+    },
+    {
+        "name": "ui_kit",
+        "description": ("Komponen & template layar Jetpack Compose yang mengikuti brand kit proyek (butuh /work/brand/brand.json). "
+                        "components = BrandComponents.kt (tombol, kartu, kolom isian, chip, top bar, navigasi bawah, dialog, daftar, "
+                        "avatar, layar kosong) + BrandIcons.kt (ikon dari pustaka brand) + BrandTheme.kt + font ke res/font + components.css web; "
+                        "screens names=[login, onboarding, toko, profil, pengaturan, chat | all] = template layar siap pakai berisi data contoh. "
+                        "Gunakan untuk memulai aplikasi baru dengan cepat, lalu build_android."),
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP, "action": {"type": "string", "enum": ["list", "components", "screens"]},
+            "project": {"type": "string"}, "names": {"type": "array", "items": {"type": "string"}},
+        }, "required": ["action"]},
+    },
+    {
+        "name": "i18n",
+        "description": ("Teks aplikasi Android dua bahasa. scan = bandingkan values/strings.xml dengan values-<locale> (default en), "
+                        "daftar yang belum diterjemahkan + teks yang masih tertulis langsung di kode; kamu menerjemahkan, lalu write "
+                        "locale entries={nama: teks} (aman di-escape); check = placeholder (%s, %1$d) harus sama & peringatan teks "
+                        "yang bisa terpotong di tombol/label."),
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP, "action": {"type": "string", "enum": ["scan", "write", "check"]},
+            "project": {"type": "string"}, "locale": {"type": "string"}, "base": {"type": "string"}, "entries": {"type": "object"},
+        }, "required": ["action", "project"]},
+    },
+    {
+        "name": "icon_audit",
+        "description": ("Cari emoji/simbol yang dipakai sebagai ikon UI di kode (Kotlin, HTML, JSX, Vue) — mis. '🔍', '⚙', '✕', '☰' — "
+                        "dan usulkan ikon pengganti dari pustaka brand (lihat ui_icon). Juga memberi tahu bila pustaka ikon tercampur."),
+        "inputSchema": {"type": "object", "properties": {"workspace": WS_PROP, "path": {"type": "string"}}},
     },
     {
         "name": "huggingface",
@@ -1943,9 +1988,6 @@ def tool_vectorize(a):
             "images": [_img_b64(ws, out["preview"])]}
 
 
-def _font_files(family: str) -> list:
-    d = ASSETS_DIR / "fonts" / family.replace(" ", "")
-    return sorted(d.glob("*.ttf")) if d.is_dir() else []
 
 
 def tool_brand_kit(a):
@@ -1984,6 +2026,11 @@ def tool_brand_kit(a):
         bdir.mkdir(parents=True, exist_ok=True)
         (bdir / "brand.json").write_text(json.dumps(cur, indent=2, ensure_ascii=False))
         fonts = cur.get("fonts", {})
+        for fam in {fonts.get("heading"), fonts.get("body"), fonts.get("mono")} - {None}:
+            try:
+                font_install(fam)  # font apa pun dari Google Fonts boleh dipakai brand kit
+            except Exception:
+                pass
         copied = []
         (bdir / "fonts").mkdir(exist_ok=True)
         for fam in {fonts.get("heading"), fonts.get("body"), fonts.get("mono")} - {None}:
@@ -2002,7 +2049,7 @@ def tool_brand_kit(a):
         ff = lambda fam: (f'"{fam}", ' if fam else "") + "system-ui, sans-serif"
         faces = "\n".join(
             f'@font-face {{ font-family: "{fam}"; src: url("fonts/{f.name}") format("truetype"); font-weight: '
-            f'{ {"Regular": 400, "Medium": 500, "SemiBold": 600, "Bold": 700, "ExtraBold": 800}.get(f.stem.split("-")[-1], 400)}; }}'
+            f'{ {"Thin": 100, "ExtraLight": 200, "Light": 300, "Regular": 400, "Medium": 500, "SemiBold": 600, "Bold": 700, "ExtraBold": 800, "Black": 900}.get(f.stem.split("-")[-1], 400)}; }}'
             for fam in {fonts.get("heading"), fonts.get("body"), fonts.get("mono")} - {None} for f in _font_files(fam))
         (bdir / "tokens.css").write_text(
             f"/* Brand kit: {cur['name']} — dibuat 9droid */\n{faces}\n:root {{\n{css_vars(cur['colors']['light'])}\n"
@@ -2019,7 +2066,8 @@ def tool_brand_kit(a):
             if "text" in c:
                 parts.append(f"    onSurface = {kc(c['text'])}")
             return f"val Brand{fn} = {fn.lower()}ColorScheme(\n" + ",\n".join(parts) + "\n)"
-        wmap = {"Regular": "Normal", "Medium": "Medium", "SemiBold": "SemiBold", "Bold": "Bold", "ExtraBold": "ExtraBold"}
+        wmap = {"Thin": "Thin", "ExtraLight": "ExtraLight", "Light": "Light", "Regular": "Normal", "Medium": "Medium",
+                "SemiBold": "SemiBold", "Bold": "Bold", "ExtraBold": "ExtraBold", "Black": "Black"}
         def family_kt(fam, var):
             fs = _font_files(fam) if fam else []
             if not fs:
@@ -2083,6 +2131,520 @@ fun BrandTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () ->
             res["text"] += f" (papan brand gagal dirender: {e})"
         return res
     return "action: list | apply | set | get"
+
+
+# ---------------------------------------------------------------------------
+# Font sesuai permintaan, pasangan font, perampingan font, komponen & template layar sesuai brand,
+# teks dua bahasa, dan pembersih ikon darurat.
+# ---------------------------------------------------------------------------
+FONT_WEIGHTS = {"100Thin": "Thin", "200ExtraLight": "ExtraLight", "300Light": "Light", "400Regular": "Regular",
+                "500Medium": "Medium", "600SemiBold": "SemiBold", "700Bold": "Bold", "800ExtraBold": "ExtraBold", "900Black": "Black"}
+FONT_CATALOG = {  # pilihan populer per kategori (semua Google Fonts, lisensi OFL)
+    "sans modern": ["Inter", "Plus Jakarta Sans", "DM Sans", "Manrope", "Figtree", "Outfit", "Sora", "Lexend", "Be Vietnam Pro", "Work Sans"],
+    "sans ramah/bulat": ["Nunito", "Quicksand", "Rubik", "Poppins", "Fredoka", "Baloo 2", "Karla"],
+    "geometris/teknologi": ["Space Grotesk", "Montserrat", "Raleway", "Archivo", "IBM Plex Sans"],
+    "serif/elegan": ["Playfair Display", "Lora", "Merriweather", "Cormorant Garamond", "DM Serif Display", "Source Serif 4"],
+    "display/tegas": ["Bebas Neue", "Oswald", "Archivo Black", "Anton"],
+    "tulisan tangan/santai": ["Pacifico", "Caveat", "Dancing Script", "Kalam"],
+    "mono/kode": ["JetBrains Mono", "Fira Code", "IBM Plex Mono", "Space Mono"],
+}
+FONT_PAIRS = [
+    ("Space Grotesk", "Inter", "teknologi modern tegas aplikasi startup"),
+    ("Plus Jakarta Sans", "Plus Jakarta Sans", "lokal indonesia modern bersih"),
+    ("Poppins", "Inter", "ramah startup umum toko"),
+    ("Playfair Display", "Source Sans 3", "elegan editorial majalah artikel"),
+    ("DM Serif Display", "DM Sans", "premium fashion kecantikan mewah"),
+    ("Montserrat", "Lato", "bersih korporat profesional"),
+    ("Outfit", "Inter", "fintech keuangan tepercaya"),
+    ("Sora", "Manrope", "teknologi kripto futuristik"),
+    ("Fredoka", "Nunito", "anak ceria lucu pendidikan"),
+    ("Baloo 2", "Nunito", "kuliner santai hangat kafe"),
+    ("Bebas Neue", "Roboto", "olahraga tegas energik"),
+    ("Archivo Black", "Archivo", "neo-brutal berani muda"),
+    ("Cormorant Garamond", "Raleway", "mewah pernikahan hotel"),
+    ("Rubik", "Karla", "aplikasi ramah produktivitas"),
+    ("Oswald", "Open Sans", "berita informasi padat"),
+    ("Pacifico", "Poppins", "kafe santai personal"),
+    ("Lexend", "Lexend", "pendidikan mudah dibaca aksesibel"),
+    ("Space Grotesk", "Space Grotesk", "streaming gaming kreator live"),
+]
+
+
+def _font_dir(family: str):
+    root = ASSETS_DIR / "fonts"
+    key = re.sub(r"[^a-z0-9]", "", family.lower())
+    if root.is_dir():
+        for d in root.iterdir():
+            if d.is_dir() and d.name.lower() == key and any(d.glob("*.ttf")):
+                return d
+    return None
+
+
+def _font_files(family: str) -> list:
+    d = _font_dir(family) if family else None
+    return sorted(d.glob("*.ttf")) if d else []
+
+
+def font_install(family: str) -> list:
+    """Unduh keluarga font Google (TTF, OFL) ke aset VPS bila belum ada. Mengembalikan daftar file."""
+    family = re.sub(r"\s+", " ", str(family or "")).strip()
+    if not family:
+        raise ValueError("nama font kosong")
+    have = _font_files(family)
+    if have:
+        return have
+    slug = re.sub(r"[^a-z0-9]+", "-", family.lower()).strip("-")
+    try:
+        meta = json.loads(http_bytes(f"https://registry.npmjs.org/@expo-google-fonts%2F{slug}/latest", timeout=30))
+    except Exception:
+        raise ValueError(f"Font '{family}' tidak ditemukan di Google Fonts (cek ejaan, mis. 'Plus Jakarta Sans').")
+    import io as _io
+    import tarfile as _tar
+    tf = _tar.open(fileobj=_io.BytesIO(http_bytes(meta["dist"]["tarball"], timeout=180)), mode="r:gz")
+    out = []
+    dest = None
+    for m in tf.getmembers():
+        parts = m.name.split("/")
+        if not (m.isfile() and len(parts) == 3 and parts[1] in FONT_WEIGHTS and parts[2].endswith(".ttf")):
+            continue
+        canon = parts[2].split("_")[0]  # mis. PlusJakartaSans_400Regular.ttf → PlusJakartaSans
+        dest = ASSETS_DIR / "fonts" / canon
+        dest.mkdir(parents=True, exist_ok=True)
+        f = dest / f"{canon}-{FONT_WEIGHTS[parts[1]]}.ttf"
+        f.write_bytes(tf.extractfile(m).read())
+        out.append(f)
+    if not out:
+        raise ValueError(f"Paket font '{family}' tidak berisi TTF.")
+    lic = ASSETS_DIR / "LICENSES.md"
+    try:
+        with open(lic, "a") as fh:
+            fh.write(f"- {family} ({len(out)} ketebalan) — SIL Open Font License 1.1 — Google Fonts (diunduh sesuai permintaan)\n")
+    except OSError:
+        pass
+    return sorted(out)
+
+
+def http_bytes(url: str, timeout: int = 60) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "9droid-runner"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def _installed_fonts() -> dict:
+    root = ASSETS_DIR / "fonts"
+    out = {}
+    if root.is_dir():
+        for d in sorted(root.iterdir()):
+            fs = sorted(d.glob("*.ttf"))
+            if fs:
+                out[d.name] = [f.stem.split("-")[-1] for f in fs]
+    return out
+
+
+def tool_fonts(a):
+    ws = ws_name(a.get("workspace", "default"))
+    action = str(a.get("action") or "list")
+    if action == "list":
+        inst = _installed_fonts()
+        cat = "\n".join(f"- {k}: {', '.join(v)}" for k, v in FONT_CATALOG.items())
+        return (f"Font terpasang di VPS ({len(inst)}): " + ", ".join(f"{k} ({len(v)})" for k, v in inst.items()) +
+                f"\n\nPilihan populer per kategori (unduh dengan action=get):\n{cat}\n\nFont Google lain juga bisa — sebut namanya.")
+    if action == "search":
+        q = str(a.get("query") or "").lower().strip()
+        hits = [f"{fam}  [{k}]" for k, fams in FONT_CATALOG.items() for fam in fams if q in k or q in fam.lower()]
+        try:
+            res = json.loads(http_bytes(f"https://registry.npmjs.org/-/v1/search?text={urllib.parse.quote('@expo-google-fonts/' + q)}&size=25", timeout=30))
+            for o in res.get("objects", []):
+                n = o["package"]["name"]
+                if n.startswith("@expo-google-fonts/") and n.split("/")[1] != "dev" and \
+                        any(w in n.split("/")[1] for w in re.findall(r"[a-z0-9]+", q)):
+                    fam = " ".join(w.capitalize() for w in n.split("/")[1].split("-"))
+                    if not any(h.lower().startswith(fam.lower()) for h in hits):
+                        hits.append(fam)
+        except Exception:
+            pass
+        return ("Font cocok:\n" + "\n".join(f"- {h}" for h in hits[:30])) if hits else f"Tidak ada font untuk '{q}'."
+    if action == "get":
+        fams = a.get("families") or [a.get("family")]
+        if isinstance(fams, str):
+            fams = [x.strip() for x in fams.split(",")]
+        lines = []
+        for fam in [f for f in fams if f]:
+            fs = font_install(fam)
+            lines.append(f"✓ {fam}: {', '.join(f.stem.split('-')[-1] for f in fs)}")
+            if a.get("dest") or a.get("project"):
+                res_dir = _android_res(ws, str(a["project"])) if a.get("project") else None
+                d = (res_dir / "font") if res_dir else safe_join(ws_path(ws), str(a.get("dest")))
+                d.mkdir(parents=True, exist_ok=True)
+                for f in fs:
+                    nm = (re.sub(r"[^a-z0-9]+", "_", f.stem.lower()) + ".ttf") if res_dir else f.name
+                    shutil.copy2(f, d / nm)
+                lines[-1] += f" → disalin ke /work/{d.resolve().relative_to(ws_path(ws).resolve())}"
+        return "\n".join(lines) + "\nLisensi OFL: bebas dipakai & disertakan di aplikasi/website."
+    if action == "pairs":
+        pairs = a.get("pairs") or []
+        if isinstance(pairs, str):
+            pairs = json.loads(pairs)
+        if not pairs:
+            mood = set(re.findall(r"\w+", str(a.get("mood") or a.get("query") or "").lower()))
+            ranked = sorted(FONT_PAIRS, key=lambda p: -len(mood & set(p[2].split())))
+            pairs = [{"heading": h, "body": b, "note": n} for h, b, n in ranked[:4]]
+        pairs = pairs[:4]
+        for p in pairs:
+            for fam in {p.get("heading"), p.get("body")} - {None}:
+                font_install(fam)
+        sample = a.get("sample") or {}
+        out = icon_job(ws, {"action": "fontpairs", "pairs": pairs, "sample": sample, "out": ".9droid-tmp/pasangan-font.png"}, timeout=120)
+        for i, p in enumerate(pairs):
+            p["id"] = "ABCD"[i]
+        op = {"id": "tipografi-" + secrets.token_hex(3), "title": "Pilih pasangan font", "type": "playground", "language": "",
+              "content": json.dumps({"template": "typography", "data": {"pairs": pairs, "sample": sample}}, ensure_ascii=False)}
+        return {"text": ("Pasangan font (lembar perbandingan terlampir — lihat!):\n" +
+                         "\n".join(f"- {p['id']} · {p['heading']} + {p['body']}" + (f" — {p['note']}" if p.get("note") else "") for p in pairs) +
+                         "\nPlayground 'Pilih pasangan font' tampil untuk pengguna (bisa atur ukuran & jarak baris). Tunggu pilihannya, "
+                         "lalu brand_kit action=set overrides {\"fonts\":{\"heading\":…,\"body\":…}}."),
+                "images": [_img_b64(ws, out["preview"])], "canvas_ops": [op], "chat_images": [(ws, out["preview"], "Pasangan font")]}
+    if action == "subset":
+        paths = a.get("paths") or [a.get("path") or "brand/fonts"]
+        if isinstance(paths, str):
+            paths = [paths]
+        text = str(a.get("text") or "")
+        if a.get("project"):
+            base = safe_join(ws_path(ws), str(a["project"]))
+            for f in list(base.rglob("strings.xml"))[:20] + list(base.rglob("*.kt"))[:400] + list(base.rglob("*.html"))[:100]:
+                try:
+                    text += f.read_text(errors="ignore")[:200_000]
+                except OSError:
+                    pass
+        out = icon_job(ws, {"action": "subset", "paths": [str(p).removeprefix("/work/") for p in paths], "text": text[:2_000_000],
+                            "web": bool(a.get("web"))}, timeout=300)
+        rows = "\n".join(f"- {r['file']}: {r['before'] // 1024} KB → {r['after'] // 1024} KB" + (f" (+ {r['woff2']})" if r.get("woff2") else "") for r in out["files"])
+        tb, ta = sum(r["before"] for r in out["files"]), sum(r["after"] for r in out["files"])
+        return (f"{len(out['files'])} font dirampingkan: {tb // 1024} KB → {ta // 1024} KB (hemat {100 - ta * 100 // max(1, tb)}%).\n{rows}\n"
+                f"Huruf yang dipertahankan: Latin + tanda baca + angka" + (" + semua karakter di proyek" if a.get("project") else "") +
+                ". File asli disimpan di /work/.9droid-tmp/font-asli/ bila perlu dikembalikan.")
+    return "action: list | search | get | pairs | subset"
+
+
+# ---- Komponen & template layar Compose sesuai brand
+UI_TEMPLATES = Path(__file__).with_name("templates") / "compose"
+SCREENS = {"login": "LoginScreen", "onboarding": "OnboardingScreen", "toko": "StoreHomeScreen", "profil": "ProfileScreen",
+           "pengaturan": "SettingsScreen", "chat": "ChatScreen"}
+BRAND_ICON_SET = {  # nama Kotlin: (lucide, tabler, material)
+    "Home": ("house", "home", "home"), "Search": ("search", "search", "search"), "User": ("user", "user", "person"),
+    "Settings": ("settings", "settings", "settings"), "Cart": ("shopping-cart", "shopping-cart", "shopping_cart"),
+    "Heart": ("heart", "heart", "favorite"), "Bell": ("bell", "bell", "notifications"), "Plus": ("plus", "plus", "add"),
+    "Close": ("x", "x", "close"), "Check": ("check", "check", "check"), "ArrowLeft": ("arrow-left", "arrow-left", "arrow_back"),
+    "ChevronRight": ("chevron-right", "chevron-right", "chevron_right"), "Send": ("send", "send", "send"),
+    "Mail": ("mail", "mail", "mail"), "Lock": ("lock", "lock", "lock"), "Eye": ("eye", "eye", "visibility"),
+    "Trash": ("trash-2", "trash", "delete"), "Edit": ("pencil", "pencil", "edit"), "Menu": ("menu", "menu-2", "menu"),
+    "Logout": ("log-out", "logout", "logout"), "Image": ("image", "photo", "image"), "Star": ("star", "star", "star"),
+    "Chat": ("message-circle", "message-circle", "chat"), "Moon": ("moon", "moon", "dark_mode"),
+    "Globe": ("globe", "world", "language"), "Filter": ("sliders-horizontal", "adjustments-horizontal", "tune"),
+}
+
+
+def _android_pkg(res_dir: Path) -> str:
+    mod = res_dir.parent.parent.parent  # app/src/main/res → app
+    for g in (mod / "build.gradle.kts", mod / "build.gradle"):
+        if g.is_file():
+            m = re.search(r'namespace\s*=?\s*["\']([\w.]+)["\']', g.read_text(errors="ignore"))
+            if m:
+                return m.group(1)
+    man = res_dir.parent / "AndroidManifest.xml"
+    m = re.search(r'package="([\w.]+)"', man.read_text(errors="ignore")) if man.is_file() else None
+    if m:
+        return m.group(1)
+    raise ValueError("Nama paket aplikasi tidak ditemukan (namespace di app/build.gradle.kts)")
+
+
+def _brand(ws: str) -> dict:
+    p = ws_path(ws) / "brand" / "brand.json"
+    if not p.is_file():
+        raise ValueError("Proyek belum punya brand kit — jalankan brand_kit action=apply dulu (atau action=list untuk pilihan).")
+    return json.loads(p.read_text())
+
+
+def _svg_paths(svg: str):
+    """SVG ikon → (viewBox, [pathData], stroke?) untuk ImageVector."""
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(re.sub(r"<\?xml[^>]*\?>|<!--.*?-->", "", svg, flags=re.S).strip())
+    vb = [float(v) for v in re.split(r"[\s,]+", (root.get("viewBox") or "0 0 24 24").strip())]
+    stroke = (root.get("stroke") or "none") != "none" and (root.get("fill") or "") == "none"
+    paths = []
+    xml, _ = svg_to_vector(svg)
+    for m in re.finditer(r'android:pathData="([^"]+)"', xml):
+        d = m.group(1)
+        if d.replace(" ", "") in ("M0 0h24v24H0z", "M0,0h24v24H0z"):
+            continue
+        paths.append(d)
+    return vb, paths, stroke
+
+
+def _brand_icons_kt(pkg: str, kit: dict) -> str:
+    lib = (kit.get("icons") or {}).get("lib") or "lucide"
+    style = (kit.get("icons") or {}).get("style") or ""
+    col = {"lucide": 0, "tabler": 1, "material": 2}.get(lib, 0)
+    stroke_w = float(kit.get("stroke") or 2)
+    lines = []
+    for name, refs in BRAND_ICON_SET.items():
+        ref = f"{lib}/{('rounded' if style not in ('outlined', 'rounded') else style) if lib == 'material' else ('outline' if lib == 'tabler' else '')}/{refs[col]}".replace("//", "/")
+        try:
+            _, _, _, p = _icon_path(ref)
+        except ValueError:
+            _, _, _, p = _icon_path(f"lucide/{BRAND_ICON_SET[name][0]}")
+        vb, paths, stroke = _svg_paths(p.read_text())
+        args = ", ".join(json.dumps(d) for d in paths)
+        lines.append(f"    val {name}: ImageVector by lazy {{ icon({vb[0]:g}f, {vb[1]:g}f, {vb[2]:g}f, {vb[3]:g}f, {str(stroke).lower()}, {args}) }}")
+    return f"""package {pkg}.ui.components
+
+// Ikon brand dari pustaka {lib} (garis {stroke_w:g}px) — dibuat 9droid. Warna mengikuti tint Icon().
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.dp
+
+object BrandIcons {{
+{chr(10).join(lines)}
+
+    private fun icon(minX: Float, minY: Float, w: Float, h: Float, stroke: Boolean, vararg paths: String): ImageVector =
+        ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = w, viewportHeight = h).apply {{
+            addGroup(translationX = -minX, translationY = -minY)
+            paths.forEach {{ d ->
+                if (stroke) addPath(
+                    pathData = addPathNodes(d), stroke = SolidColor(Color.Black), strokeLineWidth = {stroke_w:g}f,
+                    strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+                ) else addPath(pathData = addPathNodes(d), fill = SolidColor(Color.Black))
+            }}
+            clearGroup()
+        }}.build()
+}}
+"""
+
+
+
+
+def ui_kit_files(ws: str, project: str, screens: list = None) -> list:
+    kit = _brand(ws)
+    res_dir = _android_res(ws, project)
+    if res_dir is None:
+        raise ValueError(f"Folder res Android tidak ditemukan di /work/{project}")
+    pkg = _android_pkg(res_dir)
+    src_root = res_dir.parent / "java" / Path(*pkg.split("."))
+    if not (res_dir.parent / "java").is_dir() and (res_dir.parent / "kotlin").is_dir():
+        src_root = res_dir.parent / "kotlin" / Path(*pkg.split("."))
+    extras = kit.get("extras") or {}
+    border = 2 if "solid" in str(extras.get("border", "")) else 0
+    shadow = 4 if extras.get("shadow") else 0
+    r_ = kit.get("radius") or {}
+    subs = {"__PKG__": pkg, "__NAME__": kit.get("name", "Aplikasi").replace('"', "'"), "__RSM__": str(r_.get("sm", 8)),
+            "__RMD__": str(r_.get("md", 12)), "__RLG__": str(r_.get("lg", 20)), "__BORDER__": str(border), "__HARDSHADOW__": str(shadow)}
+
+    def fill(t: str) -> str:
+        for k, v in subs.items():
+            t = t.replace(k, v)
+        return t
+    written = []
+    comp = src_root / "ui" / "components"
+    comp.mkdir(parents=True, exist_ok=True)
+    (comp / "BrandComponents.kt").write_text(fill((UI_TEMPLATES / "BrandComponents.kt").read_text()))
+    (comp / "BrandIcons.kt").write_text(_brand_icons_kt(pkg, kit))
+    written += [comp / "BrandComponents.kt", comp / "BrandIcons.kt"]
+    # Tema: Theme.kt dari brand kit dengan paket & R proyek; font disalin ke res/font.
+    theme_src = ws_path(ws) / "brand" / "Theme.kt"
+    if theme_src.is_file():
+        fonts = kit.get("fonts", {})
+        (res_dir / "font").mkdir(exist_ok=True)
+        for fam in {fonts.get("heading"), fonts.get("body"), fonts.get("mono")} - {None}:
+            for f in _font_files(fam):
+                dst = res_dir / "font" / (re.sub(r"[^a-z0-9]+", "_", f.stem.lower()) + ".ttf")
+                if not dst.exists():
+                    shutil.copy2(f, dst)
+        th = theme_src.read_text().replace("package com.example.app.ui.theme", f"package {pkg}.ui.theme\n\nimport {pkg}.R", 1)
+        (src_root / "ui" / "theme").mkdir(parents=True, exist_ok=True)
+        (src_root / "ui" / "theme" / "BrandTheme.kt").write_text(th)
+        written.append(src_root / "ui" / "theme" / "BrandTheme.kt")
+    for key in screens or []:
+        cls = SCREENS.get(key)
+        if not cls:
+            raise ValueError(f"Template '{key}' tidak ada. Pilihan: {', '.join(SCREENS)}")
+        d = src_root / "ui" / "screens" / "template"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{cls}.kt").write_text(fill((UI_TEMPLATES / "screens" / f"{cls}.kt").read_text()))
+        written.append(d / f"{cls}.kt")
+    # Versi web: kelas komponen yang memakai tokens.css.
+    css = ws_path(ws) / "brand" / "components.css"
+    css.write_text(f"""/* Komponen web brand "{kit.get('name')}" — pakai bersama tokens.css. Dibuat 9droid. */
+.btn {{ display:inline-flex; align-items:center; gap:8px; padding:12px 20px; border-radius:var(--radius-md); border:{'2px solid var(--text)' if border else '0'};
+  background:var(--primary); color:var(--on-primary); font:600 15px var(--font-body); cursor:pointer; {'box-shadow:4px 4px 0 #111;' if shadow else ''} }}
+.btn-secondary {{ background:var(--elevated); color:var(--text); }}
+.btn-ghost {{ background:transparent; color:var(--primary); border:1px solid var(--border); }}
+.card {{ background:var(--surface); color:var(--text); border:{'2px solid var(--text)' if border else '1px solid var(--border)'}; border-radius:var(--radius-lg); padding:16px; {'box-shadow:4px 4px 0 #111;' if shadow else ''} }}
+.input {{ width:100%; padding:12px 14px; border-radius:var(--radius-md); border:1.5px solid var(--border); background:var(--surface); color:var(--text); font:15px var(--font-body); }}
+.chip {{ display:inline-block; padding:6px 14px; border-radius:99px; border:1px solid var(--border); background:var(--surface); color:var(--text); font:500 13px var(--font-body); }}
+.chip.on {{ background:var(--primary); color:var(--on-primary); border-color:var(--primary); }}
+h1, h2, h3 {{ font-family:var(--font-heading); color:var(--text); }}
+body {{ font-family:var(--font-body); background:var(--background); color:var(--text); }}
+""")
+    return [str(p.resolve().relative_to(ws_path(ws).resolve())) for p in written] + ["brand/components.css"]
+
+
+def tool_ui_kit(a):
+    ws = ws_name(a.get("workspace", "default"))
+    action = str(a.get("action") or "list")
+    if action == "list":
+        return ("Template layar (action=screens names=[…]): " + ", ".join(f"{k} ({v})" for k, v in SCREENS.items()) +
+                "\nKomponen (action=components): BrandButton (Primary/Secondary/Ghost/Danger, ikon, loading), BrandCard, BrandTextField, "
+                "BrandChip, BrandTopBar, BrandBottomBar, BrandDialog, BrandListItem, BrandSwitchItem, BrandSectionTitle, BrandAvatar, "
+                "BrandEmptyState, BrandDivider + BrandIcons (ikon dari pustaka brand) + BrandTheme.")
+    project = str(a.get("project") or "")
+    if not project:
+        return "project (path proyek Android di workspace) wajib"
+    names = a.get("names") or []
+    if isinstance(names, str):
+        names = [n.strip() for n in names.split(",") if n.strip()]
+    if names == ["all"] or names == ["semua"]:
+        names = list(SCREENS)
+    files = ui_kit_files(ws, project, names if action == "screens" else [])
+    return ("File ditulis:\n" + "\n".join(f"- /work/{f}" for f in files) +
+            "\nPakai: bungkus setContent dengan BrandTheme { … }; panggil layar template (mis. LoginScreen(onLogin = …)) dari navigasi. "
+            "Lalu build_android untuk memastikan semuanya terkompilasi; sesuaikan teks & data contoh.")
+
+
+# ---- Teks dua bahasa (strings.xml)
+def _strings(path: Path) -> dict:
+    import xml.etree.ElementTree as ET
+    if not path.is_file():
+        return {}
+    try:
+        root = ET.parse(path).getroot()
+    except ET.ParseError as e:
+        raise ValueError(f"{path.name} rusak: {e}")
+    return {e.get("name"): "".join(e.itertext()) for e in root.findall("string") if e.get("name") and e.get("translatable") != "false"}
+
+
+def _xml_escape_android(s: str) -> str:
+    s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    s = re.sub(r"(?<!\\)'", r"\\'", s)
+    s = re.sub(r'(?<!\\)"', r'\\"', s)
+    if s.startswith("@") or s.startswith("?"):
+        s = "\\" + s
+    return s
+
+
+def tool_i18n(a):
+    ws = ws_name(a.get("workspace", "default"))
+    action = str(a.get("action") or "scan")
+    res_dir = _android_res(ws, str(a.get("project") or ""))
+    if res_dir is None:
+        return "project (path proyek Android) wajib dan harus berisi app/src/main/res"
+    base_lang = str(a.get("base") or "id")
+    target = str(a.get("locale") or ("en" if base_lang == "id" else "id"))
+    src = _strings(res_dir / "values" / "strings.xml")
+    tgt_file = res_dir / f"values-{target}" / "strings.xml"
+    tgt = _strings(tgt_file)
+    ph = lambda s: sorted(re.findall(r"%(?:\d+\$)?[sdf]|\{\w+\}", s))
+    if action == "write":
+        entries = a.get("entries") or {}
+        if isinstance(entries, str):
+            entries = json.loads(entries)
+        merged = dict(tgt)
+        merged.update({k: str(v) for k, v in entries.items() if k in src})
+        tgt_file.parent.mkdir(parents=True, exist_ok=True)
+        body = "\n".join(f'    <string name="{k}">{_xml_escape_android(merged[k])}</string>' for k in src if k in merged)
+        tgt_file.write_text(f'<?xml version="1.0" encoding="utf-8"?>\n<!-- Terjemahan {target} — dibuat 9droid -->\n<resources>\n{body}\n</resources>\n')
+        skipped = [k for k in entries if k not in src]
+        action = "check"
+        tgt = _strings(tgt_file)
+        note = f"{len(entries) - len(skipped)} teks ditulis ke /work/{tgt_file.resolve().relative_to(ws_path(ws).resolve())}." + \
+            (f" Dilewati (tidak ada di sumber): {', '.join(skipped[:10])}." if skipped else "") + "\n"
+    else:
+        note = ""
+    missing = [k for k in src if k not in tgt]
+    issues = []
+    for k, v in src.items():
+        if k in tgt:
+            if ph(v) != ph(tgt[k]):
+                issues.append(f"✗ {k}: placeholder beda ({' '.join(ph(v)) or '-'} vs {' '.join(ph(tgt[k])) or '-'})")
+            long_ = len(tgt[k]) > max(12, len(v) * 1.4)
+            short_label = re.search(r"(btn|button|tombol|action|tab|label|title|judul|menu|nav)", k, re.I)
+            if long_ and (short_label or len(v) <= 20):
+                issues.append(f"⚠ {k}: '{tgt[k]}' jauh lebih panjang dari '{v}' — bisa terpotong di tombol/label")
+    # Teks yang masih ditulis langsung di kode (belum di strings.xml).
+    hard = []
+    java = res_dir.parent / "java"
+    kt_root = java if java.is_dir() else res_dir.parent / "kotlin"
+    if kt_root.is_dir():
+        for f in kt_root.rglob("*.kt"):
+            try:
+                for i, line in enumerate(f.read_text(errors="ignore").splitlines(), 1):
+                    for m in re.finditer(r'\bText\(\s*"([^"$]{3,})"', line):
+                        hard.append(f"{f.relative_to(kt_root)}:{i} \"{m.group(1)[:50]}\"")
+            except OSError:
+                pass
+    if action == "scan":
+        sample = {k: src[k] for k in missing[:80]}
+        return (f"{note}Sumber values/strings.xml ({base_lang}): {len(src)} teks · values-{target}: {len(tgt)} teks · belum diterjemahkan: {len(missing)}.\n"
+                + (f"Terjemahkan lalu panggil action=write locale={target} entries={{nama: teks}}:\n{json.dumps(sample, ensure_ascii=False, indent=1)}\n" if missing else "")
+                + (f"\nTeks yang masih ditulis langsung di kode ({len(hard)}) — pindahkan ke strings.xml + stringResource(R.string.…):\n" + "\n".join(hard[:40]) if hard else "")
+                + ("\n\nMasalah:\n" + "\n".join(issues[:40]) if issues else ""))
+    return (f"{note}Cek values-{target}: {len(tgt)}/{len(src)} teks diterjemahkan" + (f", {len(missing)} belum: {', '.join(missing[:20])}" if missing else " ✓") +
+            ("\n" + "\n".join(issues[:40]) if issues else "\nTidak ada masalah placeholder/panjang.") +
+            (f"\n{len(hard)} teks masih tertulis langsung di kode (lihat action=scan)." if hard else ""))
+
+
+# ---- Pembersih ikon darurat
+EMOJI_ICON = {"🔍": "search", "🔎": "search", "⚙": "settings", "🏠": "home", "🏡": "home", "❤": "heart", "♥": "heart", "🛒": "shopping-cart",
+              "✕": "x", "×": "x", "✖": "x", "❌": "x", "←": "arrow-left", "⬅": "arrow-left", "→": "arrow-right", "➡": "arrow-right",
+              "☰": "menu", "≡": "menu", "➕": "plus", "＋": "plus", "🗑": "trash", "✏": "pencil", "✎": "pencil", "📷": "camera",
+              "📞": "phone", "☎": "phone", "✉": "mail", "📧": "mail", "⭐": "star", "★": "star", "☆": "star", "🔔": "bell", "👤": "user",
+              "📍": "map-pin", "⏰": "alarm-clock", "🕒": "clock", "📅": "calendar", "🔒": "lock", "🔓": "lock-open", "✓": "check",
+              "✔": "check", "⬇": "download", "⬆": "upload", "↻": "refresh-cw", "🔄": "refresh-cw", "📁": "folder", "📄": "file",
+              "💬": "message-circle", "📤": "share", "🔗": "link", "👁": "eye", "⚠": "triangle-alert", "ℹ": "info", "❓": "circle-help",
+              "🌙": "moon", "☀": "sun", "🎤": "mic", "🔊": "volume-2", "▶": "play", "⏸": "pause", "⏹": "square"}
+
+
+def tool_icon_audit(a):
+    ws = ws_name(a.get("workspace", "default"))
+    base = safe_join(ws_path(ws), str(a.get("path") or a.get("project") or "."))
+    rx = re.compile("(" + "|".join(re.escape(k) for k in sorted(EMOJI_ICON, key=len, reverse=True)) + ")️?")
+    ui_ctx = re.compile(r'(Text\(|Icon|Button|label\s*=|title\s*=|<button|<span|<a |<i |content:|innerHTML|textContent|placeholder)')
+    found, libs = [], set()
+    for f in list(base.rglob("*.kt"))[:2000] + list(base.rglob("*.html"))[:500] + list(base.rglob("*.jsx"))[:500] + list(base.rglob("*.tsx"))[:500] + list(base.rglob("*.vue"))[:300]:
+        if any(p in ("build", "node_modules", ".gradle", "dist", ".git") for p in f.parts):
+            continue
+        try:
+            lines = f.read_text(errors="ignore").splitlines()
+        except OSError:
+            continue
+        for i, line in enumerate(lines, 1):
+            if "Icons.Default." in line or "Icons.Filled." in line or "Icons.Outlined." in line or "Icons.Rounded." in line:
+                libs.add("material-icons (androidx)")
+            if "BrandIcons." in line:
+                libs.add("BrandIcons")
+            if re.search(r"lucide|tabler", line, re.I):
+                libs.add("lucide/tabler (web)")
+            if not ui_ctx.search(line):
+                continue
+            for m in rx.finditer(line):
+                found.append((str(f.relative_to(base)), i, m.group(1), EMOJI_ICON[m.group(1)], line.strip()[:90]))
+    kit = load_json(ws_path(ws) / "brand" / "brand.json", {}) if (ws_path(ws) / "brand" / "brand.json").is_file() else {}
+    lib = (kit.get("icons") or {}).get("lib") or "lucide"
+    if not found:
+        return f"Tidak ada emoji/simbol yang dipakai sebagai ikon UI. Pustaka ikon yang terlihat: {', '.join(sorted(libs)) or '-'}."
+    by_icon = {}
+    for _, _, _, ic, _ in found:
+        by_icon[ic] = by_icon.get(ic, 0) + 1
+    rows = "\n".join(f"- {fn}:{ln}  '{ch}' → {lib}/{ic}   | {src}" for fn, ln, ch, ic, src in found[:80])
+    mixed = " ⚠ Proyek mencampur beberapa pustaka ikon — seragamkan." if len(libs - {"BrandIcons"}) > 1 else ""
+    return (f"{len(found)} emoji/simbol dipakai sebagai ikon UI (pustaka brand: {lib}).{mixed}\n{rows}\n\n"
+            f"Perbaiki: ambil ikonnya dengan ui_icon action=get icons=[{', '.join(f'{lib}/{k}' for k in list(by_icon)[:12])}] "
+            f"format=vector (Android) atau svg (web) — atau pakai BrandIcons bila ui_kit sudah dipasang — lalu ganti di kode. "
+            f"Emoji di dalam teks percakapan/konten (bukan tombol/ikon) boleh dibiarkan.")
 
 
 # ---------------------------------------------------------------------------
@@ -2950,12 +3512,13 @@ def tool_web_fetch(a):
 AGENT_TOOLS = ["shell", "job_status", "write_files", "read_file", "list_files", "file_link", "build_android",
                "publish_preview", "browse", "transcribe", "service", "database"]
 PLAYGROUND_TEMPLATES = ["design", "palette", "regex", "concept", "review-doc", "diff", "codemap", "icon", "easing", "schedule",
-                        "chart", "flow", "wireframe", "responsive", "form", "chatfmt", "custom"]
+                        "chart", "flow", "wireframe", "responsive", "form", "chatfmt", "typography", "brandkit", "custom"]
 PLAYGROUND_HELP = (
     "Template & data: design/palette/regex/easing/schedule/icon/form/chatfmt/wireframe/flow (data opsional: nilai awal); "
     "concept {topic, nodes:[{id,label,desc,group}], edges:[[from,to,label]]} untuk peta konsep belajar; "
     "review-doc {path, suggestions:[{id,before,after,reason}]} untuk saran perbaikan dokumen yang diterima/ditolak pengguna; "
     "diff {diff?} (kosong = git diff workspace); codemap {} (diisi otomatis dari workspace); chart {path} (CSV di workspace); "
+    "typography {pairs:[{heading, body, note}], sample:{title, subtitle, body}} (lebih praktis: fonts action=pairs); brandkit {}; "
     "responsive {path} (index.html di workspace, tanpa diterbitkan); custom {html} untuk playground buatanmu sendiri "
     "(satu file HTML; panggil PG.send(teks) untuk mengirim hasil ke agent). Saat pengguna minta 'playground'/alat interaktif, pakai ini.")
 
@@ -3777,7 +4340,7 @@ DELEGATE_DEF = {"name": "delegate_to_agent", "description": "Serahkan sub-tugas 
 CORE_RUNNER = ["shell", "job_status", "write_files", "read_file", "list_files", "file_link", "build_android",
                "publish_preview", "browse", "transcribe", "service", "database", "schedule", "workspace",
                "semantic_search", "ocr", "image_tools", "clean_audio", "local_image", "huggingface",
-               "make_app_icon", "ui_icon", "vectorize", "brand_kit"]
+               "make_app_icon", "ui_icon", "vectorize", "brand_kit", "fonts", "ui_kit", "i18n", "icon_audit"]
 
 VERIFY_NUDGE = ("[Pemeriksaan otomatis 9droid] Sebelum melapor selesai, VERIFIKASI hasilmu dengan bukti nyata: jalankan/build/tes "
                 "kode yang diubah, lihat dokumen/PDF/gambar dengan read_file (tampil sebagai gambar), buka website dengan browse "
@@ -3798,6 +4361,8 @@ VPS_CHAT_NOTE = """
 - Aset visual: ikon aplikasi → make_app_icon (tulis SVG → lihat pratinjau → perbaiki → pasang); ragu arah desain → action=concepts
   supaya pengguna memilih. Ikon tombol/menu → ui_icon (jangan menggambar sendiri). Logo/sketsa bitmap → vectorize. Ilustrasi/foto/latar
   → generate_image (BUKAN untuk ikon). Bila /work/brand/brand.json ada, semua warna/font/sudut/ikon WAJIB mengikutinya; minta gaya → brand_kit.
+- Font: fonts (unduh font Google apa pun, pasangan font → pengguna memilih di playground, subset sebelum rilis). Aplikasi Android baru:
+  brand_kit → ui_kit components (+ screens) → build_android. Rilis dua bahasa → i18n. Ganti emoji-sebagai-ikon → icon_audit + ui_icon.
 - Melihat hasil sendiri: read_file langsung menampilkan gambar, PDF, dan docx/xlsx/pptx sebagai gambar halaman; browse menerima path
   lokal (/work/situs/index.html). Tidak perlu menerbitkan website/subdomain untuk mengecek — publish_preview hanya bila pengguna
   butuh link. Dokumen dikirim dengan file_link (pengguna membukanya di kanvas aplikasi).
@@ -5471,6 +6036,7 @@ HANDLERS = {
     "semantic_search": tool_semantic_search, "ocr": tool_ocr, "image_tools": tool_image_tools, "clean_audio": tool_clean_audio,
     "local_image": tool_local_image, "huggingface": tool_huggingface,
     "make_app_icon": tool_make_app_icon, "ui_icon": tool_ui_icon, "vectorize": tool_vectorize, "brand_kit": tool_brand_kit,
+    "fonts": tool_fonts, "ui_kit": tool_ui_kit, "i18n": tool_i18n, "icon_audit": tool_icon_audit,
 }
 
 # ---------------------------------------------------------------------------
@@ -5692,6 +6258,18 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
         if path == "/api/render":
             return 200, {"_raw": pdf.read_bytes(), "_ctype": "application/pdf"}
         return 200, {"_raw": pdf_page_image(pdf, 1, int(q("w", "480")), "png"), "_ctype": "image/png"}
+    if path == "/api/font" and method == "GET":
+        # Font asli untuk pratinjau di playground aplikasi (diunduh dulu bila belum ada).
+        fam, weight = q("family"), re.sub(r"[^A-Za-z]", "", q("weight", "Regular")) or "Regular"
+        try:
+            fs = font_install(fam)
+        except Exception as e:
+            return 404, {"error": str(e)}
+        f = next((x for x in fs if x.stem.lower().endswith("-" + weight.lower())), None) or \
+            next((x for x in fs if x.stem.endswith("-Regular")), fs[0])
+        return 200, {"_raw": f.read_bytes(), "_ctype": "font/ttf"}
+    if path == "/api/fonts" and method == "GET":
+        return 200, {"fonts": _installed_fonts(), "catalog": FONT_CATALOG}
     if path == "/api/versions" and method == "GET":
         ws = ws_name(q("ws", "default"))
         target = safe_join(ws_path(ws), q("path"))

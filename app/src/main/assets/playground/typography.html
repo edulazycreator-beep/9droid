@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tipografi</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  .pairs { display: grid; gap: 8px; }
+  .pair { background: #fff; color: #17171b; border-radius: 14px; padding: 12px 14px; border: 2px solid transparent; cursor: pointer; }
+  .pair.on { border-color: var(--accent); }
+  .pair .t { font-size: 22px; line-height: 1.15; } .pair .b { font-size: 14px; color: #555; margin-top: 4px; } .pair .n { font-size: 11px; color: #999; margin-top: 6px; }
+  .scale { background: #fff; color: #17171b; border-radius: var(--r); padding: 16px; margin-top: 12px; }
+  .scale .row2 { display: flex; align-items: baseline; gap: 10px; border-bottom: 1px solid #eee; padding: 6px 0; }
+  .scale .row2 small { flex: 0 0 74px; color: #999; font: 11px var(--mono); }
+  .scale .row2 div { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .para { margin-top: 10px; }
+</style></head>
+<body>
+<script>
+const defaults = [{ id: 'A', heading: 'Space Grotesk', body: 'Inter', note: 'teknologi, modern' },
+  { id: 'B', heading: 'Plus Jakarta Sans', body: 'Plus Jakarta Sans', note: 'lokal, bersih' },
+  { id: 'C', heading: 'Playfair Display', body: 'Source Sans 3', note: 'elegan, editorial' },
+  { id: 'D', heading: 'Poppins', body: 'Inter', note: 'ramah, umum' }];
+const P = (PG.data && PG.data.pairs && PG.data.pairs.length ? PG.data.pairs : defaults).map((p, i) => ({ id: p.id || 'ABCD'[i], ...p }));
+const S = Object.assign({ title: 'Belanja kue favoritmu', subtitle: 'Diantar hangat dalam 30 menit',
+  body: 'Kami memanggang setiap pagi dengan bahan pilihan. Pesan sekarang dan nikmati gratis ongkir untuk pesanan pertamamu.' }, (PG.data && PG.data.sample) || {});
+const d = { pick: P[0], base: 16, ratio: 1.25, lh: 1.5, hw: 700, ls: -0.01 };
+PG.useFonts(P.flatMap(p => [p.heading, p.body]));
+PG.head('Tipografi', 'Pilih pasangan font, atur ukuran & jarak — font asli dimuat dari VPS.');
+const w = PG.el('div', { class: 'pg-wrap' }); document.body.append(w);
+const pairs = PG.el('div', { class: 'pairs' }); w.append(pairs);
+const scale = PG.el('div', { class: 'scale' }); w.append(scale);
+const c = PG.el('div'); w.append(c);
+function drawPairs() {
+  pairs.innerHTML = '';
+  P.forEach(p => {
+    const el = PG.el('div', { class: 'pair' + (p === d.pick ? ' on' : '') },
+      PG.el('div', { class: 't', style: { fontFamily: PG.fontStack(p.heading), fontWeight: d.hw } }, S.title),
+      PG.el('div', { class: 'b', style: { fontFamily: PG.fontStack(p.body) } }, S.subtitle),
+      PG.el('div', { class: 'n' }, `${p.id} · ${p.heading} + ${p.body}${p.note ? ' — ' + p.note : ''}`));
+    el.onclick = () => { d.pick = p; drawPairs(); drawScale(); PG.update(); };
+    pairs.append(el);
+  });
+}
+const steps = () => {
+  const r = d.ratio, b = d.base;
+  return [['Display', b * r ** 5, 'h'], ['Headline', b * r ** 4, 'h'], ['Title L', b * r ** 3, 'h'], ['Title M', b * r ** 1, 'h'],
+    ['Body L', b, 'b'], ['Body M', b * 0.875, 'b'], ['Label', b * 0.8125, 'b']].map(([n, px, k]) => [n, Math.round(px), k]);
+};
+function drawScale() {
+  scale.innerHTML = '';
+  steps().forEach(([n, px, k]) => scale.append(PG.el('div', { class: 'row2' }, PG.el('small', {}, `${n} ${px}`),
+    PG.el('div', { style: { fontFamily: PG.fontStack(k === 'h' ? d.pick.heading : d.pick.body), fontSize: px + 'px', fontWeight: k === 'h' ? d.hw : 400,
+      letterSpacing: k === 'h' ? d.ls + 'em' : 'normal', lineHeight: 1.2 } }, k === 'h' ? S.title : S.subtitle))));
+  scale.append(PG.el('div', { class: 'para', style: { fontFamily: PG.fontStack(d.pick.body), fontSize: d.base + 'px', lineHeight: d.lh } }, S.body));
+}
+PG.slider(c, 'Ukuran dasar', 13, 20, 1, d.base, v => { d.base = v; drawScale(); }, 'sp');
+PG.seg(c, 'Rasio skala', [{ v: 1.125, t: 'Kecil' }, { v: 1.2, t: 'Sedang' }, { v: 1.25, t: 'Besar' }, { v: 1.333, t: 'Dramatis' }], d.ratio, v => { d.ratio = v; drawScale(); });
+PG.slider(c, 'Jarak baris isi', 1.3, 1.8, 0.05, d.lh, v => { d.lh = v; drawScale(); }, '×');
+PG.seg(c, 'Tebal judul', [{ v: 600, t: 'SemiBold' }, { v: 700, t: 'Bold' }, { v: 800, t: 'ExtraBold' }], d.hw, v => { d.hw = v; drawPairs(); drawScale(); });
+PG.slider(c, 'Rapat huruf judul', -0.04, 0.02, 0.005, d.ls, v => { d.ls = +v.toFixed(3); drawScale(); }, 'em');
+drawPairs(); drawScale();
+function code() {
+  const fw = { 600: 'SemiBold', 700: 'Bold', 800: 'ExtraBold' }[d.hw], map = { 'Display': 'displaySmall', 'Headline': 'headlineSmall', 'Title L': 'titleLarge', 'Title M': 'titleMedium', 'Body L': 'bodyLarge', 'Body M': 'bodyMedium', 'Label': 'labelLarge' };
+  return 'val AppTypography = Typography(\n' + steps().map(([n, px, k]) => `    ${map[n]} = TextStyle(fontFamily = ${k === 'h' ? 'HeadingFont' : 'BodyFont'}, fontWeight = FontWeight.${k === 'h' ? fw : 'Normal'}, fontSize = ${px}.sp, lineHeight = ${Math.round(px * (k === 'h' ? 1.2 : d.lh))}.sp${k === 'h' && d.ls ? `, letterSpacing = (${(d.ls * px).toFixed(2)}).sp` : ''}),`).join('\n') + '\n)';
+}
+PG.prompt(() => `Pakai tipografi ini di proyek: judul ${d.pick.heading} (${({ 600: 'SemiBold', 700: 'Bold', 800: 'ExtraBold' })[d.hw]}), isi ${d.pick.body}; ukuran dasar ${d.base}sp, rasio ${d.ratio}, jarak baris ${d.lh}.\n` +
+  `Langkah: brand_kit action=set overrides {"fonts":{"heading":"${d.pick.heading}","body":"${d.pick.body}"}} (font diunduh otomatis), salin font ke res/font, lalu pakai Typography ini:\n\n${code()}`,
+  { extra: [{ t: 'Salin kode', on: () => PG.copy(code()) }], sendLabel: 'Pakai tipografi ini' });
+</script>
+</body></html>

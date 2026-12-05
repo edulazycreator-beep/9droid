@@ -85,9 +85,9 @@ command -v docker >/dev/null || apt-get -o DPkg::Lock::Timeout=900 install -y -q
 systemctl enable --now docker >/dev/null 2>&1 || true
 
 say "Menyiapkan folder…"
-mkdir -p "$APP/bin" "$APP/web" "$ETC" "$DATA"/{ws,jobs,preview,keys,uploads,tasks,db} "$DATA"/cache/{gradle,android,npm,pip,whisper}
+mkdir -p "$APP/bin" "$APP/web" "$APP/templates/compose/screens" "$ETC" "$DATA"/{ws,jobs,preview,keys,uploads,tasks,db} "$DATA"/cache/{gradle,android,npm,pip,whisper}
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo /nonexistent)"
-for f in server.py Dockerfile brandkits.json bin/browse.py bin/transcribe.py bin/openvoice_onnx.py bin/ai_worker.py bin/icon_tool.py bin/fetch_assets.py web/index.html; do
+for f in server.py Dockerfile brandkits.json bin/browse.py bin/transcribe.py bin/openvoice_onnx.py bin/ai_worker.py bin/icon_tool.py bin/fetch_assets.py web/index.html templates/compose/BrandComponents.kt templates/compose/screens/LoginScreen.kt templates/compose/screens/OnboardingScreen.kt templates/compose/screens/StoreHomeScreen.kt templates/compose/screens/ProfileScreen.kt templates/compose/screens/SettingsScreen.kt templates/compose/screens/ChatScreen.kt; do
   if [ -f "$SRC_DIR/install.sh" ] && [ -f "$SRC_DIR/$f" ]; then cp "$SRC_DIR/$f" "$APP/$f"; else curl -fsSL "$RAW/$f" -o "$APP/$f"; fi
 done
 chmod +x "$APP"/bin/*.py

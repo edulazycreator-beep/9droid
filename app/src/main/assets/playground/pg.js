@@ -24,6 +24,17 @@
       if (bridge) bridge.share(name, mime, b64); else console.log('[share]', name, b64.length);
     },
     openFile(path) { if (bridge && bridge.openFile) bridge.openFile(path); },
+    /** Muat font asli (Google Fonts dari VPS 9droid) untuk pratinjau; tanpa VPS memakai font bawaan HP. */
+    useFonts(families) {
+      const W = { 400: 'Regular', 500: 'Medium', 600: 'SemiBold', 700: 'Bold', 800: 'ExtraBold' };
+      const seen = PG._fonts || (PG._fonts = new Set());
+      const css = [...new Set(families.filter(Boolean))].filter(f => !seen.has(f)).map(f => {
+        seen.add(f);
+        return Object.entries(W).map(([w, n]) => `@font-face{font-family:"${f}";font-weight:${w};font-display:swap;src:url("https://pg.fonts/${encodeURIComponent(f)}/${n}")}`).join('');
+      }).join('');
+      if (css) document.head.append(Object.assign(document.createElement('style'), { textContent: css }));
+    },
+    fontStack(f) { return f ? `"${f}", system-ui, sans-serif` : 'system-ui, sans-serif'; },
     toast(t) {
       let el = document.querySelector('.pg-toast');
       if (!el) { el = document.createElement('div'); el.className = 'pg-toast'; document.body.appendChild(el); }

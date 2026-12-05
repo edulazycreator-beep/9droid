@@ -78,6 +78,7 @@ object Playground {
         Template("palette", "Palet & tema", "Palet dari satu warna + cek kontras → kode tema", NineIcons.Eye),
         Template("regex", "Regex · JSON · cURL", "Uji pola, jelajahi JSON, rakit permintaan API", NineIcons.Terminal),
         Template("brandkit", "Brand kit", "11 gaya siap pakai: warna, font, sudut, ikon → dipasang ke proyek", NineIcons.Star),
+        Template("typography", "Tipografi", "Pasangan font asli, ukuran & jarak baris → Typography Compose", NineIcons.Edit),
         Template("icon", "Ikon & splash", "Rancang ikon aplikasi, lihat di layar utama, ekspor PNG", NineIcons.Image),
         Template("easing", "Kurva animasi", "Atur kurva & pegas → kode animasi Compose", NineIcons.Pulse),
         Template("schedule", "Jadwal visual", "Pilih hari & jam, lihat 5 waktu berikutnya", NineIcons.History),
@@ -94,6 +95,10 @@ object Playground {
         Template("diff", "Review perubahan kode", "Diff baris per baris + komentar", NineIcons.Swap, "Buat playground review perubahan kode terakhir di proyek ini"),
         Template("codemap", "Peta kode proyek", "File & hubungannya, ketuk untuk membuka", NineIcons.Folder, "Buat playground peta kode proyek ini"),
         Template("chart", "Grafik dari CSV", "Pilih kolom & jenis grafik, ekspor PNG", NineIcons.Pulse, "Buat playground grafik dari file CSV "),
+        Template("font-pairs", "Pasangan font untuk proyek", "Agent mengusulkan 3–4 pasangan sesuai suasana aplikasi", NineIcons.Edit,
+            "Usulkan 4 pasangan font (fonts action=pairs) yang cocok untuk aplikasi "),
+        Template("ui-kit", "Komponen & layar siap pakai", "Komponen Compose + layar login/toko/profil… sesuai brand", NineIcons.Menu,
+            "Pasang komponen UI dan template layar (ui_kit) sesuai brand kit untuk proyek "),
         Template("icon-concepts", "Konsep ikon aplikasi", "Agent membuat 2–4 konsep, kamu pilih, lalu dipoles & dipasang", NineIcons.Image,
             "Buatkan 3 konsep ikon aplikasi (make_app_icon action=concepts) untuk aplikasi "),
         Template("responsive", "Uji responsif website", "HP, tablet, desktop berdampingan — tanpa terbit", NineIcons.Server, "Buat playground uji responsif untuk website di folder "),
@@ -135,6 +140,26 @@ object Playground {
             } else boot
             html.replaceFirst("<head>", "<head>$withKits")
         }
+    }
+}
+
+/** Cache font untuk playground (diunduh sekali dari VPS lewat /api/font). Dipanggil dari thread WebView. */
+internal object PlaygroundFonts {
+    private val failed = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    fun get(context: Context, family: String, weight: String): ByteArray? {
+        val key = (family + "-" + weight).replace(Regex("[^A-Za-z0-9-]"), "_")
+        if (key in failed) return null
+        val f = File(context.cacheDir, "pgfonts/$key.ttf")
+        if (f.isFile && f.length() > 0) return runCatching { f.readBytes() }.getOrNull()
+        val api = (context.applicationContext as com.ninedroid.app.NineDroidApplication).container.runnerApi
+        return runCatching {
+            kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeout(20_000) { api.bytes("/api/font", mapOf("family" to family, "weight" to weight)) }
+            }
+        }.onSuccess { b -> f.parentFile?.mkdirs(); runCatching { f.writeBytes(b) } }
+            .onFailure { failed += key }
+            .getOrNull()
     }
 }
 
@@ -208,6 +233,17 @@ private fun PlaygroundDialog(o: Open, onSend: (String) -> Unit, onDismiss: () ->
                             settings.allowFileAccess = false
                             webChromeClient = WebChromeClient()
                             webViewClient = object : WebViewClient() {
+                                // Font asli untuk pratinjau: https://pg.fonts/<keluarga>/<ketebalan> → diambil dari VPS (disimpan di cache).
+                                override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
+                                    val u = request.url
+                                    if (u.host != "pg.fonts") return null
+                                    val seg = u.pathSegments
+                                    val bytes = if (seg.size >= 2) PlaygroundFonts.get(ctx, seg[0], seg[1]) else null
+                                    val headers = mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "max-age=86400")
+                                    return if (bytes != null) android.webkit.WebResourceResponse("font/ttf", null, 200, "OK", headers, java.io.ByteArrayInputStream(bytes))
+                                    else android.webkit.WebResourceResponse("text/plain", null, 404, "Not Found", headers, java.io.ByteArrayInputStream(ByteArray(0)))
+                                }
+
                                 // Link di dalam playground dibuka di browser, bukan menggantikan playground.
                                 override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
                                     if (!request.isForMainFrame) return false

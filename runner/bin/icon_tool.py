@@ -32,9 +32,26 @@ ASSETS = Path("/opt/9r-assets")
 
 
 # ----------------------------------------------------------------------------- util
+def font_path(family, weight="Regular"):
+    """TTF dari aset (nama keluarga tidak peka huruf besar/kecil & spasi); ketebalan terdekat bila tidak ada."""
+    root = ASSETS / "fonts"
+    key = re.sub(r"[^a-z0-9]", "", str(family).lower())
+    d = next((x for x in root.iterdir() if x.is_dir() and x.name.lower() == key), None) if root.is_dir() else None
+    if d is None:
+        return None
+    order = ["Regular", "Medium", "SemiBold", "Bold", "ExtraBold", "Black", "Light"]
+    want = [weight] + ([w for w in ("SemiBold", "Bold", "Medium", "ExtraBold") if w != weight] if weight in ("SemiBold", "Bold", "ExtraBold", "Black") else order)
+    for w in want:
+        f = d / f"{d.name}-{w}.ttf"
+        if f.exists():
+            return f
+    fs = sorted(d.glob("*.ttf"))
+    return fs[0] if fs else None
+
+
 def font(size, weight="SemiBold", family="Inter"):
-    fam = family.replace(" ", "")
-    for p in (ASSETS / "fonts" / fam / f"{fam}-{weight}.ttf", ASSETS / "fonts" / "Inter" / f"Inter-{weight}.ttf",
+    fp = font_path(family, weight)
+    for p in ((fp,) if fp else ()) + (ASSETS / "fonts" / "Inter" / f"Inter-{weight}.ttf",
               Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if weight in ("SemiBold", "Bold") else
                    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")):
         if p.exists():
@@ -596,6 +613,91 @@ def board(job, root):
     return {"preview": str(out.relative_to(root))}
 
 
+def fontpairs(job, root):
+    pairs = job.get("pairs") or []
+    smp = job.get("sample") or {}
+    title = smp.get("title") or "Belanja kue favoritmu"
+    sub = smp.get("subtitle") or "Diantar hangat dalam 30 menit"
+    body = smp.get("body") or ("Kami memanggang setiap pagi dengan bahan pilihan. Pesan sekarang dan nikmati "
+                               "promo ongkir gratis untuk pesanan pertamamu.")
+    W, H = 1200, 260 * len(pairs) + 40
+    img = Image.new("RGB", (W, H), (250, 250, 252))
+    d = ImageDraw.Draw(img)
+    for i, p in enumerate(pairs):
+        y = 20 + i * 260
+        d.rounded_rectangle([20, y, W - 20, y + 240], radius=18, fill=(255, 255, 255), outline=(226, 226, 232))
+        hf, bf = p.get("heading", "Inter"), p.get("body", "Inter")
+        d.text((44, y + 18), f"{'ABCD'[i]} · {hf} + {bf}" + (f"  —  {p['note']}" if p.get("note") else ""), font=font(16, "SemiBold"), fill=(120, 120, 130))
+        tf_ = font(46, "Bold", hf)
+        d.text((44, y + 48), title, font=tf_, fill=(20, 20, 24))
+        bottom = d.textbbox((44, y + 48), title, font=tf_)[3]
+        d.text((46, max(y + 112, bottom + 10)), sub, font=font(24, "Medium", bf), fill=(70, 70, 80))
+        yy = max(y + 152, bottom + 50)
+        for line in wrap(body, 96)[:2]:
+            d.text((46, yy), line, font=font(18, "Regular", bf), fill=(90, 90, 100))
+            yy += 28
+        d.rounded_rectangle([W - 250, y + 160, W - 44, y + 212], radius=12, fill=(20, 20, 24))
+        d.text((W - 147, y + 186), "Pesan sekarang", font=font(18, "SemiBold", bf), fill=(255, 255, 255), anchor="mm")
+        if not font_path(hf) or not font_path(bf):
+            d.text((W - 360, y + 20), "⚠ font belum terpasang", font=font(14, "Regular"), fill=(200, 60, 60))
+    out = root / (job.get("out") or ".9droid-tmp/pasangan-font.png")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out, "PNG", optimize=True)
+    return {"preview": str(out.relative_to(root))}
+
+
+LATIN = ("U+0020-007E,U+00A0-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20A8,U+20AC,U+2122,"
+         "U+2190-2193,U+2212,U+2215,U+FEFF,U+FFFD")
+
+
+def subset(job, root):
+    try:
+        from fontTools import subset as fts
+    except ImportError:
+        raise RuntimeError("fonttools belum terpasang di container — jalankan 9runner update")
+    files = []
+    for p in job.get("paths") or []:
+        t = root / p
+        files += sorted(t.rglob("*.ttf")) + sorted(t.rglob("*.otf")) if t.is_dir() else [t]
+    if not files:
+        raise ValueError("Tidak ada file .ttf/.otf di path itu")
+    text = job.get("text") or ""
+    extra = "".join(sorted({c for c in text if ord(c) > 0x7E and not c.isspace()}))[:4000]
+    backup = root / ".9droid-tmp" / "font-asli"
+    backup.mkdir(parents=True, exist_ok=True)
+    out = []
+    for f in files:
+        before = f.stat().st_size
+        bk = backup / f.name
+        if not bk.exists():
+            shutil.copy2(f, bk)
+        src = bk
+        opts = fts.Options()
+        opts.layout_features = ["kern", "liga", "calt", "ccmp", "locl", "mark", "mkmk", "tnum", "lnum"]
+        opts.name_IDs = ["*"]
+        opts.notdef_outline = True
+        opts.glyph_names = False
+        opts.hinting = False
+        fnt = fts.load_font(str(src), opts)
+        sub = fts.Subsetter(opts)
+        uni = []
+        for part in LATIN.split(","):
+            a_, _, b_ = part[2:].partition("-")
+            uni += list(range(int(a_, 16), int(b_ or a_, 16) + 1))
+        sub.populate(unicodes=uni, text=extra)
+        sub.subset(fnt)
+        fts.save_font(fnt, str(f), opts)
+        row = {"file": str(f.relative_to(root)), "before": before, "after": f.stat().st_size}
+        if job.get("web"):
+            opts.flavor = "woff2"
+            w2 = f.with_suffix(".woff2")
+            fnt2 = fts.load_font(str(f), opts)
+            fts.save_font(fnt2, str(w2), opts)
+            row["woff2"] = f"{w2.name} {w2.stat().st_size // 1024} KB"
+        out.append(row)
+    return {"files": out}
+
+
 def render(job, root):
     img = layer(job["svg"], int(job.get("size") or 512))
     out = root / (job.get("out") or ".9droid-tmp/render.png")
@@ -610,7 +712,8 @@ def main():
     root = Path(job.get("root") or "/work")
     if job.get("assets"):
         ASSETS = Path(job["assets"])
-    fn = {"build": build, "concepts": concepts, "sheet": sheet, "vectorize": vectorize, "board": board, "render": render}[job.get("action", "build")]
+    fn = {"build": build, "concepts": concepts, "sheet": sheet, "vectorize": vectorize, "board": board, "render": render,
+          "fontpairs": fontpairs, "subset": subset}[job.get("action", "build")]
     try:
         out = {"ok": True, **fn(job, root)}
     except Exception as e:  # dilaporkan ke agent apa adanya
