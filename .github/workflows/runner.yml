@@ -105,7 +105,7 @@ jobs:
           }
           cmp runner/brandkits.json app/src/main/assets/playground/brandkits.json || { echo "::error::brandkits.json di runner & aplikasi berbeda"; exit 1; }
           sudo ls /srv/9runner/assets/icons/lucide | head -3; sudo cat /srv/9runner/assets/LICENSES.md
-          call shell '{"workspace":"aset","command":"mkdir -p proj/app/src/main/res/mipmap-hdpi && echo x > proj/app/src/main/res/mipmap-hdpi/ic_launcher.webp && touch proj/app/src/main/AndroidManifest.xml && which potrace"'
+          call shell '{"workspace":"aset","command":"mkdir -p proj/app/src/main/res/mipmap-hdpi && echo x > proj/app/src/main/res/mipmap-hdpi/ic_launcher.webp && touch proj/app/src/main/AndroidManifest.xml && which potrace"}'
           call brand_kit '{"workspace":"aset","action":"apply","id":"9droid","project":"proj"}' | tee /tmp/b.txt
           grep -q "GAMBAR 1" /tmp/b.txt || { echo "::error::brand kit"; exit 1; }
           call ui_icon '{"workspace":"aset","action":"search","query":"rumah"}' | tee /tmp/u.txt
