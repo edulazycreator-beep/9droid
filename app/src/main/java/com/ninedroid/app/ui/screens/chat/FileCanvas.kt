@@ -88,7 +88,6 @@ import com.ninedroid.app.domain.runner.str
 import com.ninedroid.app.ui.components.CodeBlock
 import com.ninedroid.app.ui.components.MarkdownText
 import com.ninedroid.app.ui.components.PrimaryButton
-import com.ninedroid.app.ui.components.SoftTextField
 import com.ninedroid.app.ui.theme.NineColors
 import com.ninedroid.app.ui.theme.NineIcons
 import com.ninedroid.app.ui.theme.Radius
@@ -242,7 +241,12 @@ private fun FileCanvasDialog(target: CanvasTarget, busy: Boolean, onAsk: (String
     }
 
     fun openWith(action: String) = scope.launch {
-        val out = localCopy() ?: return@launch run { notice = "Gagal mengambil file" }
+        val out = localCopy() ?: return@launch run {
+            // Runner lama belum punya /api/raw: buka link unduhnya saja.
+            val u = downloadUrl()
+            if (u != null) runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            else notice = "Gagal mengambil file"
+        }
         runCatching {
             val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", out)
             val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(FileCanvas.ext(out.name)) ?: "application/octet-stream"
@@ -332,6 +336,9 @@ private fun FileCanvasDialog(target: CanvasTarget, busy: Boolean, onAsk: (String
 
             // Isi
             Box(Modifier.weight(1f).fillMaxWidth()) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalCanvasActions provides CanvasActions(retry = { reload++ }, openOutside = { openWith(Intent.ACTION_VIEW) })
+                ) {
                 when {
                     file == null -> WebContent((target as CanvasTarget.WebPage).url, null, reload)
                     kind == FileCanvas.Kind.DOC -> PdfContent(api, file, selected, reload) { pageInfo = it }
@@ -342,20 +349,26 @@ private fun FileCanvasDialog(target: CanvasTarget, busy: Boolean, onAsk: (String
                     kind == FileCanvas.Kind.OTHER -> OtherContent(file) { openWith(Intent.ACTION_VIEW) }
                     else -> TextContent(api, file, kind, selected, reload)
                 }
+                }
             }
 
             // Minta ubah → dikirim ke agent bersama konteks file; kanvas diperbarui sendiri saat file berubah.
             if (file != null) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-                        .background(NineColors.Elevated, RoundedCornerShape(22.dp)).padding(start = 4.dp, end = 4.dp),
+                        .background(NineColors.Elevated, RoundedCornerShape(24.dp)).padding(start = 18.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(Modifier.weight(1f)) {
-                        SoftTextField(
-                            value = ask, onValueChange = { ask = it }, label = "",
-                            placeholder = if (busy) "Agent sedang bekerja… kanvas diperbarui otomatis" else "Minta ubah file ini…",
-                            singleLine = false, maxLines = 4
+                    Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                        if (ask.isEmpty()) Text(
+                            if (busy) "Agent sedang bekerja… kanvas diperbarui otomatis" else "Minta ubah file ini…",
+                            style = MaterialTheme.typography.bodyLarge, color = NineColors.FaintText, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = ask, onValueChange = { ask = it }, maxLines = 4,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = NineColors.PrimaryText),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(NineColors.PrimaryText),
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                     IconButton(enabled = ask.isNotBlank(), onClick = {
@@ -399,12 +412,24 @@ private fun Loading(text: String) {
 
 @Composable
 private fun ErrorBox(msg: String) {
+    val actions = LocalCanvasActions.current
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(NineIcons.Alert, null, tint = NineColors.StatusError)
         Spacer(Modifier.height(8.dp))
-        Text(msg, style = MaterialTheme.typography.bodyMedium, color = NineColors.SecondaryText)
+        Text(msg, style = MaterialTheme.typography.bodyMedium, color = NineColors.SecondaryText, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (actions != null) {
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                com.ninedroid.app.ui.components.SecondaryButton("Coba lagi", onClick = actions.retry)
+                PrimaryButton("Buka di aplikasi lain", onClick = actions.openOutside)
+            }
+        }
     }
 }
+
+private class CanvasActions(val retry: () -> Unit, val openOutside: () -> Unit)
+
+private val LocalCanvasActions = androidx.compose.runtime.staticCompositionLocalOf<CanvasActions?> { null }
 
 private fun rawQuery(f: CanvasTarget.WsFile, v: String?) = buildMap { put("ws", f.ws); put("path", f.path); v?.let { put("v", it) } }
 

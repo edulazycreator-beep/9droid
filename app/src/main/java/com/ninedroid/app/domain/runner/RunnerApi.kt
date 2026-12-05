@@ -96,7 +96,11 @@ class RunnerApi(baseClient: OkHttpClient, private val tools: ToolsRepository) {
             val body = r.body?.bytes() ?: ByteArray(0)
             if (!r.isSuccessful) {
                 val msg = runCatching { (LlmJson.parseToJsonElement(String(body)) as? JsonObject)?.str("error") }.getOrNull()
-                throw IOException(if (r.code == 404 && msg == null) "Runner versi lama — jalankan 9runner update di VPS." else msg ?: "HTTP ${r.code}")
+                throw IOException(
+                    if (r.code == 404 && (msg == null || msg == "endpoint tidak dikenal"))
+                        "Runner di VPS masih versi lama, belum punya kanvas.\nJalankan 9runner update di Termux, lalu ketuk Coba lagi."
+                    else msg ?: "HTTP ${r.code}"
+                )
             }
             body
         }
