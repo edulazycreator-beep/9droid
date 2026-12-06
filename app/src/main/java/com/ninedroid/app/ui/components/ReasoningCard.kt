@@ -76,6 +76,19 @@ fun ReasoningCard(
         )
     } else steps
     val current = all.lastOrNull()
+    // Lama berpikir live ala Claude: "Berpikir 4 dtk" → setelah selesai "Berpikir selama 6 dtk".
+    val thinkingLive = liveReasoning.isNotBlank()
+    val thinkStart = androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    if (thinkingLive && thinkStart.longValue == 0L) thinkStart.longValue = System.currentTimeMillis()
+    if (!thinkingLive && thinkStart.longValue != 0L) thinkStart.longValue = 0L
+    val thinkElapsed by androidx.compose.runtime.produceState(0L, thinkingLive) {
+        while (thinkingLive) {
+            value = System.currentTimeMillis() - thinkStart.longValue
+            kotlinx.coroutines.delay(1_000)
+        }
+    }
+    val thinkMs = steps.filter { it.type == StepType.REASONING }.sumOf { it.durationMs }
+    val workMs = steps.sumOf { it.durationMs }
 
     Column(modifier.fillMaxWidth()) {
         Row(
@@ -97,13 +110,18 @@ fun ReasoningCard(
             Spacer(Modifier.width(8.dp))
             Text(
                 buildString {
-                    if (busy && current != null) {
+                    if (busy && thinkingLive) {
+                        append("Berpikir")
+                        if (thinkElapsed >= 1_000) append(" ").append(formatDuration(thinkElapsed)) else append("…")
+                    } else if (busy && current != null) {
                         append(StepLabels.title(current))
                         current.children.lastOrNull()?.let { c -> append(" › ").append(StepLabels.title(c)) }
                     }
                     else {
-                        append("Berpikir")
-                        if (toolCount > 0) append(" · $toolCount tool")
+                        // Ringkasan satu baris; ketuk untuk melihat semua langkah.
+                        if (thinkMs >= 1_000) append("Berpikir selama ${formatDuration(thinkMs)}") else append("Berpikir")
+                        if (toolCount > 0) append(" · $toolCount langkah")
+                        if (toolCount > 0 && workMs >= 1_000) append(" · ${formatDuration(workMs)}")
                         if (iterations > 1) append(" · $iterations iterasi")
                     }
                 },
@@ -263,4 +281,10 @@ private fun MonoPanel(text: String) {
     ) {
         Text(text.take(6000), style = CodeStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize), softWrap = false)
     }
+}
+
+/** 4 dtk · 1 mnt 12 dtk */
+internal fun formatDuration(ms: Long): String {
+    val sec = (ms / 1_000).coerceAtLeast(1)
+    return if (sec < 60) "$sec dtk" else "${sec / 60} mnt ${sec % 60} dtk"
 }

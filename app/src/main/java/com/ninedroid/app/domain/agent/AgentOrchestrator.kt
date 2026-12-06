@@ -284,6 +284,8 @@ class AgentOrchestrator(
             }
             val text = StringBuilder()
             val reasoning = StringBuilder()
+            var thinkStart = 0L
+            var thinkEnd = 0L
             var calls: List<ToolCall> = emptyList()
             var finishReason: String? = null
 
@@ -343,6 +345,9 @@ class AgentOrchestrator(
                                 listener.onTextDelta(if (carry.isEmpty()) text.toString() else carry.toString() + text)
                             }
                             is StreamEvent.ReasoningDelta -> {
+                                val nowMs = System.currentTimeMillis()
+                                if (thinkStart == 0L) thinkStart = nowMs
+                                thinkEnd = nowMs
                                 reasoning.append(event.text)
                                 listener.onReasoningDelta(reasoning.toString())
                             }
@@ -396,6 +401,7 @@ class AgentOrchestrator(
                     type = StepType.REASONING,
                     title = "Reasoning model (iterasi $iteration)",
                     output = reasoning.toString().trim(),
+                    durationMs = (thinkEnd - thinkStart).coerceAtLeast(0L),
                     iteration = iteration
                 )
                 listener.onReasoningDelta("")

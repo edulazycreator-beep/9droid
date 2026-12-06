@@ -63,6 +63,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.border
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -146,6 +149,7 @@ data class ChatActions(
     val onInputChange: (String) -> Unit = {},
     val onSend: () -> Unit = {},
     val onStop: () -> Unit = {},
+    val onContinueStopped: () -> Unit = {},
     val onRetry: () -> Unit = {},
     val onDeleteMessage: (String) -> Unit = {},
     val onNewChat: () -> Unit = {},
@@ -408,6 +412,7 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
                 onBranch = viewModel::branchFrom,
                 onInstallApk = viewModel::installApk,
                 onContinueTask = { viewModel.send("Lanjutkan tugas dari progres terakhir di atas sampai selesai.") },
+                onContinueStopped = { viewModel.send("Lanjutkan jawabanmu tepat dari bagian terakhir yang terputus — jangan ulangi yang sudah tertulis.") },
                 onAnnotated = viewModel::replaceWithAnnotated,
                 onAnswer = viewModel::answerQuestion,
                 onToggleThink = viewModel::toggleDeepThink,
@@ -1033,6 +1038,8 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
     }
 
     val summarized = state.currentSession?.summarizedCount ?: 0
+    val scope = rememberCoroutineScope()
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -1080,6 +1087,36 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
                 Box(Modifier.animateItem()) { StreamingMessage(streaming) }
             }
         }
+    }
+    // Tombol "↓" saat pengguna membaca ke atas: titik menandakan jawaban masih bertambah di bawah.
+    val showJump by remember { derivedStateOf { !follow && listState.canScrollForward } }
+    AnimatedVisibility(
+        visible = showJump,
+        enter = fadeIn() + scaleIn(initialScale = 0.8f),
+        exit = fadeOut() + scaleOut(targetScale = 0.8f),
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (mascotOn) 96.dp else 16.dp)
+    ) {
+        Box {
+            Box(
+                Modifier.size(40.dp)
+                    .shadow(6.dp, CircleShape)
+                    .background(MaterialTheme.colorScheme.surface, CircleShape)
+                    .border(1.dp, NineColors.FaintText.copy(alpha = 0.25f), CircleShape)
+                    .clickable {
+                        follow = true
+                        scope.launch { listState.animateScrollToItem(listState.layoutInfo.totalItemsCount - 1, Int.MAX_VALUE / 2) }
+                    },
+                contentAlignment = Alignment.Center
+            ) { Text("↓", style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText) }
+            if (streaming.active) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).size(10.dp)
+                        .background(MaterialTheme.colorScheme.primary, CircleShape)
+                        .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                )
+            }
+        }
+    }
     }
 }
 
@@ -1618,6 +1655,9 @@ private fun AssistantMessage(
         val run = remember(message.content) { if (message.isError) null else ApkInstaller.findRun(message.content) }
         if (isLast && message.content.contains(ITERATION_LIMIT_MARKER)) {
             PrimaryButton("Lanjutkan", onClick = actions.onContinueTask, icon = NineIcons.Send, enabled = !busy)
+        } else if (isLast && message.content.contains("⏹ Dihentikan oleh pengguna")) {
+            // Jawaban yang dihentikan tetap tersimpan; satu ketukan untuk meneruskan dari titik terakhir.
+            SecondaryButton("Lanjutkan", icon = NineIcons.Send, enabled = !busy, onClick = actions.onContinueStopped)
         }
         val site = remember(message.content) {
             if (message.isError) null

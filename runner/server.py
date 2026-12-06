@@ -32,7 +32,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.15.0"
+VERSION = "1.16.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -5467,12 +5467,18 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                     run["text"] = _carry + partial
                 if think is not None:
                     lv["think"] = think[-8000:]
+                    now = time.time()
+                    run.setdefault("_think_t0", now)
+                    run["_think_t1"] = now
                 if tool is not None:
                     lv["tool"] = tool
                 live_push(run)
             stream_cb.live = True
         if not fast:
             tools = tools_for(agent, depth, run)  # tool yang baru dimuat (find_tools) ikut terkirim di langkah berikutnya
+        if depth == 0:
+            run.pop("_think_t0", None)
+            run.pop("_think_t1", None)
         try:
             data = engine_call(run, messages, tools if it < max_iter else [], float(agent.get("temperature") or 0.5), stream_cb,
                                endpoints=agent.get("_endpoints"), deep=False if agent.get("_no_think") else None)
@@ -5488,7 +5494,10 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
         calls = msg.get("tool_calls") or []
         reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
         if reasoning and depth == 0:
-            new_step(run, "REASONING", f"Reasoning model (iterasi {it})", output=str(reasoning)[:4000], iteration=it, parent=parent_step)
+            rs = new_step(run, "REASONING", f"Reasoning model (iterasi {it})", output=str(reasoning)[:4000], iteration=it, parent=parent_step)
+            if run.get("_think_t0"):
+                # Lama berpikir (ala Claude: "Berpikir selama 6 dtk").
+                rs["durationMs"] = int((run.get("_think_t1", run["_think_t0"]) - run["_think_t0"]) * 1000)
         if not calls:
             if choice.get("finish_reason") == "length" and continuations < 3 and content:
                 continuations += 1
