@@ -1723,11 +1723,8 @@ private fun StreamingMessage(streaming: StreamingState) {
             // Efek mengetik ala Claude: potongan yang datang ditampilkan dengan laju stabil, bukan melompat per blok.
             val shown = rememberTypewriter(streaming.text)
             val typing = shown.length < streaming.text.length
-            val blink by androidx.compose.animation.core.rememberInfiniteTransition(label = "kursor").animateFloat(
-                0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1_000),
-                    androidx.compose.animation.core.RepeatMode.Restart), label = "kedip"
-            )
-            val cursor = if (typing || blink < 0.55f) " ●" else ""
+            val blinkOn by produceState(true) { while (true) { kotlinx.coroutines.delay(530); value = !value } }
+            val cursor = if (typing || blinkOn) " ●" else ""
             // Paragraf yang sudah selesai tidak di-parse ulang tiap kata baru; hanya ekornya.
             val (stable, tail) = remember(shown) { splitStable(shown) }
             if (stable.isNotEmpty()) MarkdownText(stable)
