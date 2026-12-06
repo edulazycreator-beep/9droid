@@ -20,4 +20,5 @@ class H(BaseHTTPRequestHandler):
             for w in "Halo! Ini **jawaban** yang mengalir kata demi kata seperti Claude.\n\n```kotlin\nval x = 1\n```\nSelesai.".split(" "): ch({"content":w+" "})
             ch({},"stop")
         self.wfile.write(b"data: [DONE]\n\n");self.close_connection=True
-ThreadingHTTPServer(("127.0.0.1",8798),H).serve_forever()
+import sys
+ThreadingHTTPServer(("127.0.0.1",int(sys.argv[1]) if len(sys.argv)>1 else 8798),H).serve_forever()

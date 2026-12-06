@@ -42,7 +42,7 @@ jobs:
           # Mesin chat VPS (mode VPS) dengan LLM tiruan
           (python3 runner/tests/mock_llm.py &) ; sleep 1
           RID=$(curl -sf -X POST http://127.0.0.1:8787/api/chat/run -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-            -d '{"session_id":"s1","input":"tolong","approval_mode":"full","endpoints":[{"base_url":"http://127.0.0.1:8798/v1","api_key":"x","model":"m"}],"agent":{"name":"Asisten","system":"Kamu asisten.","max_iterations":10},"agents":[{"name":"Asisten","system":"x"},{"name":"Peneliti","system":"Kamu peneliti.","role":"riset"}]}' \
+            -d '{"session_id":"s1","input":"tolong","approval_mode":"full","endpoints":[{"base_url":"http://127.0.0.1:18797/v1","api_key":"x","model":"m"}],"agent":{"name":"Asisten","system":"Kamu asisten.","max_iterations":10},"agents":[{"name":"Asisten","system":"x"},{"name":"Peneliti","system":"Kamu peneliti.","role":"riset"}]}' \
             | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])")
           for i in $(seq 1 30); do
             ST=$(curl -sf http://127.0.0.1:8787/api/chat/runs/$RID -H "Authorization: Bearer $TOKEN" | python3 -c "import json,sys;print(json.load(sys.stdin)['status'])")
@@ -75,9 +75,9 @@ jobs:
       - name: Teks live (SSE) dan long-poll ringan
         run: |
           TOKEN=$(sudo sed -n 's/^RUNNER_TOKEN=//p' /etc/9runner/env)
-          (python3 runner/ci/mock_stream_llm.py &) ; sleep 1
+          (python3 runner/ci/mock_stream_llm.py 18797 &) ; sleep 1
           RID=$(curl -sf -X POST http://127.0.0.1:8787/api/chat/run -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-            -d '{"endpoints":[{"base_url":"http://127.0.0.1:8798/v1","api_key":"k","model":"m"}],"agent":{"name":"Asisten","system":"x","max_iterations":4},"input":"tulis file","workspace":"sse","verify":false}' \
+            -d '{"endpoints":[{"base_url":"http://127.0.0.1:18797/v1","api_key":"k","model":"m"}],"agent":{"name":"Asisten","system":"x","max_iterations":4},"input":"tulis file","workspace":"sse","verify":false}' \
             | python3 -c "import json,sys;print(json.load(sys.stdin)['id'])")
           curl -sN --max-time 60 "http://127.0.0.1:8787/api/chat/runs/$RID/stream" -H "Authorization: Bearer $TOKEN" | tee /tmp/sse.txt | grep -c "^event:"
           grep -q "^event: think" /tmp/sse.txt || { echo "::error::tidak ada pikiran live"; exit 1; }
