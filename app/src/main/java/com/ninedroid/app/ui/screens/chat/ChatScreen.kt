@@ -456,6 +456,23 @@ fun ChatScreen(
     var showSessionMenu by remember { mutableStateOf(false) }
     var showVps by remember { mutableStateOf(false) }
     var showResults by remember { mutableStateOf(false) }
+    var confirmDeleteChat by remember { mutableStateOf(false) }
+    state.currentSession?.let { cur ->
+        if (confirmDeleteChat) {
+            ConfirmDialog(
+                title = "Hapus chat ini?",
+                message = "\"${cur.title}\" beserta lampirannya dihapus permanen." +
+                    if (state.streaming.active) " Pekerjaan agent yang sedang berjalan juga dihentikan." else "",
+                confirmLabel = "Hapus",
+                onConfirm = {
+                    if (state.streaming.active) actions.onStop()
+                    actions.onDeleteSession(cur.id)
+                    confirmDeleteChat = false
+                },
+                onDismiss = { confirmDeleteChat = false }
+            )
+        }
+    }
     val appSettings = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication)
         .container.settingsRepository.settings.collectAsState().value
     val mascotPos = appSettings.mascotPosition
@@ -480,7 +497,8 @@ fun ChatScreen(
                 onMore = { showSessionMenu = true },
                 onNewChat = actions.onNewChat,
                 showMore = state.currentSession != null || state.vpsActive,
-                mascotMood = if (mascotPos == "top") com.ninedroid.app.ui.mascot.MascotMoods.remap(com.ninedroid.app.ui.mascot.MascotMood.from(state), appSettings.mascotMoods) else null
+                mascotMood = if (mascotPos == "top") com.ninedroid.app.ui.mascot.MascotMoods.remap(com.ninedroid.app.ui.mascot.MascotMood.from(state), appSettings.mascotMoods) else null,
+                onDelete = if (state.currentSession != null) ({ confirmDeleteChat = true }) else null
             )
             Box(Modifier.weight(1f)) {
                 // Maskot memudar saat pesan digulir supaya tidak menutupi isi chat.
@@ -550,7 +568,8 @@ private fun ChatTopBar(
     onMore: () -> Unit,
     onNewChat: () -> Unit,
     showMore: Boolean = hasSession,
-    mascotMood: com.ninedroid.app.ui.mascot.MascotMood? = null
+    mascotMood: com.ninedroid.app.ui.mascot.MascotMood? = null,
+    onDelete: (() -> Unit)? = null
 ) {
     Row(
         Modifier
@@ -605,7 +624,11 @@ private fun ChatTopBar(
                     .pressable { exitGuest = true }
                     .padding(horizontal = 12.dp, vertical = 7.dp)
             )
-        } else if (showMore) IconCircleButton(NineIcons.More, "Opsi", onMore)
+        } else {
+            // Hapus chat yang sedang dibuka langsung dari bilah atas (tetap minta konfirmasi).
+            if (onDelete != null) IconCircleButton(NineIcons.Trash, "Hapus chat ini", onDelete)
+            if (showMore) IconCircleButton(NineIcons.More, "Opsi", onMore)
+        }
         IconCircleButton(NineIcons.Plus, "Chat baru", onNewChat)
     }
 }
@@ -1137,6 +1160,8 @@ val START_GOALS = listOf(
         "Buatkan website: "),
     StartGoal("🎨", "Gambar", "Buat baru atau edit foto", "Image Artist",
         "Buatkan gambar: "),
+    StartGoal("🧩", "Ikon & brand", "Ikon aplikasi, logo & brand kit", null,
+        "Buatkan ikon aplikasi dan brand kit untuk: "),
     StartGoal("📚", "Tanya dokumen", "Jawaban dari PDF/catatanmu", null,
         "Berdasarkan dokumen saya, "),
     StartGoal("⚙️", "Bantu di HP", "Alarm, pengingat, pesan, aplikasi", null,

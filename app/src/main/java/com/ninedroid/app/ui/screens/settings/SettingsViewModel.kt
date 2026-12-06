@@ -46,7 +46,7 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setTtsAutoRead(enabled: Boolean) = container.settingsRepository.update { it.copy(ttsAutoRead = enabled) }
 
-    fun replayOnboarding() = container.settingsRepository.update { it.copy(onboardingDone = false) }
+    fun replayOnboarding() = container.settingsRepository.update { it.copy(onboardingDone = false, introSeen = false) }
 
     fun setTimeout(sec: Int) = container.settingsRepository.update { it.copy(requestTimeoutSec = sec.coerceIn(15, 600)) }
 

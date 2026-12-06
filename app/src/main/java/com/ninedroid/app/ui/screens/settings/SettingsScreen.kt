@@ -490,7 +490,7 @@ fun SettingsScreen(
                     horizontalPadding = 18.dp
                 )
                 Divider(inset = 68.dp)
-                ActionRow(NineIcons.Agents, "Ulangi panduan awal", "API key → GitHub → pilih tujuan", false, extra.onReplayOnboarding)
+                ActionRow(NineIcons.Agents, "Ulangi panduan awal", "Pengenalan → API key → GitHub → pilih tujuan", false, extra.onReplayOnboarding)
             }
 
             }

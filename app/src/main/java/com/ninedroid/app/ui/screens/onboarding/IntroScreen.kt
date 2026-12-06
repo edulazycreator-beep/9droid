@@ -37,26 +37,47 @@ import com.ninedroid.app.ui.theme.NineIcons
 import com.ninedroid.app.ui.theme.NineSpacing
 import com.ninedroid.app.ui.theme.Radius
 
-/** Pengenalan singkat 3 layar untuk pengguna baru, sebelum pengaturan awal. */
+/** Pengenalan singkat 4 layar untuk pengguna baru, sebelum pengaturan awal. */
 @Composable
 fun IntroScreen(onDone: () -> Unit) {
     data class Page(val emoji: String, val title: String, val body: String, val points: List<String>)
     val pages = remember {
         listOf(
             Page(
-                "💬", "Satu agent, banyak kemampuan",
-                "Ngobrol seperti biasa — agent bisa mencari di web, membaca dokumen, menulis kode, dan membuat gambar.",
-                listOf("Ketik / untuk skill siap pakai", "＋ untuk lampiran, mode rencana & suara", "Semua key API-mu dipakai bergantian otomatis")
+                "💬", "Agent yang bekerja untukmu",
+                "Ngobrol biasa — agent berpikir, mencari di web, membaca file, menulis kode, lalu menjawab mengalir kata demi kata.",
+                listOf(
+                    "Lihat langkah & lama berpikirnya — ketuk untuk detail",
+                    "Hentikan kapan saja, lalu tekan Lanjutkan",
+                    "Ketik / untuk skill · ＋ untuk lampiran, suara & mode rencana"
+                )
             ),
             Page(
-                "📁", "Hasil kerja tersimpan rapi",
-                "Aplikasi Android, website, dan gambar buatan agent muncul di tab Proyek — siap dipasang, dibuka, atau dilanjutkan.",
-                listOf("Pasang APK langsung dari HP", "Riwayat versi & tombol perbaiki build", "Folder proyek untuk chat yang berkaitan")
+                "🎨", "Bikin aplikasi, web & aset",
+                "Aplikasi Android, website, ikon, brand kit, dan gambar dibuat agent — hasilnya langsung bisa dibuka di kanvas.",
+                listOf(
+                    "Pasang APK langsung dari HP, lengkap dengan riwayat versi",
+                    "Ikon aplikasi, font & brand kit siap pakai",
+                    "Kanvas & Playground untuk melihat dan mengubah hasil"
+                )
+            ),
+            Page(
+                "🔑", "Semua API key-mu bekerja bersama",
+                "Router memakai banyak key & provider bergantian — pindah otomatis saat satu kena limit dan memilih yang tercepat.",
+                listOf(
+                    "Key dienkripsi di Android Keystore",
+                    "Model ringan untuk tugas kecil, model besar untuk tugas berat",
+                    "Ada juga AI offline langsung di HP"
+                )
             ),
             Page(
                 "🖥️", "Kerja tetap jalan di VPS",
                 "Sambungkan VPS (opsional) agar agent punya komputer sendiri: build lebih cepat dan tetap bekerja walau HP ditutup.",
-                listOf("Notifikasi instan saat selesai", "Sinkron & backup chat antar-HP", "Bisa diatur nanti di Pengaturan")
+                listOf(
+                    "Jawaban dari VPS tetap mengalir realtime",
+                    "Notifikasi saat selesai & sinkron chat antar-HP",
+                    "Bisa diatur nanti di Pengaturan"
+                )
             )
         )
     }

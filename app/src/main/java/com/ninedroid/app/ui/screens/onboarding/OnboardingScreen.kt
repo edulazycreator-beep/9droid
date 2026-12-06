@@ -162,7 +162,7 @@ private fun Welcome(onNext: () -> Unit) {
             ) {
                 Text("9droid", style = MaterialTheme.typography.displayLarge, color = NineColors.PrimaryText)
                 Text(
-                    "Agent AI yang memakai banyak API key sekaligus — berpindah otomatis saat satu key kena limit.",
+                    "Agent AI di HP-mu — berpikir, bekerja dengan tool, dan memakai semua API key-mu bergantian.",
                     style = MaterialTheme.typography.headlineSmall,
                     color = NineColors.TertiaryText
                 )
@@ -172,8 +172,8 @@ private fun Welcome(onNext: () -> Unit) {
             Modifier.padding(horizontal = NineSpacing.ScreenH, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Feature("Router cerdas", "Round-robin, prioritas, tercepat, dan budget per key.")
-            Feature("Agent dengan tool", "HTTP, web, kalkulator, catatan, custom tool & MCP.")
+            Feature("Agent dengan tool", "Web, file, kode, gambar, ikon & MCP — jawaban mengalir realtime.")
+            Feature("Router cerdas", "Banyak key & provider; pindah otomatis saat limit, pilih yang tercepat.")
             Feature("Aman", "API key dienkripsi di Android Keystore, tidak pernah keluar perangkat.")
             Spacer(Modifier.height(12.dp))
             PrimaryButton("Mulai", onClick = onNext, icon = NineIcons.ChevronRight, modifier = Modifier.fillMaxWidth())
