@@ -63,8 +63,19 @@ data class StreamingState(
     val route: RouteInfo? = null,
     val iteration: Int = 0,
     /** Status tambahan, mis. "Meringkas riwayat…". */
-    val status: String? = null
+    val status: String? = null,
+    /** Tool yang sedang "diketik" model (mis. isi file yang ditulis) — tampil live seperti Claude Code. */
+    val liveTool: LiveTool? = null
 )
+
+data class LiveTool(val name: String, val path: String?, val preview: String, val chars: Int)
+
+private fun JsonObjectLive(o: kotlinx.serialization.json.JsonObject?): LiveTool? =
+    o?.str("name")?.takeIf { it.isNotBlank() }?.let { LiveTool(it, o.str("path"), o.str("preview").orEmpty(), o.num("chars").toInt()) }
+
+/** Gabungkan potongan stream ke teks: offset dari server menjamin urutan tetap benar walau ada potongan terlambat. */
+private fun spliceAt(cur: String, offset: Int, delta: String): String =
+    if (offset <= 0) delta else cur.take(offset.coerceAtMost(cur.length)) + delta
 
 /** Permintaan persetujuan tool yang sedang menunggu jawaban pengguna. */
 data class PendingApproval(val request: ApprovalRequest)
@@ -634,11 +645,45 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
         var rev: Long? = null
         var failures = 0
         var answered = -1L
+        // Jalur stream (SSE): teks, pikiran & isi tool mengalir token demi token. Long-poll tetap jalan untuk struktur.
+        var sseLive = false
+        var sseSupported = true
+        val sse = viewModelScope.launch {
+            var drops = 0
+            while (sseSupported && drops < 6) {
+                var ended = false
+                val ok = try {
+                    val st = local.value.streaming
+                    remote.stream(runId, st.text.length, st.reasoning.length) { ev, d ->
+                        sseLive = true
+                        when (ev) {
+                            "text" -> local.update { s -> s.copy(streaming = s.streaming.copy(text = spliceAt(s.streaming.text, d.num("o").toInt(), d.str("d").orEmpty()))) }
+                            "think" -> local.update { s -> s.copy(streaming = s.streaming.copy(reasoning = spliceAt(s.streaming.reasoning, d.num("o").toInt(), d.str("d").orEmpty()))) }
+                            "tool" -> local.update { s -> s.copy(streaming = s.streaming.copy(liveTool = JsonObjectLive(d))) }
+                            "end" -> ended = true
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                } finally {
+                    sseLive = false
+                }
+                when {
+                    ok == false -> sseSupported = false   // runner lama: tetap pakai long-poll
+                    ended -> break
+                    ok == null -> { drops++; delay(1_500) }
+                    else -> delay(300)
+                }
+            }
+        }
         try {
             while (true) {
                 val t0 = System.currentTimeMillis()
                 val run = try {
-                    remote.poll(runId, rev).also { failures = 0 }
+                    val cur = local.value.streaming
+                    remote.poll(runId, rev, textLen = if (sseLive) null else cur.text.length, textWake = !sseLive).also { failures = 0 }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -653,14 +698,30 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
                     delay(3_000)
                     continue
                 }
+                if (run != null && run.bool("lite")) {
+                    // Hanya teks yang bertambah (runner 1.15+): sambung potongannya, struktur tidak berubah.
+                    local.update { s ->
+                        val t = run.str("text") ?: spliceAt(s.streaming.text, run.num("text_from").toInt(), run.str("text_delta").orEmpty())
+                        val live = run.obj("live")
+                        s.copy(streaming = s.streaming.copy(text = t, reasoning = live?.str("think").orEmpty(), liveTool = JsonObjectLive(live?.obj("tool"))))
+                    }
+                    delay(60)
+                    continue
+                }
                 if (run != null) {
                     rev = run.long("rev")
                     val pending = run.obj("pending")
+                    val live = run.obj("live")
                     local.update {
+                        val serverText = run.str("text").orEmpty()
+                        // Stream bisa sedikit lebih maju dari snapshot ini: jangan mundurkan teks yang sudah tampil.
+                        val keep = sseLive && it.streaming.text.startsWith(serverText)
                         it.copy(
                             streaming = it.streaming.copy(
                                 active = true,
-                                text = run.str("text").orEmpty(),
+                                text = if (keep) it.streaming.text else serverText,
+                                reasoning = if (sseLive) it.streaming.reasoning else live?.str("think").orEmpty(),
+                                liveTool = if (sseLive) it.streaming.liveTool else JsonObjectLive(live?.obj("tool")),
                                 steps = remote.steps(run),
                                 route = RouteInfo("", "VPS", "VPS Runner", run.str("model").orEmpty(), 1),
                                 status = when {
@@ -714,6 +775,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             }
             throw e
         } finally {
+            sse.cancel()
             local.update { it.copy(streaming = StreamingState(), approval = null, question = null) }
         }
     }

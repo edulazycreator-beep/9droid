@@ -162,11 +162,23 @@ class RemoteChat(
     }
 
     /** null = tidak berubah sejak [rev]. */
-    suspend fun poll(runId: String, rev: Long?): JsonObject? {
+    suspend fun poll(runId: String, rev: Long?, textLen: Int? = null, textWake: Boolean = true): JsonObject? {
         // wait=20: server menahan permintaan sampai ada perubahan (long-poll) — jauh lebih hemat kuota tunnel.
-        val r = api.rpc("GET", "/api/chat/runs/$runId", query = rev?.let { mapOf("rev" to it.toString(), "wait" to "20") } ?: emptyMap())
+        // tl: minta hanya potongan teks baru sejak posisi ini; textwake=0: teks sudah datang lewat stream.
+        val q = rev?.let {
+            buildMap {
+                put("rev", it.toString()); put("wait", "20")
+                textLen?.let { n -> put("tl", n.toString()) }
+                if (!textWake) put("textwake", "0")
+            }
+        } ?: emptyMap()
+        val r = api.rpc("GET", "/api/chat/runs/$runId", query = q)
         return if (r.bool("unchanged")) null else r
     }
+
+    /** Stream teks live (SSE). false = runner lama tanpa stream. */
+    suspend fun stream(runId: String, fromText: Int, fromThink: Int, onEvent: (String, JsonObject) -> Unit): Boolean =
+        api.events("/api/chat/runs/$runId/stream", mapOf("from" to fromText.toString(), "tfrom" to fromThink.toString()), onEvent)
 
     suspend fun respond(runId: String, answer: String?) {
         api.rpc("POST", "/api/chat/runs/$runId/respond", mapOf("answer" to answer))

@@ -1648,6 +1648,60 @@ private fun AssistantMessage(
     }
 }
 
+/** Tampilkan [target] bertahap: mengejar teks yang masuk dengan laju menyesuaikan antrean (halus, tidak tertinggal). */
+@Composable
+private fun rememberTypewriter(target: String): String {
+    var shown by remember { mutableStateOf(if (target.length > 600) target else "") }
+    LaunchedEffect(target) {
+        if (!target.startsWith(shown)) shown = target.commonPrefixWith(shown)
+        var frame = 0
+        while (shown.length < target.length) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (frame++ % 2 == 1) continue // ±30 fps sudah mulus; hemat render markdown
+            val backlog = target.length - shown.length
+            var n = (shown.length + maxOf(2, backlog / 8)).coerceAtMost(target.length)
+            if (n < target.length && target[n - 1].isHighSurrogate()) n++
+            shown = target.substring(0, n)
+        }
+    }
+    return shown
+}
+
+/** Markdown setengah jadi tetap rapi saat mengalir: blok kode yang belum ditutup ditutup sementara. */
+private fun closeOpenMarkdown(tail: String, cursor: String): String {
+    val fences = Regex("```").findAll(tail).count()
+    return if (fences % 2 == 1) "$tail\n```" else "$tail$cursor"
+}
+
+/** Isi tool yang sedang ditulis model (mis. file baru) tampil live, seperti Claude Code. */
+@Composable
+private fun LiveToolCard(t: LiveTool) {
+    val label = when (t.name) {
+        "write_files" -> "Menulis"
+        "edit_file" -> "Mengedit"
+        "shell" -> "Menyiapkan perintah"
+        else -> t.name
+    }
+    Column(
+        Modifier.fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            "✍️ $label" + (t.path?.let { " · $it" } ?: "") + (if (t.chars > 0) " · ${t.chars} karakter" else ""),
+            style = MaterialTheme.typography.labelMedium, color = NineColors.SecondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+        if (t.preview.isNotBlank()) {
+            Text(
+                t.preview.lines().takeLast(12).joinToString("\n") + "▍",
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                color = NineColors.TertiaryText
+            )
+        }
+    }
+}
+
 @Composable
 private fun StreamingMessage(streaming: StreamingState) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1664,11 +1718,20 @@ private fun StreamingMessage(streaming: StreamingState) {
         if (streaming.steps.isNotEmpty() || streaming.reasoning.isNotBlank()) {
             ReasoningCard(steps = streaming.steps, liveReasoning = streaming.reasoning, running = true)
         }
+        streaming.liveTool?.let { LiveToolCard(it) }
         if (streaming.text.isNotEmpty()) {
+            // Efek mengetik ala Claude: potongan yang datang ditampilkan dengan laju stabil, bukan melompat per blok.
+            val shown = rememberTypewriter(streaming.text)
+            val typing = shown.length < streaming.text.length
+            val blink by androidx.compose.animation.core.rememberInfiniteTransition(label = "kursor").animateFloat(
+                0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1_000),
+                    androidx.compose.animation.core.RepeatMode.Restart), label = "kedip"
+            )
+            val cursor = if (typing || blink < 0.55f) " ●" else ""
             // Paragraf yang sudah selesai tidak di-parse ulang tiap kata baru; hanya ekornya.
-            val (stable, tail) = remember(streaming.text) { splitStable(streaming.text) }
+            val (stable, tail) = remember(shown) { splitStable(shown) }
             if (stable.isNotEmpty()) MarkdownText(stable)
-            MarkdownText("$tail ●")
+            MarkdownText(closeOpenMarkdown(tail, cursor))
         } else if (streaming.steps.isEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 com.ninedroid.app.ui.mascot.Mascot2D(com.ninedroid.app.ui.mascot.MascotMood.THINKING, Modifier.size(24.dp))

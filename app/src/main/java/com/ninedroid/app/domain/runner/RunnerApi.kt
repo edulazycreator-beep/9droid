@@ -34,7 +34,63 @@ class RunnerApi(baseClient: OkHttpClient, private val tools: ToolsRepository) {
         .callTimeout(600, TimeUnit.SECONDS)
         .build()
 
+    /** Klien khusus stream (SSE): tanpa batas total waktu; detak server tiap 10 dtk menjaga koneksi. */
+    private val sseClient = client.newBuilder()
+        .readTimeout(45, TimeUnit.SECONDS)
+        .callTimeout(0, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
+
     data class Conn(val base: String, val token: String)
+
+    /**
+     * Server-Sent Events dari runner — teks jawaban mengalir token demi token.
+     * false = runner belum mendukung (versi lama); true = stream selesai normal. Putus → IOException.
+     */
+    suspend fun events(path: String, query: Map<String, String>, onEvent: (String, JsonObject) -> Unit): Boolean =
+        withContext(Dispatchers.IO) {
+            val c = conn() ?: throw IOException("VPS Runner belum terhubung")
+            val url = (c.base + path).toHttpUrl().newBuilder().apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
+            val req = Request.Builder().url(url)
+                .header("Authorization", "Bearer ${c.token}")
+                .header("ngrok-skip-browser-warning", "1")
+                .header("Accept", "text/event-stream")
+                .header("Cache-Control", "no-cache")
+                .build()
+            val call = sseClient.newCall(req)
+            val handle = coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { call.cancel() }
+            try {
+                call.execute().use { r ->
+                    if (!r.isSuccessful || r.body?.contentType()?.subtype != "event-stream") return@withContext false
+                    health.value = Health.OK
+                    val src = r.body!!.source()
+                    var event = "message"
+                    val data = StringBuilder()
+                    while (true) {
+                        val line = src.readUtf8Line() ?: break
+                        when {
+                            line.isEmpty() -> {
+                                if (data.isNotEmpty()) {
+                                    val obj = runCatching { LlmJson.parseToJsonElement(data.toString()) as? JsonObject }.getOrNull()
+                                    if (obj != null) onEvent(event, obj)
+                                }
+                                event = "message"
+                                data.clear()
+                            }
+                            line.startsWith(":") -> Unit
+                            line.startsWith("event:") -> event = line.substring(6).trim()
+                            line.startsWith("data:") -> {
+                                if (data.isNotEmpty()) data.append('\n')
+                                data.append(line.substring(5).removePrefix(" "))
+                            }
+                        }
+                    }
+                    true
+                }
+            } finally {
+                handle?.dispose()
+            }
+        }
 
     /** Kesehatan koneksi dari panggilan terakhir — tanpa permintaan tambahan (hemat kuota tunnel). */
     enum class Health { UNKNOWN, OK, DOWN }

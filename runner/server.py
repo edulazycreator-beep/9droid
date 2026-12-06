@@ -32,7 +32,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -3917,6 +3917,24 @@ def stream_llm(ep: dict, body: dict, headers: dict, url: str, on_text, cancel) -
     calls: dict = {}
     t0 = time.time()
     first = [None]
+    emit_at = [0.0]
+
+    def emit(force=False):
+        # Kirim ke aplikasi paling sering tiap 40 md: cukup halus untuk mata, ringan untuk CPU & tunnel.
+        now = time.time()
+        if not force and now - emit_at[0] < 0.04:
+            return
+        emit_at[0] = now
+        try:
+            if content:
+                on_text("".join(content))
+            if reasoning and getattr(on_text, "live", False):
+                on_text(None, think="".join(reasoning))
+            if calls and getattr(on_text, "live", False):
+                last = calls[max(calls)]
+                on_text(None, tool=live_tool_view(last["function"]["name"], last["function"]["arguments"]))
+        except TypeError:
+            pass
     # Cadangan cepat: penyedia yang belum menjawab dalam 25 detik dianggap lambat. Koneksi dipakai ulang (tanpa TLS baru).
     try:
         r = pooled_request(url, json.dumps(b).encode(), dict(headers, Accept="text/event-stream"), timeout=25)
@@ -3956,7 +3974,6 @@ def stream_llm(ep: dict, body: dict, headers: dict, url: str, on_text, cancel) -
                     speed_record(ep, first[0], r.connect_ms)
                 if d.get("content"):
                     content.append(d["content"])
-                    on_text("".join(content))
                 rc = d.get("reasoning_content") or d.get("reasoning")
                 if isinstance(rc, str) and rc:
                     reasoning.append(rc)
@@ -3971,6 +3988,8 @@ def stream_llm(ep: dict, body: dict, headers: dict, url: str, on_text, cancel) -
                         slot["function"]["arguments"] += fn["arguments"]
                 if ch.get("finish_reason"):
                     finish = ch["finish_reason"]
+            emit()
+    emit(force=True)
     msg = {"role": "assistant", "content": "".join(content)}
     if reasoning:
         msg["reasoning_content"] = "".join(reasoning)
@@ -4452,6 +4471,98 @@ def persist_run(run: dict) -> None:
         tmp.write_text(json.dumps(data, ensure_ascii=False))
         os.chmod(tmp, 0o600)
         tmp.replace(run_path(run["id"]))
+    live_notify()
+
+
+# ---- Teks live (ala Claude): token mengalir ke aplikasi tanpa menulis disk tiap potongan ----
+_live_cv = threading.Condition()
+
+
+def live_notify() -> None:
+    with _live_cv:
+        _live_cv.notify_all()
+
+
+def live_wait(timeout: float) -> None:
+    with _live_cv:
+        _live_cv.wait(timeout)
+
+
+def persist_quiet(run: dict) -> None:
+    """Simpan ke disk (cadangan bila runner restart) tanpa menaikkan rev — rev hanya untuk perubahan struktur."""
+    with _run_lock:
+        data = {k: v for k, v in run.items() if not k.startswith("_") and k not in ("endpoints", "image_endpoints", "explore_endpoints")}
+        tmp = run_path(run["id"]).with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False))
+        os.chmod(tmp, 0o600)
+        tmp.replace(run_path(run["id"]))
+
+
+def live_push(run: dict) -> None:
+    run["_trev"] = run.get("_trev", 0) + 1
+    now = time.time()
+    if now - run.get("_quiet_at", 0) > 3:
+        run["_quiet_at"] = now
+        try:
+            persist_quiet(run)
+        except OSError:
+            pass
+    live_notify()
+
+
+_LIVE_KEYS = ("content", "new_string", "code", "command", "html", "text", "body", "script")
+
+
+def _partial_json_str(raw: str, key: str):
+    """Ambil nilai string (boleh belum selesai) dari JSON argumen tool yang masih mengalir."""
+    i = raw.rfind(f'"{key}"')
+    if i < 0:
+        return None
+    colon = raw.find(":", i + len(key) + 2)
+    if colon < 0:
+        return None
+    j = raw.find('"', colon + 1)
+    if j < 0 or raw[colon + 1:j].strip():
+        return None
+    out, k = [], j + 1
+    while k < len(raw):
+        c = raw[k]
+        if c == '"':
+            break
+        if c == "\\":
+            if k + 1 >= len(raw):
+                break
+            n = raw[k + 1]
+            if n == "u":
+                if k + 6 > len(raw):
+                    break
+                try:
+                    out.append(chr(int(raw[k + 2:k + 6], 16)))
+                except ValueError:
+                    pass
+                k += 6
+                continue
+            out.append({"n": "\n", "t": "\t", "r": "", "b": "", "f": ""}.get(n, n))
+            k += 2
+            continue
+        out.append(c)
+        k += 1
+    return "".join(out)
+
+
+def live_tool_view(name: str, args: str) -> dict:
+    """Ringkasan tool yang sedang 'diketik' model: nama, file tujuan, dan ekor isinya."""
+    v = {"name": name}
+    path = _partial_json_str(args, "path") or _partial_json_str(args, "file")
+    if path:
+        v["path"] = path[-120:]
+    for key in _LIVE_KEYS:
+        val = _partial_json_str(args, key)
+        if val:
+            v["preview"] = val[-1800:]
+            v["chars"] = len(val)
+            break
+    return v
 
 
 def load_run(rid: str):
@@ -5350,17 +5461,25 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
             messages.append({"role": "user", "content": "[Sistem] Ini langkah terakhir. Berikan jawaban akhir sekarang tanpa memanggil tool."})
         stream_cb = None
         if depth == 0:
-            last_push = [0.0]
-
-            def stream_cb(partial, _carry=carry):
-                run["text"] = _carry + partial
-                if time.time() - last_push[0] > 0.6:
-                    last_push[0] = time.time()
-                    persist_run(run)
+            def stream_cb(partial, think=None, tool=None, _carry=carry):
+                lv = run.setdefault("_live", {})
+                if partial is not None:
+                    run["text"] = _carry + partial
+                if think is not None:
+                    lv["think"] = think[-8000:]
+                if tool is not None:
+                    lv["tool"] = tool
+                live_push(run)
+            stream_cb.live = True
         if not fast:
             tools = tools_for(agent, depth, run)  # tool yang baru dimuat (find_tools) ikut terkirim di langkah berikutnya
-        data = engine_call(run, messages, tools if it < max_iter else [], float(agent.get("temperature") or 0.5), stream_cb,
-                           endpoints=agent.get("_endpoints"), deep=False if agent.get("_no_think") else None)
+        try:
+            data = engine_call(run, messages, tools if it < max_iter else [], float(agent.get("temperature") or 0.5), stream_cb,
+                               endpoints=agent.get("_endpoints"), deep=False if agent.get("_no_think") else None)
+        finally:
+            if depth == 0 and run.get("_live"):
+                run["_live"] = {}
+                live_push(run)
         choice = data["choices"][0]
         msg = choice.get("message") or {}
         content = msg.get("content") or ""
@@ -5700,7 +5819,10 @@ def start_chat_run(data: dict) -> dict:
 
 
 def public_run(run: dict) -> dict:
-    return {k: v for k, v in run.items() if not k.startswith("_") and k not in ("endpoints", "image_endpoints", "explore_endpoints", "agents", "skills", "canvases")}
+    d = {k: v for k, v in run.items() if not k.startswith("_") and k not in ("endpoints", "image_endpoints", "explore_endpoints", "agents", "skills", "canvases")}
+    d["trev"] = run.get("_trev", 0)
+    d["live"] = run.get("_live") or {}
+    return d
 
 
 
@@ -6997,18 +7119,33 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
         rev = q("rev")
         # Long-poll (hemat kuota tunnel): tunggu sampai ada perubahan, maks `wait` detik.
         wait = min(float(q("wait", "0") or 0), 25.0)
+        # textwake=0: aplikasi sudah menerima teks lewat /stream → long-poll hanya untuk perubahan struktur.
+        text_wake = q("textwake", "1") != "0"
+        tl = q("tl")  # aplikasi baru: kirim hanya potongan teks sejak posisi ini (hemat kuota)
+        trev0 = run.get("_trev", 0)
         if rev and wait > 0 and rid in RUNS:
             deadline = time.time() + wait
-            while str(RUNS.get(rid, run).get("rev")) == rev and time.time() < deadline and rid in RUNS:
+            while (str(RUNS.get(rid, run).get("rev")) == rev and time.time() < deadline and rid in RUNS
+                   and not (text_wake and RUNS.get(rid, run).get("_trev", 0) != trev0)):
                 RUNS[rid]["_last_poll"] = time.time()
-                time.sleep(0.25)
+                live_wait(min(1.0, max(0.05, deadline - time.time())))
             run = RUNS.get(rid) or load_run(rid) or run
-            # Saat teks sedang mengalir, kumpulkan sedikit lagi supaya satu permintaan membawa lebih banyak teks.
-            if str(run.get("rev")) != rev and run.get("status") == "running":
-                time.sleep(0.9)
+            if str(run.get("rev")) == rev and run.get("_trev", 0) != trev0 and run.get("status") == "running":
+                # Kumpulkan sedikit lagi supaya satu permintaan membawa beberapa kata sekaligus.
+                time.sleep(0.12 if tl is not None else 0.9)
                 run = RUNS.get(rid) or run
         if rev and str(run.get("rev")) == rev:
-            return 200, {"rev": run.get("rev"), "unchanged": True}
+            if run.get("_trev", 0) == trev0 or not text_wake:
+                return 200, {"rev": run.get("rev"), "unchanged": True}
+            if tl is not None:
+                text, n = run.get("text") or "", int(tl or 0)
+                out = {"rev": run.get("rev"), "lite": True, "status": run.get("status"), "trev": run.get("_trev", 0),
+                       "live": run.get("_live") or {}}
+                if 0 <= n <= len(text):
+                    out.update(text_from=n, text_delta=text[n:])
+                else:
+                    out["text"] = text
+                return 200, out
         return 200, public_run(run)
     if path == "/api/schedules" and method == "GET":
         return 200, {"schedules": [i | {"next_text": fmt_time(i["next"])} for i in load_json(SCHED_FILE, [])], "tz": tz_name()}
@@ -7058,6 +7195,81 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self, code, obj):
         return self._send(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+    def _sse(self, rid: str, qs: dict):
+        """Stream teks jawaban token demi token (Server-Sent Events) — seperti Claude mengetik langsung."""
+        if not self._authorized():
+            return self._json(401, {"error": "unauthorized"})
+        run = RUNS.get(rid) or load_run(rid)
+        if not run:
+            return self._json(404, {"error": "run tidak ada"})
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("X-Accel-Buffering", "no")  # jangan ditahan proxy/tunnel
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+
+        def put(raw: str):
+            b = raw.encode()
+            self.wfile.write(f"{len(b):x}\r\n".encode() + b + b"\r\n")
+            self.wfile.flush()
+
+        def ev(name, obj):
+            put(f"event: {name}\ndata: {json.dumps(obj, ensure_ascii=False)}\n\n")
+
+        def qi(k):
+            try:
+                return int((qs.get(k) or ["0"])[0])
+            except ValueError:
+                return 0
+        sent_text = (run.get("text") or "")[:qi("from")]
+        sent_think = ((run.get("_live") or {}).get("think") or "")[:qi("tfrom")]
+        sent_tool, sent_rev = None, run.get("rev")
+        # Bantalan 2 KB: sebagian proxy baru meneruskan stream setelah menerima cukup banyak byte.
+        put(":" + " " * 2048 + "\n\n")
+        ev("hello", {"rev": sent_rev, "status": run.get("status")})
+        ping_at = time.time()
+        deadline = time.time() + 600
+        try:
+            while time.time() < deadline:
+                run = RUNS.get(rid) or load_run(rid) or run
+                if rid in RUNS:
+                    RUNS[rid]["_last_poll"] = time.time()
+                text = run.get("text") or ""
+                if text != sent_text:
+                    if text.startswith(sent_text):
+                        ev("text", {"o": len(sent_text), "d": text[len(sent_text):]})
+                    else:
+                        ev("text", {"o": 0, "d": text})
+                    sent_text = text
+                lv = run.get("_live") or {}
+                think = lv.get("think") or ""
+                if think != sent_think:
+                    if think.startswith(sent_think):
+                        ev("think", {"o": len(sent_think), "d": think[len(sent_think):]})
+                    else:
+                        ev("think", {"o": 0, "d": think})
+                    sent_think = think
+                tool = lv.get("tool")
+                if tool != sent_tool:
+                    ev("tool", tool or {})
+                    sent_tool = tool
+                if run.get("rev") != sent_rev:
+                    sent_rev = run.get("rev")
+                    ev("rev", {"rev": sent_rev, "status": run.get("status")})
+                if run.get("status") not in ("running", "waiting_approval", "waiting_input", "queued"):
+                    ev("end", {"status": run.get("status"), "rev": run.get("rev")})
+                    break
+                if time.time() - ping_at > 10:
+                    put(": ping\n\n")  # detak supaya tunnel tidak menutup koneksi diam
+                    ping_at = time.time()
+                live_wait(5)
+                time.sleep(0.03)  # gabungkan token yang datang hampir bersamaan
+            put("")
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
+            pass
+        self.close_connection = True
 
     def _api(self, method):
         parsed = urllib.parse.urlparse(self.path)
@@ -7213,6 +7425,9 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.unquote(parsed.path)
         if path in ("/", "/health"):
             return self._send(200, f"9droid Runner v{VERSION} OK\n".encode())
+        ms = re.fullmatch(r"/api/chat/runs/([a-z0-9]+)/stream", path)
+        if ms:
+            return self._sse(ms.group(1), urllib.parse.parse_qs(parsed.query))
         if path.startswith("/api/"):
             return self._api("GET")
         if path.startswith("/s/"):
