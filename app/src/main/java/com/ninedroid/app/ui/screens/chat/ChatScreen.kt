@@ -456,23 +456,6 @@ fun ChatScreen(
     var showSessionMenu by remember { mutableStateOf(false) }
     var showVps by remember { mutableStateOf(false) }
     var showResults by remember { mutableStateOf(false) }
-    var confirmDeleteChat by remember { mutableStateOf(false) }
-    state.currentSession?.let { cur ->
-        if (confirmDeleteChat) {
-            ConfirmDialog(
-                title = "Hapus chat ini?",
-                message = "\"${cur.title}\" beserta lampirannya dihapus permanen." +
-                    if (state.streaming.active) " Pekerjaan agent yang sedang berjalan juga dihentikan." else "",
-                confirmLabel = "Hapus",
-                onConfirm = {
-                    if (state.streaming.active) actions.onStop()
-                    actions.onDeleteSession(cur.id)
-                    confirmDeleteChat = false
-                },
-                onDismiss = { confirmDeleteChat = false }
-            )
-        }
-    }
     val appSettings = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication)
         .container.settingsRepository.settings.collectAsState().value
     val mascotPos = appSettings.mascotPosition
@@ -497,8 +480,7 @@ fun ChatScreen(
                 onMore = { showSessionMenu = true },
                 onNewChat = actions.onNewChat,
                 showMore = state.currentSession != null || state.vpsActive,
-                mascotMood = if (mascotPos == "top") com.ninedroid.app.ui.mascot.MascotMoods.remap(com.ninedroid.app.ui.mascot.MascotMood.from(state), appSettings.mascotMoods) else null,
-                onDelete = if (state.currentSession != null) ({ confirmDeleteChat = true }) else null
+                mascotMood = if (mascotPos == "top") com.ninedroid.app.ui.mascot.MascotMoods.remap(com.ninedroid.app.ui.mascot.MascotMood.from(state), appSettings.mascotMoods) else null
             )
             Box(Modifier.weight(1f)) {
                 // Maskot memudar saat pesan digulir supaya tidak menutupi isi chat.
@@ -568,8 +550,7 @@ private fun ChatTopBar(
     onMore: () -> Unit,
     onNewChat: () -> Unit,
     showMore: Boolean = hasSession,
-    mascotMood: com.ninedroid.app.ui.mascot.MascotMood? = null,
-    onDelete: (() -> Unit)? = null
+    mascotMood: com.ninedroid.app.ui.mascot.MascotMood? = null
 ) {
     Row(
         Modifier
@@ -624,11 +605,7 @@ private fun ChatTopBar(
                     .pressable { exitGuest = true }
                     .padding(horizontal = 12.dp, vertical = 7.dp)
             )
-        } else {
-            // Hapus chat yang sedang dibuka langsung dari bilah atas (tetap minta konfirmasi).
-            if (onDelete != null) IconCircleButton(NineIcons.Trash, "Hapus chat ini", onDelete)
-            if (showMore) IconCircleButton(NineIcons.More, "Opsi", onMore)
-        }
+        } else if (showMore) IconCircleButton(NineIcons.More, "Opsi", onMore)
         IconCircleButton(NineIcons.Plus, "Chat baru", onNewChat)
     }
 }
@@ -651,6 +628,7 @@ private fun HistorySheet(
     val folders by folderStore.folders.collectAsState()
     val links by folderStore.links.collectAsState()
     var folderFilter by remember { mutableStateOf<String?>(null) }
+    var menuFor by remember { mutableStateOf<ChatSessionEntity?>(null) }
     var editingFolder by remember { mutableStateOf<com.ninedroid.app.data.repository.FolderStore.Folder?>(null) }
     editingFolder?.let { f ->
         FolderEditor(f, onDismiss = { editingFolder = null }, onSaved = { folderFilter = it.id; editingFolder = null },
@@ -708,6 +686,14 @@ private fun HistorySheet(
                     PrimaryButton("Mulai chat baru", onClick = onNewChat, icon = NineIcons.Plus)
                 }
             }
+            menuFor?.let { ms ->
+                SessionMenu(
+                    session = ms, actions = actions, onVps = null,
+                    messages = if (ms.id == state.currentSession?.id) state.messages else emptyList(),
+                    showResults = false,
+                    onDismiss = { menuFor = null }
+                )
+            }
             state.filteredSessions.filter { folderFilter == null || links[it.id] == folderFilter }.forEach { s ->
                 val agent = state.agents.firstOrNull { it.id == s.agentProfileId }
                 val selected = s.id == state.currentSession?.id
@@ -729,13 +715,12 @@ private fun HistorySheet(
                             ) { Text(agent?.emoji ?: "💬") }
                         },
                         trailing = {
-                            IconCircleButton(
-                                NineIcons.Pin, if (s.pinned) "Lepas sematan" else "Sematkan",
-                                { actions.onTogglePin(s.id) },
-                                size = 36.dp, iconSize = 16.dp,
-                                tint = if (s.pinned) NineColors.PrimaryText else NineColors.FaintText,
-                                tonal = s.pinned
-                            )
+                            // Menu pilihan per chat: sematkan, ganti judul, folder, bagikan, ekspor, hapus.
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (s.pinned) Icon(NineIcons.Pin, "Disematkan", tint = NineColors.TertiaryText, modifier = Modifier.size(14.dp))
+                                IconCircleButton(NineIcons.More, "Opsi chat", { menuFor = s }, size = 36.dp, iconSize = 16.dp,
+                                    tint = NineColors.SecondaryText)
+                            }
                         },
                         onClick = { onOpen(s.id) },
                         horizontalPadding = 12.dp
@@ -749,10 +734,9 @@ private fun HistorySheet(
 @Composable
 private fun SessionMenu(
     session: ChatSessionEntity?, actions: ChatActions, onVps: (() -> Unit)?, onDismiss: () -> Unit, onResults: () -> Unit = {},
-    messages: List<MessageEntity> = emptyList()
+    messages: List<MessageEntity> = emptyList(),
+    showResults: Boolean = true
 ) {
-    val shareCtx = LocalContext.current
-    val shareScope = rememberCoroutineScope()
     var renaming by remember { mutableStateOf(false) }
     var title by remember(session?.id) { mutableStateOf(session?.title.orEmpty()) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -803,29 +787,10 @@ private fun SessionMenu(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp)
             )
-            if (session != null && !renaming) {
+            if (session != null && !renaming && showResults) {
                 MenuRow(NineIcons.Download, "Hasil kerja chat ini") {
                     onDismiss()
                     onResults()
-                }
-                MenuRow(NineIcons.Share, "Bagikan sebagai link (baca-saja)") {
-                    onDismiss()
-                    shareScope.launch {
-                        val c = (shareCtx.applicationContext as com.ninedroid.app.NineDroidApplication).container
-                        val res = runCatching {
-                            if (!c.runnerApi.isConnected()) error("Butuh VPS Runner terhubung untuk membuat link")
-                            c.runnerApi.rpc("POST", "/api/share", mapOf("title" to session.title, "html" to ChatShare.html(session.title, messages)))
-                                .let { (it["url"] as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: error("Tidak ada link")
-                        }
-                        res.onSuccess { url ->
-                            shareCtx.startActivity(android.content.Intent.createChooser(
-                                android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
-                                    .putExtra(android.content.Intent.EXTRA_TEXT, "${session.title}\n$url"), "Bagikan chat"
-                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }.onFailure {
-                            android.widget.Toast.makeText(shareCtx, "Gagal membagikan: ${it.message}", android.widget.Toast.LENGTH_LONG).show()
-                        }
-                    }
                 }
             }
             if (onVps != null && !renaming) {
