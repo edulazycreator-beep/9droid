@@ -116,6 +116,7 @@ fun ReasoningCard(
                     } else if (busy && current != null) {
                         append(StepLabels.title(current))
                         current.children.lastOrNull()?.let { c -> append(" › ").append(StepLabels.title(c)) }
+                        if (all.size > 1) append(" · langkah ${all.size}")
                     }
                     else {
                         // Ringkasan satu baris; ketuk untuk melihat semua langkah.

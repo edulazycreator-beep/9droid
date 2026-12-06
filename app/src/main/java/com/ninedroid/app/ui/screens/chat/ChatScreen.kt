@@ -63,6 +63,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.border
@@ -1023,13 +1024,19 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
     LaunchedEffect(listState) {
         snapshotFlow { listState.canScrollForward }.collect { more -> if (!more) follow = true }
     }
+    // Gulir dengan "mendorong" sejauh sisa jarak — bukan lompat ke item (lompatan membuat semua pesan
+    // dianggap baru muncul lalu memudar dari hitam: sumber kedipan).
+    suspend fun stickToEnd() {
+        var guard = 0
+        while (listState.canScrollForward && guard++ < 8) listState.scrollBy(100_000f)
+    }
     LaunchedEffect(itemCount) {
         follow = true
-        if (itemCount > 0) listState.animateScrollToItem(itemCount, scrollOffset = Int.MAX_VALUE / 2)
+        if (itemCount > 0) stickToEnd()
     }
     LaunchedEffect(listState) {
         snapshotFlow { follow && !dragged && listState.canScrollForward && !listState.isScrollInProgress }
-            .collect { go -> if (go) listState.scrollToItem(listState.layoutInfo.totalItemsCount - 1, Int.MAX_VALUE / 2) }
+            .collect { go -> if (go) stickToEnd() }
     }
 
     if (itemCount == 0) {
@@ -1063,7 +1070,7 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
             }
         }
         items(state.messages.takeLast(shown), key = { it.id }) { msg ->
-            Box(Modifier.animateItem()) {
+            Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)) {
                 when (msg.role) {
                     MessageRole.USER -> UserBubble(msg, busy = streaming.active, actions = actions)
                     else -> AssistantMessage(
@@ -1084,7 +1091,7 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
         }
         if (streaming.active) {
             item(key = "streaming") {
-                Box(Modifier.animateItem()) { StreamingMessage(streaming) }
+                Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)) { StreamingMessage(streaming) }
             }
         }
     }
@@ -1104,7 +1111,7 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
                     .border(1.dp, NineColors.FaintText.copy(alpha = 0.25f), CircleShape)
                     .clickable {
                         follow = true
-                        scope.launch { listState.animateScrollToItem(listState.layoutInfo.totalItemsCount - 1, Int.MAX_VALUE / 2) }
+                        scope.launch { stickToEnd() }
                     },
                 contentAlignment = Alignment.Center
             ) { Text("↓", style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText) }
@@ -1724,21 +1731,6 @@ private fun rememberTypewriter(target: String): String {
     return shown
 }
 
-/** Status berjalan dengan denyut lembut — pengganti bilah progres linear. */
-@Composable
-private fun ShimmerStatus(text: String) {
-    val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "status").animateFloat(
-        initialValue = 0.45f, targetValue = 1f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            androidx.compose.animation.core.tween(900), androidx.compose.animation.core.RepeatMode.Reverse
-        ), label = "denyut"
-    )
-    Text(
-        text, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        color = NineColors.SecondaryText, modifier = Modifier.graphicsLayer { alpha = pulse }
-    )
-}
-
 /** Markdown setengah jadi tetap rapi saat mengalir: blok kode yang belum ditutup ditutup sementara. */
 private fun closeOpenMarkdown(tail: String, cursor: String): String {
     val fences = Regex("```").findAll(tail).count()
@@ -1777,12 +1769,8 @@ private fun LiveToolCard(t: LiveTool) {
 @Composable
 private fun StreamingMessage(streaming: StreamingState) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (streaming.steps.isNotEmpty()) {
-            // Satu baris status langsung: langkah yang sedang berjalan + jumlah langkah.
-            val current = streaming.steps.lastOrNull { it.status == com.ninedroid.app.domain.agent.StepStatus.RUNNING } ?: streaming.steps.last()
-            // Tanpa bilah progres yang menyapu terus: cukup teks status yang berdenyut pelan (tinggi tetap → tidak melompat).
-            ShimmerStatus("${current.title} · langkah ${streaming.steps.size}")
-        }
+        // Status langkah cukup satu baris di kartu langkah (judul langkah + jumlahnya), tanpa baris dobel
+        // dan tanpa denyut — tata letaknya sama dengan pesan final, jadi tidak melompat saat selesai.
         if (streaming.steps.isNotEmpty() || streaming.reasoning.isNotBlank()) {
             ReasoningCard(steps = streaming.steps, liveReasoning = streaming.reasoning, running = true)
         }
