@@ -62,6 +62,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1006,8 +1010,21 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
     val streaming = state.streaming
     val itemCount = state.messages.size + if (streaming.active) 1 else 0
 
-    LaunchedEffect(itemCount, streaming.text.length / 80, streaming.steps.size) {
+    // Ikuti ujung bawah dengan mulus (tanpa animasi yang diulang-ulang → tidak bergetar/flicker).
+    // Bila pengguna menggeser ke atas, berhenti mengikuti sampai ia kembali ke bawah — seperti Claude.
+    var follow by remember { mutableStateOf(true) }
+    val dragged by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(dragged) { if (dragged && listState.canScrollForward) follow = false }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.canScrollForward }.collect { more -> if (!more) follow = true }
+    }
+    LaunchedEffect(itemCount) {
+        follow = true
         if (itemCount > 0) listState.animateScrollToItem(itemCount, scrollOffset = Int.MAX_VALUE / 2)
+    }
+    LaunchedEffect(listState) {
+        snapshotFlow { follow && !dragged && listState.canScrollForward && !listState.isScrollInProgress }
+            .collect { go -> if (go) listState.scrollToItem(listState.layoutInfo.totalItemsCount - 1, Int.MAX_VALUE / 2) }
     }
 
     if (itemCount == 0) {
@@ -1667,6 +1684,21 @@ private fun rememberTypewriter(target: String): String {
     return shown
 }
 
+/** Status berjalan dengan denyut lembut — pengganti bilah progres linear. */
+@Composable
+private fun ShimmerStatus(text: String) {
+    val pulse by androidx.compose.animation.core.rememberInfiniteTransition(label = "status").animateFloat(
+        initialValue = 0.45f, targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(900), androidx.compose.animation.core.RepeatMode.Reverse
+        ), label = "denyut"
+    )
+    Text(
+        text, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        color = NineColors.SecondaryText, modifier = Modifier.graphicsLayer { alpha = pulse }
+    )
+}
+
 /** Markdown setengah jadi tetap rapi saat mengalir: blok kode yang belum ditutup ditutup sementara. */
 private fun closeOpenMarkdown(tail: String, cursor: String): String {
     val fences = Regex("```").findAll(tail).count()
@@ -1708,12 +1740,8 @@ private fun StreamingMessage(streaming: StreamingState) {
         if (streaming.steps.isNotEmpty()) {
             // Satu baris status langsung: langkah yang sedang berjalan + jumlah langkah.
             val current = streaming.steps.lastOrNull { it.status == com.ninedroid.app.domain.agent.StepStatus.RUNNING } ?: streaming.steps.last()
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("${current.title} · langkah ${streaming.steps.size}", style = MaterialTheme.typography.labelMedium,
-                    color = NineColors.SecondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = NineColors.SecondaryText,
-                    trackColor = NineColors.FaintText.copy(alpha = 0.2f))
-            }
+            // Tanpa bilah progres yang menyapu terus: cukup teks status yang berdenyut pelan (tinggi tetap → tidak melompat).
+            ShimmerStatus("${current.title} · langkah ${streaming.steps.size}")
         }
         if (streaming.steps.isNotEmpty() || streaming.reasoning.isNotBlank()) {
             ReasoningCard(steps = streaming.steps, liveReasoning = streaming.reasoning, running = true)
@@ -1722,9 +1750,8 @@ private fun StreamingMessage(streaming: StreamingState) {
         if (streaming.text.isNotEmpty()) {
             // Efek mengetik ala Claude: potongan yang datang ditampilkan dengan laju stabil, bukan melompat per blok.
             val shown = rememberTypewriter(streaming.text)
-            val typing = shown.length < streaming.text.length
-            val blinkOn by produceState(true) { while (true) { kotlinx.coroutines.delay(530); value = !value } }
-            val cursor = if (typing || blinkOn) " ●" else ""
+            // Kursor tetap (tidak berkedip): kedipan menambah/menghapus karakter → baris terakhir bisa melompat.
+            val cursor = " ●"
             // Paragraf yang sudah selesai tidak di-parse ulang tiap kata baru; hanya ekornya.
             val (stable, tail) = remember(shown) { splitStable(shown) }
             if (stable.isNotEmpty()) MarkdownText(stable)
