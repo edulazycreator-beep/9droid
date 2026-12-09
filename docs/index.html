@@ -429,7 +429,7 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
       <div class="sec-head rv">
         <p class="label">Cara kerja</p>
         <h2 class="h2">Empat langkah, sekitar dua menit.</h2>
-        <p>Tidak ada akun, tidak ada langganan aplikasi. Modal kamu cuma API key dari provider pilihan sendiri.</p>
+        <p>Tidak ada akun, tidak ada langganan aplikasi. Modalnya cuma API key dari provider pilihanmu.</p>
       </div>
       <div class="steps-grid">
         <article class="st rv"><p class="n">01</p><h3 class="h3">Pasang APK</h3><p>Unduh dari halaman rilis GitHub, izinkan pemasangan dari sumber tidak dikenal, lalu buka aplikasinya.</p></article>
@@ -473,15 +473,15 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
       </div>
       <div class="faq">
         <details open>
-          <summary>Apakah saya perlu server sendiri?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <summary>Perlu server sendiri?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
           <div class="ans">Tidak perlu. 9droid itu aplikasi native Android — logika agen dan router jalan semua di HP. Kamu cuma butuh internet untuk memanggil provider AI.</div>
         </details>
         <details>
-          <summary>Apakah API key saya aman?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <summary>API key-ku aman?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
           <div class="ans">Aman, selama HP-mu juga aman. Key disimpan terenkripsi di perangkat (AES-256-GCM dengan master key di Android Keystore) dan tidak dikirim ke server mana pun selain provider yang kamu pilih. Satu catatan penting: file ekspor <code style="font-family:ui-monospace,monospace">.json</code> berisi key dalam teks biasa — simpan baik-baik.</div>
         </details>
         <details>
-          <summary>Provider apa saja yang didukung?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <summary>Provider apa saja yang bisa dipakai?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
           <div class="ans">OpenAI, Anthropic (Messages API native), Google Gemini (native), DeepSeek, Groq, dan OpenRouter. Pakai endpoint lain? Selama kompatibel dengan OpenAI, tinggal isi base URL, header, dan model ID.</div>
         </details>
         <details>
@@ -489,7 +489,7 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
           <div class="ans">Key itu dipindah ke status cooldown — mengikuti <code style="font-family:ui-monospace,monospace">Retry-After</code> kalau provider mengirimkannya — lalu permintaan otomatis dialihkan ke key berikutnya. Sweep cooldown jalan tiap 3 detik, dan hitung mundurnya bisa kamu lihat di dashboard.</div>
         </details>
         <details>
-          <summary>Apakah gratis?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <summary>Gratis, kan?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
           <div class="ans">Gratis dan open source. Biaya pemakaian model ditagih langsung oleh provider API ke akunmu — bukan lewat 9droid.</div>
         </details>
         <details>
