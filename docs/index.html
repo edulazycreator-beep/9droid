@@ -415,10 +415,10 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
       </div>
 
       <div class="metrics rv">
-        <div class="metric"><b class="mono-num">7</b><span>provider siap pakai, termasuk custom endpoint</span></div>
+        <div class="metric"><b class="mono-num">7</b><span>provider siap pakai, termasuk endpoint custom</span></div>
         <div class="metric"><b class="mono-num">3</b><span>strategi routing: round-robin, priority, least-used</span></div>
-        <div class="metric"><b class="mono-num">0</b><span>server perantara — API key tidak kami pegang</span></div>
-        <div class="metric"><b class="mono-num">4</b><span>tool bawaan untuk agent bekerja</span></div>
+        <div class="metric"><b class="mono-num">0</b><span>server perantara — API key-mu tidak pernah kami pegang</span></div>
+        <div class="metric"><b class="mono-num">4</b><span>tool bawaan supaya agen bisa benar-benar bekerja</span></div>
       </div>
     </div>
   </section>
@@ -429,13 +429,13 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
       <div class="sec-head rv">
         <p class="label">Cara kerja</p>
         <h2 class="h2">Empat langkah, sekitar dua menit.</h2>
-        <p>Tidak ada akun, tidak ada langganan aplikasi. Yang kamu butuhkan hanya API key dari provider pilihanmu.</p>
+        <p>Tidak ada akun, tidak ada langganan aplikasi. Modal kamu cuma API key dari provider pilihan sendiri.</p>
       </div>
       <div class="steps-grid">
-        <article class="st rv"><p class="n">01</p><h3 class="h3">Pasang APK</h3><p>Unduh dari rilis GitHub, izinkan pemasangan dari sumber tidak dikenal, lalu buka aplikasinya.</p></article>
-        <article class="st rv"><p class="n">02</p><h3 class="h3">Tempel API key</h3><p>Masukkan key OpenAI, Gemini, Groq, atau provider lain. Key langsung dienkripsi di perangkat.</p></article>
-        <article class="st rv"><p class="n">03</p><h3 class="h3">Atur routing</h3><p>Pilih strategi dan susun Router Group. Jalankan Test All Keys untuk memastikan semuanya sehat.</p></article>
-        <article class="st rv"><p class="n">04</p><h3 class="h3">Beri tugas</h3><p>Ngobrol biasa, atau minta agent mengambil data dari web dan menghitungnya untukmu.</p></article>
+        <article class="st rv"><p class="n">01</p><h3 class="h3">Pasang APK</h3><p>Unduh dari halaman rilis GitHub, izinkan pemasangan dari sumber tidak dikenal, lalu buka aplikasinya.</p></article>
+        <article class="st rv"><p class="n">02</p><h3 class="h3">Tempel API key</h3><p>Masukkan key OpenAI, Gemini, Groq, atau provider lain. Begitu ditempel, key langsung dienkripsi di HP.</p></article>
+        <article class="st rv"><p class="n">03</p><h3 class="h3">Atur routing</h3><p>Pilih strategi, susun Router Group, lalu jalankan Test All Keys untuk memastikan semuanya sehat.</p></article>
+        <article class="st rv"><p class="n">04</p><h3 class="h3">Beri tugas</h3><p>Ngobrol biasa, atau minta agen mengambil data dari web lalu menghitungnya untukmu.</p></article>
       </div>
     </div>
   </section>
@@ -446,12 +446,12 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
       <div class="rv">
         <p class="label">Keamanan</p>
         <h2 class="h2" style="margin-top:14px">Key-mu milikmu. Titik.</h2>
-        <p class="lead" style="margin-top:18px">9droid berjalan penuh di perangkat. Tidak ada dashboard web yang menyimpan kredensial, tidak ada relay yang membaca percakapanmu.</p>
+        <p class="lead" style="margin-top:18px">9droid berjalan penuh di HP kamu. Tidak ada dashboard web yang menyimpan kredensial, tidak ada relay yang ikut membaca percakapanmu.</p>
         <ul class="ticks">
-          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Key asli hanya ada di <b>EncryptedSharedPreferences</b> dengan AES-256-GCM.</span></li>
-          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Room hanya menyimpan <b>versi ter-mask</b> untuk ditampilkan di UI.</span></li>
-          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span><b>allowBackup=false</b> supaya vault tidak ikut tersalin ke cloud.</span></li>
-          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Logging HTTP hanya aktif di build debug, dan header otentikasi disamarkan.</span></li>
+          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Key asli hanya ada di <b>EncryptedSharedPreferences</b>, dienkripsi AES-256-GCM.</span></li>
+          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Room hanya menyimpan <b>versi tersamarkan</b> untuk ditampilkan di layar.</span></li>
+          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span><b>allowBackup=false</b> supaya isi vault tidak ikut tersalin ke cloud.</span></li>
+          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Logging HTTP cuma aktif di build debug, dan header otentikasi disamarkan.</span></li>
         </ul>
       </div>
       <div class="vault rv" aria-hidden="true">
@@ -470,31 +470,28 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
       <div class="sec-head rv">
         <p class="label">FAQ</p>
         <h2 class="h2">Yang sering ditanyakan.</h2>
-      </div>
-      <div class="faq">
-        <details open>
           <summary>Apakah saya perlu server sendiri?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-          <div class="ans">Tidak. 9droid adalah aplikasi native Android — seluruh logika agent dan router berjalan di HP. Kamu hanya perlu koneksi internet untuk memanggil provider AI.</div>
+          <div class="ans">Tidak perlu. 9droid itu aplikasi native Android — logika agen dan router jalan semua di HP. Kamu cuma butuh internet untuk memanggil provider AI.</div>
         </details>
         <details>
           <summary>Apakah API key saya aman?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-          <div class="ans">Key disimpan terenkripsi di perangkat (AES-256-GCM dengan master key di Android Keystore), tidak dikirim ke server mana pun selain provider yang kamu pilih. Perlu diingat: file ekspor <code style="font-family:ui-monospace,monospace">.json</code> yang menyertakan key berisi teks biasa, jadi simpan dengan aman.</div>
+          <div class="ans">Aman, selama HP-mu juga aman. Key disimpan terenkripsi di perangkat (AES-256-GCM dengan master key di Android Keystore) dan tidak dikirim ke server mana pun selain provider yang kamu pilih. Satu catatan penting: file ekspor <code style="font-family:ui-monospace,monospace">.json</code> berisi key dalam teks biasa — simpan baik-baik.</div>
         </details>
         <details>
           <summary>Provider apa saja yang didukung?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-          <div class="ans">OpenAI, Anthropic (Messages API native), Google Gemini (native), DeepSeek, Groq, OpenRouter, dan endpoint apa pun yang kompatibel OpenAI — cukup isi base URL, header, dan model ID.</div>
+          <div class="ans">OpenAI, Anthropic (Messages API native), Google Gemini (native), DeepSeek, Groq, dan OpenRouter. Pakai endpoint lain? Selama kompatibel dengan OpenAI, tinggal isi base URL, header, dan model ID.</div>
         </details>
         <details>
           <summary>Kalau satu key kena rate limit?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-          <div class="ans">Key itu dipindah ke status cooldown — memakai <code style="font-family:ui-monospace,monospace">Retry-After</code> bila provider mengirimkannya — lalu permintaan otomatis dialihkan ke key berikutnya. Sweep cooldown berjalan tiap 3 detik dan timer mundurnya terlihat di dashboard.</div>
+          <div class="ans">Key itu dipindah ke status cooldown — mengikuti <code style="font-family:ui-monospace,monospace">Retry-After</code> kalau provider mengirimkannya — lalu permintaan otomatis dialihkan ke key berikutnya. Sweep cooldown jalan tiap 3 detik, dan hitung mundurnya bisa kamu lihat di dashboard.</div>
         </details>
         <details>
           <summary>Apakah gratis?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-          <div class="ans">Aplikasinya gratis dan open source. Biaya pemakaian model sepenuhnya ditagih oleh provider API yang kamu pakai, langsung ke akunmu — bukan lewat 9droid.</div>
+          <div class="ans">Gratis dan open source. Biaya pemakaian model ditagih langsung oleh provider API ke akunmu — bukan lewat 9droid.</div>
         </details>
         <details>
           <summary>Butuh Android versi berapa?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-          <div class="ans">Android 8.0 (API 26) ke atas, target SDK 35. Ukuran APK sekitar 43 MB. Rilis terbaru selalu tersedia di <a href="https://github.com/edulazycreator-beep/9droid/releases">halaman Releases</a>.</div>
+          <div class="ans">Android 8.0 (API 26) ke atas, target SDK 35. Ukuran APK sekitar 43 MB. Rilis terbaru selalu ada di <a href="https://github.com/edulazycreator-beep/9droid/releases">halaman Releases</a>.</div>
         </details>
       </div>
     </div>
@@ -505,7 +502,7 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
     <div class="wrap">
       <p class="label">Mulai</p>
       <h2 class="h2">Pasang, tempel key, langsung kerja.</h2>
-      <p class="lead">Tidak ada pendaftaran, tidak ada masa uji coba. Unduh APK-nya dan biarkan agent mengambil alih tugas yang membosankan.</p>
+      <p class="lead">Tanpa pendaftaran, tanpa masa uji coba. Unduh APK-nya, lalu biarkan agen mengambil alih tugas yang membosankan.</p>
       <div class="cta-row">
         <a class="btn btn-primary btn-lg" href="https://github.com/edulazycreator-beep/9droid/releases/latest/download/9droid.apk">
           <svg aria-hidden="true"><use href="#i-download"/></svg>Unduh APK
