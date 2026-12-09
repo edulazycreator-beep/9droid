@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>9droid — AI Agent + Multi-API Key Router untuk Android</title>
-<meta name="description" content="9droid menjalankan agen AI dengan tool-calling langsung di HP Android, sementara router multi-key mengatur load balancing, cooldown, dan fallback antar provider. Open source, tanpa server perantara.">
+<meta name="description" content="9droid bikin HP Android kamu jadi tempat agen AI bekerja. Tool-calling jalan di HP, router multi-key merapikan banyak API key — satu key kena limit, obrolan tetap jalan. Gratis dan open source.">
 <meta name="theme-color" content="#0A0A0C">
 <link rel="canonical" href="https://9droid.my.id/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="9droid">
 <meta property="og:title" content="9droid — AI Agent + Multi-API Key Router">
-<meta property="og:description" content="Agen AI dengan tool-calling di HP-mu, plus router yang mengatur banyak API key: load balancing, cooldown, auto-fallback.">
+<meta property="og:description" content="Agen AI dengan tool-calling langsung di HP kamu, plus router yang merapikan banyak API key: bagi beban, jeda otomatis, pindah key kalau perlu.">
 <meta property="og:url" content="https://9droid.my.id/">
 <meta property="og:image" content="https://9droid.my.id/assets/icon.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -291,9 +291,9 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
   <!-- HERO -->
   <section class="hero" id="top">
     <div class="wrap">
-      <p class="chip"><span class="dot" aria-hidden="true"></span>Versi 1.0.108 — rilis terbaru</p>
-      <h1 class="h1">Agen AI di HP-mu. <em>Bukan di server orang lain.</em></h1>
-      <p class="lead">9droid menjalankan agent dengan tool-calling langsung di Android. Di belakangnya, router multi-key mengatur banyak API key dari berbagai provider — satu key kena limit, obrolanmu tetap jalan.</p>
+      <p class="chip"><span class="dot" aria-hidden="true"></span>Versi 1.0.108 — baru rilis</p>
+      <h1 class="h1">Agen AI-nya ada di HP kamu. <em>Bukan di server orang lain.</em></h1>
+      <p class="lead">9droid menjalankan agen dengan tool-calling langsung di Android. Di belakangnya ada router multi-key yang mengurus semua API key kamu: satu key kena limit, obrolan tetap jalan. Sesederhana itu.</p>
       <div class="cta-row">
         <a class="btn btn-primary btn-lg" href="https://github.com/edulazycreator-beep/9droid/releases/latest/download/9droid.apk">
           <svg aria-hidden="true"><use href="#i-download"/></svg>Unduh APK · 43 MB
@@ -302,7 +302,7 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
           <svg aria-hidden="true"><use href="#i-gh"/></svg>Lihat kode sumber
         </a>
       </div>
-      <p class="note">Android 8.0+ · gratis · open source · tanpa akun</p>
+      <p class="note">Android 8.0 ke atas · gratis · open source · tanpa daftar akun</p>
 
       <div class="stage">
         <div class="phone" role="img" aria-label="Pratinjau aplikasi 9droid: percakapan dengan agent yang menampilkan langkah tool execution dan badge provider, key, serta token">
@@ -342,7 +342,7 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
   <!-- PROVIDER -->
   <div class="strip">
     <div class="wrap strip-in">
-      <p class="label">Tersambung ke provider yang kamu sudah pakai</p>
+      <p class="label">Nyambung ke provider yang sudah kamu pakai</p>
       <span class="pv">OpenAI</span>
       <span class="pv">Anthropic</span>
       <span class="pv">Google Gemini</span>
@@ -358,19 +358,19 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
     <div class="wrap">
       <div class="sec-head rv">
         <p class="label">Fitur</p>
-        <h2 class="h2">Satu aplikasi, dua mesin: agent dan router.</h2>
-        <p>Agent-nya yang mengerjakan tugas. Router-nya yang menjaga permintaan tetap terkirim walau ada key yang kena batas kuota.</p>
+        <h2 class="h2">Dua mesin dalam satu aplikasi: agen dan router.</h2>
+        <p>Agen yang mengerjakan tugasnya. Router yang memastikan permintaanmu tetap terkirim walau ada key yang kena batas kuota.</p>
       </div>
 
       <div class="bento">
         <article class="card-f b4 accent rv">
           <div class="ic"><svg aria-hidden="true"><use href="#i-network"/></svg></div>
           <h3 class="h3">Router multi-key ala 9Router</h3>
-          <p>Kumpulkan banyak key dari satu atau beberapa provider. Setiap permintaan dipilihkan key terbaik secara otomatis.</p>
+          <p>Kumpulkan banyak key dari satu atau beberapa provider. Tiap permintaan otomatis dikirim lewat key yang paling pas.</p>
           <ul class="ticks">
-            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span><b>Round-Robin, Priority/Fallback, Least-Used</b> — pilih strategi per kebutuhan.</span></li>
-            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span><b>Router Group</b> lintas provider; group kosong berarti semua key aktif ikut bermain.</span></li>
-            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span><b>Test All Keys</b> lewat <code style="font-family:ui-monospace,monospace;font-size:.92em">GET /models</code> — tanpa memakan token.</span></li>
+            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span><b>Round-Robin, Priority/Fallback, Least-Used</b> — tinggal pilih sesuai kebutuhan.</span></li>
+            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span><b>Router Group</b> lintas provider; kalau group-nya kosong, semua key aktif ikut dipakai.</span></li>
+            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span><b>Test All Keys</b> lewat <code style="font-family:ui-monospace,monospace;font-size:.92em">GET /models</code> — tanpa memakan token sama sekali.</span></li>
           </ul>
           <div class="route" aria-hidden="true">
             <div class="rrow"><code>key #1</code><span class="bar"><span style="width:78%"></span></span>aktif</div>
@@ -381,33 +381,33 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
 
         <article class="card-f b2 rv">
           <div class="ic"><svg aria-hidden="true"><use href="#i-bot"/></svg></div>
-          <h3 class="h3">Agent dengan tool-calling</h3>
-          <p>Loop ReAct berulang: model berpikir, memanggil tool, membaca hasil, lalu menjawab. Tersedia <b style="color:var(--text)">http_request, web_fetch, calculator,</b> dan <b style="color:var(--text)">local_notes</b>.</p>
-          <p>Setiap langkah tampil sebagai kartu Reasoning &amp; Tool Execution yang bisa dibuka-tutup, jadi kamu tahu persis apa yang terjadi.</p>
+          <h3 class="h3">Agen dengan tool-calling</h3>
+          <p>Loop ReAct: model berpikir, memanggil tool, membaca hasilnya, lalu menjawab. Empat tool bawaan: <b style="color:var(--text)">http_request, web_fetch, calculator,</b> dan <b style="color:var(--text)">local_notes</b>.</p>
+          <p>Tiap langkah muncul sebagai kartu Reasoning &amp; Tool Execution yang bisa dibuka-tutup — jadi kamu tahu persis apa yang sedang dikerjakan.</p>
         </article>
 
         <article class="card-f b2 rv">
           <div class="ic"><svg aria-hidden="true"><use href="#i-gauge"/></svg></div>
           <h3 class="h3">Fallback yang masuk akal</h3>
-          <p>429 diparkir dengan <code style="font-family:ui-monospace,monospace;font-size:.92em">Retry-After</code>. 401/403/402 dipindah ke error. 5xx dan timeout diberi backoff. Error 400 tidak menghukum key-mu.</p>
+          <p>Key kena 429? Diparkir dulu mengikuti <code style="font-family:ui-monospace,monospace;font-size:.92em">Retry-After</code>. 401/403/402 langsung ditandai error. 5xx dan timeout dapat jeda (backoff). Sedangkan error 400 — biasanya salah di permintaan — tidak bikin key kamu dihukum.</p>
         </article>
 
         <article class="card-f b2 rv">
           <div class="ic"><svg aria-hidden="true"><use href="#i-zap"/></svg></div>
           <h3 class="h3">Streaming &amp; Markdown</h3>
-          <p>Jawaban mengalir real-time, lengkap dengan heading, tabel, kutipan, code block bersorot sintaks, dan tombol salin.</p>
+          <p>Jawaban mengalir real-time, lengkap dengan heading, tabel, kutipan, code block dengan sorotan sintaks, dan tombol salin sekali ketuk.</p>
         </article>
 
         <article class="card-f b2 rv">
           <div class="ic"><svg aria-hidden="true"><use href="#i-key"/></svg></div>
           <h3 class="h3">Dashboard key</h3>
-          <p>Ringkasan active/cooldown/error, jumlah request dan estimasi token per key, plus live log fallback.</p>
+          <p>Lihat status tiap key — aktif, cooldown, atau error — plus jumlah request, perkiraan token, dan log fallback yang jalan langsung.</p>
         </article>
 
         <article class="card-f b6 rv">
           <div class="ic"><svg aria-hidden="true"><use href="#i-shield"/></svg></div>
-          <h3 class="h3">Key tetap di perangkat</h3>
-          <p>Tidak ada server perantara milik kami. Key asli disimpan di <b style="color:var(--text)">EncryptedSharedPreferences</b> (AES-256-GCM, master key di Android Keystore); database hanya menyimpan versi ter-mask, dan backup cloud dimatikan.</p>
+          <h3 class="h3">Key tetap di HP kamu</h3>
+          <p>Tidak ada server perantara milik kami. Key asli cuma disimpan di <b style="color:var(--text)">EncryptedSharedPreferences</b> (AES-256-GCM, master key di Android Keystore). Database hanya menyimpan versi tersamarkan, dan backup cloud dimatikan.</p>
           <div class="badges" style="margin-top:16px">
             <span class="badge">AES-256-GCM</span><span class="badge">Android Keystore</span><span class="badge">allowBackup=false</span><span class="badge">Import/Export .json</span>
           </div>
