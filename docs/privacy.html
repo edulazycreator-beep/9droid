@@ -6,6 +6,18 @@
 <title>Kebijakan Privasi — 9droid</title>
 <meta name="description" content="Kebijakan Privasi 9droid / 9droid Privacy Policy — tersedia dalam bahasa Indonesia dan Inggris.">
 <meta name="theme-color" content="#0A0A0C">
+<script>
+(function(){
+  var d = document.documentElement, s = null;
+  try { s = localStorage.getItem('9d-theme'); } catch(e){}
+  if (s !== 'light' && s !== 'dark'){
+    s = (window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+  }
+  d.setAttribute('data-theme', s);
+  var m = document.querySelector('meta[name="theme-color"]');
+  if (m) m.setAttribute('content', s === 'light' ? '#FBFAFB' : '#0A0A0C');
+})();
+</script>
 <link rel="canonical" href="https://9droid.my.id/privacy.html">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="assets/icon.png">
@@ -15,15 +27,17 @@
 @font-face{font-family:'Space Grotesk';font-weight:500;font-display:swap;src:url('assets/fonts/SpaceGrotesk-Medium.woff2') format('woff2')}
 @font-face{font-family:'Space Grotesk';font-weight:600;font-display:swap;src:url('assets/fonts/SpaceGrotesk-SemiBold.woff2') format('woff2')}
 @font-face{font-family:'Space Grotesk';font-weight:700;font-display:swap;src:url('assets/fonts/SpaceGrotesk-Bold.woff2') format('woff2')}
-:root{--bg:#0A0A0C;--surface:#121315;--line:#222325;--text:#FAF8F9;--muted:#8C8C91;--brand:#E5383B;--cta:#EFEDEF;--cta-ink:#040404;--font:'Space Grotesk','Segoe UI',system-ui,-apple-system,sans-serif;--maxw:1120px;--gut:clamp(16px,4vw,24px)}
+:root{color-scheme:dark;--bg:#0A0A0C;--surface:#121315;--line:#222325;--text:#FAF8F9;--muted:#8C8C91;--brand:#E5383B;--cta:#EFEDEF;--cta-ink:#040404;--body-text:#D6D4D6;--code-bg:rgba(255,255,255,.06);--nav-bg:rgba(10,10,12,.72);--hover:rgba(255,255,255,.05);--font:'Space Grotesk','Segoe UI',system-ui,-apple-system,sans-serif;--maxw:1120px;--gut:clamp(16px,4vw,24px)}
+html[data-theme="light"]{color-scheme:light;--bg:#FBFAFB;--surface:#FFFFFF;--line:#E3E0E3;--text:#16151A;--muted:#5A5860;--brand:#C4172B;--cta:#16151A;--cta-ink:#FFFFFF;--body-text:#33313A;--code-bg:rgba(22,21,26,.05);--nav-bg:rgba(251,250,251,.82);--hover:rgba(22,21,26,.05)}
 *{box-sizing:border-box}
 html{overflow-x:clip;scroll-behavior:smooth}
 body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);line-height:1.7;-webkit-font-smoothing:antialiased}
 a{color:var(--brand);text-decoration:none}
 a:hover{text-decoration:underline}
 .wrap{max-width:var(--maxw);margin:0 auto;padding:0 var(--gut)}
-header.nav{position:sticky;top:0;z-index:10;backdrop-filter:blur(12px);background:rgba(10,10,12,.72);border-bottom:1px solid var(--line)}
+header.nav{position:sticky;top:0;z-index:10;backdrop-filter:blur(12px);background:var(--nav-bg);border-bottom:1px solid var(--line)}
 .nav .wrap{display:flex;align-items:center;justify-content:space-between;height:64px;gap:12px}
+.nav-right{display:flex;align-items:center;gap:8px;flex:none}
 .brand{display:flex;align-items:center;gap:10px;color:var(--text);font-weight:600;letter-spacing:-.02em}
 .brand img{width:26px;height:26px;border-radius:7px}
 .lang{display:flex;gap:4px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:3px}
@@ -34,13 +48,13 @@ main{padding:clamp(40px,7vw,72px) 0 96px}
 h1{font-size:clamp(32px,5vw,52px);line-height:1.08;letter-spacing:-.03em;font-weight:600;margin:0 0 16px}
 h2{font-size:clamp(20px,2.6vw,26px);letter-spacing:-.02em;font-weight:600;margin:44px 0 12px}
 h3{font-size:17px;font-weight:600;margin:24px 0 6px}
-p,li{color:#D6D4D6;font-size:16px}
+p,li{color:var(--body-text);font-size:16px}
 .lead{color:var(--muted);font-size:clamp(17px,2.2vw,19px);margin:0 0 8px}
 .meta{color:var(--muted);font-size:14px;margin:0 0 32px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:clamp(20px,3vw,28px);margin:24px 0}
 ul{padding-left:20px}
 li{margin:6px 0}
-code{background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:14px}
+code{background:var(--code-bg);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:14px}
 table{width:100%;border-collapse:collapse;margin:16px 0;font-size:15px}
 th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--muted);font-weight:600;font-size:13px;letter-spacing:.04em;text-transform:uppercase}
@@ -48,6 +62,13 @@ th{color:var(--muted);font-weight:600;font-size:13px;letter-spacing:.04em;text-t
 footer{border-top:1px solid var(--line);padding:28px 0;color:var(--muted);font-size:14px}
 footer .wrap{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center}
 [hidden]{display:none!important}
+.tbtn{width:36px;height:36px;flex:none;display:grid;place-items:center;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--muted);cursor:pointer;transition:color .18s,background .18s}
+.tbtn:hover{color:var(--text);background:var(--hover)}
+.tbtn svg{width:17px;height:17px}
+.tbtn .i-sun{display:none}
+html[data-theme="light"] .tbtn .i-sun{display:block}
+html[data-theme="light"] .tbtn .i-moon{display:none}
+@media(max-width:400px){.lang button{font-size:12px;padding:5px 10px}.brand span{display:none}}
 .tbl{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:14px;margin:18px 0}
 .tbl table{margin:0;min-width:560px}
 .tbl th,.tbl td{border-bottom:1px solid var(--line)}
@@ -69,9 +90,15 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;
 <body>
 <header class="nav"><div class="wrap">
 <a class="brand" href="/"><img src="assets/icon.png" alt="9droid"><span>9droid</span></a>
+<div class="nav-right">
 <div class="lang" role="group" aria-label="Pilih bahasa / Choose language">
 <button id="btn-id" type="button" aria-pressed="true" onclick="setLang('id')">Indonesia</button>
 <button id="btn-en" type="button" aria-pressed="false" onclick="setLang('en')">English</button>
+</div>
+<button class="tbtn" id="theme-btn" type="button" aria-label="Ganti ke mode terang" aria-pressed="false" title="Mode terang / gelap">
+<svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9"/></svg>
+<svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+</button>
 </div>
 </div></header>
 
@@ -253,6 +280,42 @@ function setLang(l){
   if(!l){ try { l = localStorage.getItem('9d-lang'); } catch(e){} }
   if(!l){ l = (navigator.language || 'id').toLowerCase().indexOf('id') === 0 ? 'id' : 'en'; }
   setLang(l === 'en' ? 'en' : 'id');
+})();
+
+// ===== mode terang / gelap =====
+(function(){
+  var root = document.documentElement;
+  var tbtn = document.getElementById('theme-btn');
+  var meta = document.querySelector('meta[name="theme-color"]');
+  function syncTheme(){
+    var light = root.getAttribute('data-theme') === 'light';
+    if (tbtn){
+      tbtn.setAttribute('aria-pressed', light ? 'true' : 'false');
+      tbtn.setAttribute('aria-label', light ? 'Ganti ke mode gelap' : 'Ganti ke mode terang');
+    }
+    if (meta) meta.setAttribute('content', light ? '#FBFAFB' : '#0A0A0C');
+  }
+  syncTheme();
+  if (tbtn){
+    tbtn.addEventListener('click', function(){
+      var next = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+      root.setAttribute('data-theme', next);
+      try { localStorage.setItem('9d-theme', next); } catch(e){}
+      syncTheme();
+    });
+  }
+  if (window.matchMedia){
+    var mq = matchMedia('(prefers-color-scheme: light)');
+    var onScheme = function(e){
+      var saved = null;
+      try { saved = localStorage.getItem('9d-theme'); } catch(err){}
+      if (saved === 'light' || saved === 'dark') return;
+      root.setAttribute('data-theme', e.matches ? 'light' : 'dark');
+      syncTheme();
+    };
+    if (mq.addEventListener) mq.addEventListener('change', onScheme);
+    else if (mq.addListener) mq.addListener(onScheme);
+  }
 })();
 </script>
 </body>
