@@ -106,153 +106,200 @@ html[data-theme="light"] .tbtn .i-moon{display:none}
 <section id="id">
 <p class="eyebrow">Kebijakan Privasi</p>
 <h1>Kebijakan Privasi 9droid</h1>
-<p class="meta">Berlaku sejak: 6 Desember 2026 · Versi 1.0</p>
-<p class="lead">9droid adalah aplikasi AI agent untuk Android yang berjalan langsung di perangkat Anda. Kami merancangnya agar data Anda tetap menjadi milik Anda: tidak ada server perantara milik kami, tidak ada analitik, dan tidak ada iklan.</p>
+<p class="meta">Berlaku sejak: 13 Desember 2026 · Versi 1.1 · memperbarui versi 1.0 (6 Desember 2026)</p>
+<p class="lead">9droid adalah agen AI untuk Android yang berjalan langsung di perangkat Anda. Kami tidak memiliki akun pengguna, tidak menjalankan server yang menyimpan percakapan Anda, dan tidak memasang analitik atau iklan. Namun 9droid memang menghubungi layanan lain saat Anda memintanya — halaman ini menjelaskan apa yang keluar, ke mana, dan kapan.</p>
 
 <div class="card">
 <h2 style="margin-top:0">Ringkasan singkat</h2>
 <ul>
-<li>Kami <strong>tidak mengumpulkan</strong> data pribadi Anda ke server kami. 9droid tidak memiliki backend yang menyimpan data pengguna.</li>
-<li>Percakapan, riwayat, pengaturan, dan API key disimpan <strong>di perangkat Anda</strong>.</li>
-<li>API key disimpan terenkripsi (AES-256) di Android Keystore.</li>
-<li>Isi percakapan dikirim langsung dari perangkat Anda ke <strong>penyedia AI yang Anda pilih sendiri</strong> (mis. OpenAI, Anthropic, Google, OpenRouter) dengan API key milik Anda.</li>
-<li>Kami tidak memakai analitik, pelacak iklan, atau SDK pihak ketiga untuk profiling.</li>
-<li>Anda dapat menghapus seluruh data kapan saja dari dalam aplikasi atau dengan menghapus instalasi.</li>
+<li>Kami <strong>tidak mengumpulkan</strong> data pribadi Anda ke server kami. 9droid tidak punya backend yang menyimpan data pengguna, dan tidak ada pendaftaran akun.</li>
+<li>Percakapan, riwayat, pengaturan, proyek, dan API key tersimpan <strong>di perangkat Anda</strong>.</li>
+<li>API key dienkripsi AES-256-GCM dengan kunci di Android Keystore, dan hanya dikirim ke provider AI yang Anda tambahkan sendiri.</li>
+<li>Isi pesan keluar dari perangkat hanya saat dikirim ke <strong>provider AI pilihan Anda</strong>, ke <strong>server VPS milik Anda</strong> bila mode VPS aktif, ke <strong>server MCP</strong> yang Anda sambungkan, atau ke layanan suara/gambar yang Anda pakai.</li>
+<li>Mikrofon hanya aktif saat Anda memakai panggilan suara atau merekam sampel kloning suara.</li>
+<li>Backup ke GitHub hanya berjalan bila Anda menyalakannya sendiri (manual atau harian).</li>
+<li>Anda dapat menghapus seluruh data dengan menghapus riwayat, menghapus data aplikasi, atau mencopot pemasangan.</li>
 </ul>
 </div>
 
 <h2>1. Data yang kami proses</h2>
-<p>9droid <strong>tidak memiliki server</strong> yang menerima atau menyimpan data Anda. Seluruh pemrosesan terjadi di perangkat Anda. Berikut data yang diproses dan di mana disimpan:</p>
+<p>Seluruh pemrosesan inti terjadi di perangkat Anda. Tidak ada server 9droid yang menerima atau menyimpan data tersebut.</p>
 <div class="tbl"><table>
 <thead><tr><th>Jenis data</th><th>Disimpan di</th><th>Tujuan</th></tr></thead>
-<tbody><tr><td data-label="Jenis data">Percakapan &amp; riwayat chat</td><td data-label="Disimpan di">Perangkat (database lokal)</td><td data-label="Tujuan">Menampilkan riwayat percakapan Anda</td></tr><tr><td data-label="Jenis data">API key (OpenAI, Anthropic, dll.)</td><td data-label="Disimpan di">Perangkat, terenkripsi AES-256 di Android Keystore</td><td data-label="Tujuan">Mengakses penyedia AI atas nama Anda</td></tr><tr><td data-label="Jenis data">Pengaturan aplikasi (model, tema, preferensi)</td><td data-label="Disimpan di">Perangkat</td><td data-label="Tujuan">Menjalankan aplikasi sesuai preferensi Anda</td></tr><tr><td data-label="Jenis data">Suara (bila Anda memakai mode panggilan suara)</td><td data-label="Disimpan di">Diproses di perangkat / dikirim ke layanan pengenal suara yang Anda konfigurasi</td><td data-label="Tujuan">Mengubah ucapan menjadi teks</td></tr><tr><td data-label="Jenis data">File &amp; gambar yang Anda lampirkan</td><td data-label="Disimpan di">Perangkat; dikirim ke penyedia AI hanya saat Anda mengirim pesan</td><td data-label="Tujuan">Memberi konteks pada permintaan Anda</td></tr></tbody>
+<tbody><tr><td data-label="Jenis data">Percakapan, folder, dan riwayat chat</td><td data-label="Disimpan di">Perangkat (database lokal)</td><td data-label="Tujuan">Menampilkan riwayat, pencarian, dan memori agen</td></tr><tr><td data-label="Jenis data">API key provider (OpenAI, Anthropic, Gemini, DeepSeek, Groq, OpenRouter, custom)</td><td data-label="Disimpan di">Perangkat, terenkripsi AES-256-GCM; kunci di Android Keystore</td><td data-label="Tujuan">Memanggil provider atas nama Anda lewat router</td></tr><tr><td data-label="Jenis data">Pengaturan aplikasi (routing, agen, tema, batas biaya, izin tindakan)</td><td data-label="Disimpan di">Perangkat</td><td data-label="Tujuan">Menjalankan aplikasi sesuai preferensi Anda</td></tr><tr><td data-label="Jenis data">Proyek, file proyek, catatan lokal, memori, log aktivitas agen</td><td data-label="Disimpan di">Perangkat</td><td data-label="Tujuan">Memberi konteks dan jejak kerja agen</td></tr><tr><td data-label="Jenis data">File &amp; gambar lampiran (termasuk anotasi coret/lingkari)</td><td data-label="Disimpan di">Perangkat; dikirim ke provider AI hanya saat Anda mengirim pesan</td><td data-label="Tujuan">Memberi konteks pada permintaan Anda</td></tr><tr><td data-label="Jenis data">Rekaman mikrofon (panggilan suara, sampel kloning suara)</td><td data-label="Disimpan di">Perangkat; dikirim ke layanan suara yang Anda pilih bila fitur itu aktif</td><td data-label="Tujuan">Mengubah ucapan menjadi teks atau meniru suara Anda</td></tr><tr><td data-label="Jenis data">Model bahasa offline (±1,5 GB)</td><td data-label="Disimpan di">Penyimpanan perangkat, diunduh hanya bila Anda memintanya</td><td data-label="Tujuan">Menjawab saat tidak ada internet atau semua key gagal</td></tr></tbody>
 </table></div>
 <p class="note">Kami tidak mengumpulkan nama, email, nomor telepon, lokasi, kontak, atau pengenal iklan. Aplikasi tidak meminta login ke layanan kami.</p>
 
-<h2>2. Penyedia pihak ketiga</h2>
-<p>Saat Anda mengirim pesan, teks (dan lampiran yang Anda sertakan) dikirim langsung dari perangkat ke penyedia AI yang Anda pilih. Penyedia tersebut memproses data sesuai kebijakan privasi mereka sendiri, bukan kebijakan ini. Contoh penyedia yang dapat Anda hubungkan:</p>
+<h2>2. Apa yang keluar dari perangkat, dan ke mana</h2>
+<p>9droid bukan aplikasi yang tertutup sepenuhnya dari internet: ia justru bekerja dengan menghubungi layanan lain. Berikut daftar lengkapnya, agar Anda bisa memutuskan sendiri fitur mana yang dipakai.</p>
+<div class="tbl"><table>
+<thead><tr><th>Fitur</th><th>Yang keluar</th><th>Ke mana</th><th>Kapan</th></tr></thead>
+<tbody><tr><td data-label="Fitur">Chat dengan model cloud</td><td data-label="Yang keluar">Teks pesan, konteks percakapan, lampiran, hasil tool</td><td data-label="Ke mana">Provider AI yang Anda tambahkan (langsung dari HP, dengan key Anda)</td><td data-label="Kapan">Setiap kali Anda mengirim pesan</td></tr><tr><td data-label="Fitur">Tool web (web_search, web_fetch, http_request)</td><td data-label="Yang keluar">Kata kunci pencarian atau URL yang diminta agen</td><td data-label="Ke mana">Layanan pencarian/web atau endpoint yang Anda tentukan</td><td data-label="Kapan">Saat agen memanggil tool tersebut</td></tr><tr><td data-label="Fitur">GitHub (tool repo, Pages, backup)</td><td data-label="Yang keluar">File, commit, dan konfigurasi backup</td><td data-label="Ke mana">GitHub, memakai token Anda</td><td data-label="Kapan">Saat tool GitHub dipakai atau backup dinyalakan</td></tr><tr><td data-label="Fitur">Panggilan suara &amp; kloning suara</td><td data-label="Yang keluar">Rekaman suara</td><td data-label="Ke mana">Layanan suara yang Anda konfigurasi (mis. ElevenLabs) dan/atau provider AI</td><td data-label="Kapan">Saat Anda berbicara di layar panggilan atau merekam/mengunggah sampel</td></tr><tr><td data-label="Fitur">Gambar (generate/edit)</td><td data-label="Yang keluar">Prompt dan gambar sumber</td><td data-label="Ke mana">Provider gambar yang Anda pilih</td><td data-label="Kapan">Saat tool gambar dipanggil</td></tr><tr><td data-label="Fitur">VPS Runner</td><td data-label="Yang keluar">Perintah, isi percakapan, file kerja</td><td data-label="Ke mana">Server Linux milik Anda sendiri (bukan server kami)</td><td data-label="Kapan">Saat mode VPS aktif dan tugas dijalankan remote</td></tr><tr><td data-label="Fitur">Server MCP</td><td data-label="Yang keluar">Permintaan tool dan argumennya</td><td data-label="Ke mana">Server MCP yang Anda sambungkan (termasuk otorisasi OAuth)</td><td data-label="Kapan">Saat agen memakai tool dari server itu</td></tr><tr><td data-label="Fitur">Mode offline</td><td data-label="Yang keluar">Berkas model (~1,5 GB) diunduh</td><td data-label="Ke mana">Sumber model yang Anda pilih; inferensi tetap di HP</td><td data-label="Kapan">Saat Anda mengunduh model offline</td></tr><tr><td data-label="Fitur">Update aplikasi</td><td data-label="Yang keluar">Permintaan info rilis dan unduhan APK</td><td data-label="Ke mana">GitHub Releases</td><td data-label="Kapan">Saat memeriksa/memasang pembaruan</td></tr></tbody>
+</table></div>
+
+<h2>3. Penyedia pihak ketiga</h2>
+<p>Ketika Anda mengirim pesan, teks dan lampiran dikirim langsung dari perangkat ke provider AI yang Anda pilih. Provider tersebut memproses data menurut kebijakan privasi mereka sendiri, bukan kebijakan ini. Anda bebas memilih provider mana yang dipakai, dan provider yang tidak Anda tambahkan tidak pernah dihubungi.</p>
 <ul>
 <li>OpenAI — <a href="https://openai.com/policies/privacy-policy" rel="noopener">openai.com/policies/privacy-policy</a></li>
 <li>Anthropic — <a href="https://www.anthropic.com/legal/privacy" rel="noopener">anthropic.com/legal/privacy</a></li>
 <li>Google (Gemini) — <a href="https://policies.google.com/privacy" rel="noopener">policies.google.com/privacy</a></li>
-<li>OpenRouter — <a href="https://openrouter.ai/privacy" rel="noopener">openrouter.ai/privacy</a></li>
 <li>DeepSeek — <a href="https://chat.deepseek.com/downloads/DeepSeek%20Privacy%20Policy.html" rel="noopener">DeepSeek Privacy Policy</a></li>
 <li>Groq — <a href="https://groq.com/privacy-policy/" rel="noopener">groq.com/privacy-policy</a></li>
-<li>Hugging Face — <a href="https://huggingface.co/privacy" rel="noopener">huggingface.co/privacy</a></li>
+<li>OpenRouter — <a href="https://openrouter.ai/privacy" rel="noopener">openrouter.ai/privacy</a></li>
+<li>ElevenLabs (suara) — <a href="https://elevenlabs.io/privacy-policy" rel="noopener">elevenlabs.io/privacy-policy</a></li>
+<li>GitHub (repo, Pages, backup) — <a href="https://docs.github.com/site-policy/privacy-policies/github-privacy-statement" rel="noopener">GitHub Privacy Statement</a></li>
+<li>Endpoint OpenAI-compatible kustom — kebijakan server yang Anda masukkan sendiri (base URL, header, model ID).</li>
+<li>Server MCP — kebijakan masing-masing penyedia server yang Anda sambungkan.</li>
 </ul>
-<p>Anda bebas memilih penyedia mana yang dipakai. Jika Anda tidak mengirim pesan, tidak ada data yang keluar dari perangkat.</p>
+<p>Server VPS Runner tidak dijalankan oleh kami. Komputer tersebut milik Anda, dan data yang dikirim ke sana tunduk pada pengaturan server Anda sendiri.</p>
 
-<h2>3. Izin aplikasi</h2>
+<h2>4. VPS Runner, MCP, dan backup GitHub</h2>
 <ul>
-<li><code>INTERNET</code> — menghubungi penyedia AI yang Anda pilih.</li>
-<li><code>RECORD_AUDIO</code> — hanya saat Anda memakai mode panggilan suara; tidak merekam di latar belakang.</li>
-<li><code>POST_NOTIFICATIONS</code> — menampilkan notifikasi tugas yang berjalan.</li>
-<li><code>FOREGROUND_SERVICE</code> — menjalankan tugas panjang tanpa terhenti.</li>
-<li><code>REQUEST_INSTALL_PACKAGES</code> — memasang pembaruan aplikasi.</li>
+<li><strong>VPS Runner</strong> menghubungkan aplikasi ke komputer Linux lewat kode pasangan. Bila mode VPS aktif, tugas agen dieksekusi di server itu: perintah, isi percakapan, dan file kerja ikut terkirim. Kode pasangan dan konfigurasi server tersimpan di perangkat Anda.</li>
+<li><strong>Server MCP</strong> yang Anda sambungkan menerima permintaan tool beserta argumennya. Bila server memakai OAuth, token otorisasi disimpan di perangkat dan dipakai hanya untuk server tersebut.</li>
+<li><strong>Backup GitHub</strong> bersifat opsional dan nonaktif secara bawaan. Bila dinyalakan, konfigurasi (dan riwayat bila Anda pilih) diunggah ke repo GitHub milik Anda, manual atau harian. Anda bisa memilih menyembunyikan API key dari berkas ekspor.</li>
+<li><strong>Ekspor/impor konfigurasi</strong> menghasilkan berkas <code>.json</code> yang bisa berisi key bila opsi sembunyikan tidak dipakai. Simpan berkas itu seperti Anda menyimpan kata sandi.</li>
 </ul>
-<p>Izin hanya diminta saat fitur terkait dipakai, dan dapat Anda cabut kapan saja lewat pengaturan Android.</p>
 
-<h2>4. Keamanan</h2>
+<h2>5. Izin aplikasi</h2>
 <ul>
-<li>API key disimpan terenkripsi AES-256-GCM; kunci induk berada di Android Keystore perangkat dan tidak pernah meninggalkan perangkat.</li>
-<li>Database lokal hanya menyimpan versi API key yang disamarkan.</li>
-<li>Pencadangan cloud dinonaktifkan agar data sensitif tidak ikut tersalin.</li>
-<li>Koneksi ke penyedia AI memakai HTTPS.</li>
+<li><code>INTERNET</code> — menghubungi provider AI, GitHub, server VPS, dan server MCP yang Anda tentukan.</li>
+<li><code>ACCESS_NETWORK_STATE</code> — mengetahui apakah perangkat online, agar fallback dan mode offline bekerja wajar.</li>
+<li><code>RECORD_AUDIO</code> — hanya saat panggilan suara atau perekaman sampel kloning suara berjalan; tidak merekam di latar belakang.</li>
+<li><code>MODIFY_AUDIO_SETTINGS</code> — mengatur jalur audio saat panggilan suara.</li>
+<li><code>POST_NOTIFICATIONS</code> — memberi tahu status tugas, hasil jadwal, dan key yang bermasalah.</li>
+<li><code>FOREGROUND_SERVICE</code> (+ <code>DATA_SYNC</code>) — menjaga tugas panjang dan sinkronisasi tetap berjalan.</li>
+<li><code>REQUEST_INSTALL_PACKAGES</code> — memasang pembaruan APK yang diunduh dari rilis GitHub.</li>
+<li><code>SET_ALARM</code> — membuat alarm/timer lewat tool <code>phone_action</code> bila Anda memintanya.</li>
 </ul>
-<p>Meski demikian, tidak ada sistem yang 100% aman. Amankan perangkat Anda dengan kunci layar dan jangan bagikan API key kepada siapa pun.</p>
+<p>Izin diminta saat fitur terkait dipakai dan dapat dicabut kapan saja lewat pengaturan Android.</p>
 
-<h2>5. Retensi &amp; penghapusan data</h2>
-<p>Kami tidak menyimpan data Anda, sehingga tidak ada data di sisi kami yang perlu dihapus. Anda mengendalikan sepenuhnya data di perangkat:</p>
+<h2>6. Keamanan</h2>
 <ul>
-<li>Hapus percakapan satu per satu di dalam aplikasi.</li>
+<li>API key disimpan terenkripsi AES-256-GCM; kunci induk berada di Android Keystore dan tidak pernah meninggalkan perangkat.</li>
+<li><code>allowBackup="false"</code> — pencadangan cloud Android dimatikan, sehingga vault key tidak ikut tersalin.</li>
+<li>Koneksi ke provider dan layanan lain memakai HTTPS. Update APK diambil dari rilis GitHub resmi dan ditandatangani kunci tetap.</li>
+<li>Mode tamu dengan PIN tersedia bila perangkat dipakai bergantian.</li>
+<li>Log aktivitas agen tersimpan lokal agar Anda bisa menelusuri tindakan yang sudah dijalankan.</li>
+</ul>
+<p>Tidak ada sistem yang sepenuhnya aman. Amankan perangkat dengan kunci layar, jangan bagikan API key, dan periksa berkas ekspor sebelum menyimpannya.</p>
+
+<h2>7. Retensi &amp; penghapusan data</h2>
+<p>Kami tidak menyimpan data Anda, jadi tidak ada data di sisi kami yang perlu dihapus. Data di perangkat sepenuhnya Anda kendalikan:</p>
+<ul>
+<li>Hapus percakapan atau folder satu per satu di dalam aplikasi.</li>
 <li>Hapus semua data lewat <em>Pengaturan Android → Aplikasi → 9droid → Penyimpanan → Hapus data</em>.</li>
-<li>Menghapus instalasi aplikasi akan menghapus seluruh data lokal.</li>
+<li>Mencopot pemasangan akan menghapus seluruh data lokal, termasuk model offline dan kunci terenkripsi.</li>
+<li>Backup GitHub yang sudah diunggah berada di repo Anda sendiri; hapus dari sana bila tidak diperlukan.</li>
 </ul>
 
-<h2>6. Anak-anak</h2>
-<p>9droid tidak ditujukan untuk anak di bawah 13 tahun dan kami tidak dengan sengaja mengumpulkan data dari anak-anak.</p>
+<h2>8. Anak-anak</h2>
+<p>9droid tidak ditujukan untuk anak di bawah 13 tahun, dan kami tidak dengan sengaja mengumpulkan data dari anak-anak.</p>
 
-<h2>7. Perubahan kebijakan</h2>
-<p>Kami dapat memperbarui kebijakan ini bila ada fitur baru. Perubahan akan ditandai dengan tanggal berlaku yang baru di halaman ini.</p>
+<h2>9. Perubahan kebijakan</h2>
+<p>Kebijakan ini diperbarui ketika ada fitur baru yang mengubah aliran data — seperti versi 1.1 ini yang menambahkan rekaman mikrofon, model offline, VPS Runner, server MCP, backup GitHub, dan izin pemasangan APK. Perubahan ditandai dengan tanggal berlaku yang baru di halaman ini.</p>
 
-<h2>8. Kontak</h2>
-<p>Pertanyaan tentang privasi? Hubungi kami di <a href="mailto:hello@9droid.my.id">hello@9droid.my.id</a>.</p>
+<h2>10. Kontak</h2>
+<p>Pertanyaan tentang privasi? Hubungi <a href="mailto:hello@9droid.my.id">hello@9droid.my.id</a>, atau buka isu di <a href="https://github.com/edulazycreator-beep/9droid" rel="noopener">repo GitHub</a>.</p>
 </section>
-
 <section id="en" hidden>
 <p class="eyebrow">Privacy Policy</p>
 <h1>9droid Privacy Policy</h1>
-<p class="meta">Effective date: December 6, 2026 · Version 1.0</p>
-<p class="lead">9droid is an AI agent app for Android that runs directly on your device. We designed it so your data stays yours: there is no intermediary server of ours, no analytics, and no advertising.</p>
+<p class="meta">Effective December 13, 2026 · Version 1.1 · supersedes version 1.0 (December 6, 2026)</p>
+<p class="lead">9droid is an AI agent for Android that runs on your device. We have no user accounts, no server that stores your conversations, and no analytics or ads. But 9droid does contact other services when you ask it to — this page explains what leaves your device, where it goes, and when.</p>
 
 <div class="card">
 <h2 style="margin-top:0">At a glance</h2>
 <ul>
-<li>We <strong>do not collect</strong> your personal data on our servers. 9droid has no backend that stores user data.</li>
-<li>Conversations, history, settings, and API keys are stored <strong>on your device</strong>.</li>
-<li>API keys are stored encrypted (AES-256) in the Android Keystore.</li>
-<li>Message content is sent directly from your device to the <strong>AI provider you choose</strong> (e.g. OpenAI, Anthropic, Google, OpenRouter) using your own API key.</li>
-<li>We use no analytics, ad trackers, or third-party SDKs for profiling.</li>
-<li>You can delete all data at any time in the app or by uninstalling it.</li>
+<li>We <strong>do not collect</strong> personal data on our servers. 9droid has no backend that stores user data and no sign-up.</li>
+<li>Chats, history, settings, projects, and API keys stay <strong>on your device</strong>.</li>
+<li>API keys are encrypted with AES-256-GCM using a key held in the Android Keystore, and are sent only to the AI providers you add yourself.</li>
+<li>Message content leaves the device only when you send it to <strong>your chosen AI provider</strong>, to <strong>your own VPS</strong> when VPS mode is on, to an <strong>MCP server</strong> you connect, or to a speech/image service you enable.</li>
+<li>The microphone is used only during voice calls or when you record a voice-cloning sample.</li>
+<li>GitHub backup runs only if you turn it on (manual or daily).</li>
+<li>You can delete everything by clearing chats, clearing app data, or uninstalling.</li>
 </ul>
 </div>
 
 <h2>1. Data we process</h2>
-<p>9droid has <strong>no server</strong> that receives or stores your data. All processing happens on your device. Here is what is processed and where it lives:</p>
+<p>All core processing happens on your device. No 9droid server receives or stores it.</p>
 <div class="tbl"><table>
 <thead><tr><th>Data type</th><th>Stored in</th><th>Purpose</th></tr></thead>
-<tbody><tr><td data-label="Data type">Conversations &amp; chat history</td><td data-label="Stored in">Device (local database)</td><td data-label="Purpose">Showing your conversation history</td></tr><tr><td data-label="Data type">API keys (OpenAI, Anthropic, etc.)</td><td data-label="Stored in">Device, AES-256 encrypted in Android Keystore</td><td data-label="Purpose">Accessing AI providers on your behalf</td></tr><tr><td data-label="Data type">App settings (model, theme, preferences)</td><td data-label="Stored in">Device</td><td data-label="Purpose">Running the app the way you prefer</td></tr><tr><td data-label="Data type">Voice (if you use voice call mode)</td><td data-label="Stored in">Processed on device / sent to the speech service you configured</td><td data-label="Purpose">Converting speech to text</td></tr><tr><td data-label="Data type">Files &amp; images you attach</td><td data-label="Stored in">Device; sent to the AI provider only when you send a message</td><td data-label="Purpose">Providing context for your request</td></tr></tbody>
+<tbody><tr><td data-label="Data type">Chats, folders, and history</td><td data-label="Stored in">Device (local database)</td><td data-label="Purpose">Showing history, search, and agent memory</td></tr><tr><td data-label="Data type">Provider API keys (OpenAI, Anthropic, Gemini, DeepSeek, Groq, OpenRouter, custom)</td><td data-label="Stored in">Device, AES-256-GCM encrypted; key in Android Keystore</td><td data-label="Purpose">Calling providers through the router on your behalf</td></tr><tr><td data-label="Data type">App settings (routing, agents, theme, cost limits, action permissions)</td><td data-label="Stored in">Device</td><td data-label="Purpose">Running the app the way you prefer</td></tr><tr><td data-label="Data type">Projects, project files, local notes, memory, agent activity log</td><td data-label="Stored in">Device</td><td data-label="Purpose">Giving agents context and a work trail</td></tr><tr><td data-label="Data type">Attached files and images (including scribble/circle annotations)</td><td data-label="Stored in">Device; sent to the AI provider only when you send a message</td><td data-label="Purpose">Providing context for your request</td></tr><tr><td data-label="Data type">Microphone recordings (voice call, voice-cloning samples)</td><td data-label="Stored in">Device; sent to the speech service you choose when that feature is on</td><td data-label="Purpose">Converting speech to text or cloning your voice</td></tr><tr><td data-label="Data type">Offline language model (~1.5 GB)</td><td data-label="Stored in">Device storage, downloaded only when you request it</td><td data-label="Purpose">Answering when there is no internet or every key fails</td></tr></tbody>
 </table></div>
 <p class="note">We do not collect your name, email, phone number, location, contacts, or advertising ID. The app does not require signing in to any service of ours.</p>
 
-<h2>2. Third-party providers</h2>
-<p>When you send a message, the text (and any attachments you include) is sent directly from your device to the AI provider you selected. Those providers process data under their own privacy policies, not this one. Examples of providers you can connect:</p>
+<h2>2. What leaves the device, and where it goes</h2>
+<p>9droid is not fully offline: it works by contacting other services. Here is the complete list, so you can decide which features to use.</p>
+<div class="tbl"><table>
+<thead><tr><th>Feature</th><th>What leaves</th><th>Where it goes</th><th>When</th></tr></thead>
+<tbody><tr><td data-label="Feature">Chat with cloud models</td><td data-label="What leaves">Message text, conversation context, attachments, tool results</td><td data-label="Where it goes">The AI providers you added (directly from the phone, with your keys)</td><td data-label="When">Every time you send a message</td></tr><tr><td data-label="Feature">Web tools (web_search, web_fetch, http_request)</td><td data-label="What leaves">Search terms or URLs the agent requests</td><td data-label="Where it goes">Search/web services or endpoints you configure</td><td data-label="When">When the agent calls that tool</td></tr><tr><td data-label="Feature">GitHub (repo tools, Pages, backup)</td><td data-label="What leaves">Files, commits, backup configuration</td><td data-label="Where it goes">GitHub, using your token</td><td data-label="When">When a GitHub tool runs or backup is enabled</td></tr><tr><td data-label="Feature">Voice calls &amp; voice cloning</td><td data-label="What leaves">Audio recordings</td><td data-label="Where it goes">The speech service you configured (e.g. ElevenLabs) and/or the AI provider</td><td data-label="When">When you speak on the call screen or record/upload a sample</td></tr><tr><td data-label="Feature">Images (generate/edit)</td><td data-label="What leaves">Prompts and source images</td><td data-label="Where it goes">The image provider you choose</td><td data-label="When">When an image tool is called</td></tr><tr><td data-label="Feature">VPS Runner</td><td data-label="What leaves">Commands, conversation content, work files</td><td data-label="Where it goes">Your own Linux server (not ours)</td><td data-label="When">When VPS mode is on and a task runs remotely</td></tr><tr><td data-label="Feature">MCP servers</td><td data-label="What leaves">Tool requests and their arguments</td><td data-label="Where it goes">The MCP server you connect (including OAuth authorization)</td><td data-label="When">When the agent uses a tool from that server</td></tr><tr><td data-label="Feature">Offline mode</td><td data-label="What leaves">The model file (~1.5 GB) is downloaded</td><td data-label="Where it goes">The model source you choose; inference stays on the phone</td><td data-label="When">When you download the offline model</td></tr><tr><td data-label="Feature">App updates</td><td data-label="What leaves">Release info request and APK download</td><td data-label="Where it goes">GitHub Releases</td><td data-label="When">When checking for or installing an update</td></tr></tbody>
+</table></div>
+
+<h2>3. Third-party providers</h2>
+<p>When you send a message, the text and attachments go directly from your device to the AI provider you selected. Those providers process data under their own privacy policies, not this one. You choose which providers to add; providers you have not added are never contacted.</p>
 <ul>
 <li>OpenAI — <a href="https://openai.com/policies/privacy-policy" rel="noopener">openai.com/policies/privacy-policy</a></li>
 <li>Anthropic — <a href="https://www.anthropic.com/legal/privacy" rel="noopener">anthropic.com/legal/privacy</a></li>
 <li>Google (Gemini) — <a href="https://policies.google.com/privacy" rel="noopener">policies.google.com/privacy</a></li>
-<li>OpenRouter — <a href="https://openrouter.ai/privacy" rel="noopener">openrouter.ai/privacy</a></li>
 <li>DeepSeek — <a href="https://chat.deepseek.com/downloads/DeepSeek%20Privacy%20Policy.html" rel="noopener">DeepSeek Privacy Policy</a></li>
 <li>Groq — <a href="https://groq.com/privacy-policy/" rel="noopener">groq.com/privacy-policy</a></li>
-<li>Hugging Face — <a href="https://huggingface.co/privacy" rel="noopener">huggingface.co/privacy</a></li>
+<li>OpenRouter — <a href="https://openrouter.ai/privacy" rel="noopener">openrouter.ai/privacy</a></li>
+<li>ElevenLabs (speech) — <a href="https://elevenlabs.io/privacy-policy" rel="noopener">elevenlabs.io/privacy-policy</a></li>
+<li>GitHub (repos, Pages, backup) — <a href="https://docs.github.com/site-policy/privacy-policies/github-privacy-statement" rel="noopener">GitHub Privacy Statement</a></li>
+<li>Custom OpenAI-compatible endpoints — the policy of the server you entered (base URL, headers, model ID).</li>
+<li>MCP servers — the policy of each server provider you connect.</li>
 </ul>
-<p>You are free to choose which provider to use. If you never send a message, no data leaves your device.</p>
+<p>The VPS Runner server is not operated by us. That machine is yours, and data sent to it is governed by your own server setup.</p>
 
-<h2>3. App permissions</h2>
+<h2>4. VPS Runner, MCP, and GitHub backup</h2>
 <ul>
-<li><code>INTERNET</code> — to reach the AI providers you choose.</li>
-<li><code>RECORD_AUDIO</code> — only while you use voice call mode; never recorded in the background.</li>
-<li><code>POST_NOTIFICATIONS</code> — to show notifications for running tasks.</li>
-<li><code>FOREGROUND_SERVICE</code> — to keep long-running tasks alive.</li>
-<li><code>REQUEST_INSTALL_PACKAGES</code> — to install app updates.</li>
+<li><strong>VPS Runner</strong> pairs the app with a Linux computer using a code. With VPS mode on, agent tasks execute on that server: commands, conversation content, and work files are sent there. The pairing code and server configuration stay on your device.</li>
+<li><strong>MCP servers</strong> you connect receive tool requests and their arguments. If a server uses OAuth, the authorization token is stored on the device and used only for that server.</li>
+<li><strong>GitHub backup</strong> is optional and off by default. When enabled, configuration (and history, if you choose) is uploaded to your own GitHub repository, manually or daily. You can hide API keys from exported files.</li>
+<li><strong>Config export/import</strong> produces a <code>.json</code> file that may contain keys unless you hide them. Treat that file like a password.</li>
 </ul>
-<p>Permissions are requested only when the related feature is used, and you can revoke them at any time in Android settings.</p>
 
-<h2>4. Security</h2>
+<h2>5. App permissions</h2>
 <ul>
-<li>API keys are encrypted with AES-256-GCM; the master key lives in the device's Android Keystore and never leaves the device.</li>
-<li>The local database stores only masked versions of API keys.</li>
-<li>Cloud backup is disabled so sensitive data is not copied off-device.</li>
-<li>Connections to AI providers use HTTPS.</li>
+<li><code>INTERNET</code> — contacting AI providers, GitHub, your VPS, and MCP servers you configure.</li>
+<li><code>ACCESS_NETWORK_STATE</code> — knowing whether the device is online so fallback and offline mode behave sensibly.</li>
+<li><code>RECORD_AUDIO</code> — only during voice calls or voice-cloning samples; no background recording.</li>
+<li><code>MODIFY_AUDIO_SETTINGS</code> — routing audio during voice calls.</li>
+<li><code>POST_NOTIFICATIONS</code> — task status, scheduled results, and key health alerts.</li>
+<li><code>FOREGROUND_SERVICE</code> (+ <code>DATA_SYNC</code>) — keeping long tasks and sync running.</li>
+<li><code>REQUEST_INSTALL_PACKAGES</code> — installing APK updates downloaded from GitHub releases.</li>
+<li><code>SET_ALARM</code> — creating alarms/timers through the <code>phone_action</code> tool when you ask.</li>
 </ul>
-<p>That said, no system is 100% secure. Protect your device with a screen lock and never share your API keys.</p>
+<p>Permissions are requested when the related feature is used and can be revoked at any time in Android settings.</p>
 
-<h2>5. Data retention &amp; deletion</h2>
-<p>We do not store your data, so there is nothing on our side to delete. You fully control the data on your device:</p>
+<h2>6. Security</h2>
 <ul>
-<li>Delete conversations one by one inside the app.</li>
-<li>Delete all data via <em>Android Settings → Apps → 9droid → Storage → Clear data</em>.</li>
-<li>Uninstalling the app removes all local data.</li>
+<li>API keys are encrypted with AES-256-GCM; the master key lives in the Android Keystore and never leaves the device.</li>
+<li><code>allowBackup="false"</code> — Android cloud backup is disabled, so the key vault is not copied off-device.</li>
+<li>Connections to providers and other services use HTTPS. APK updates come from official GitHub releases and are signed with a fixed key.</li>
+<li>A PIN-protected guest mode is available when the device is shared.</li>
+<li>The agent activity log is stored locally so you can review what was executed.</li>
+</ul>
+<p>No system is perfectly secure. Lock your device, keep API keys private, and review exported files before storing them.</p>
+
+<h2>7. Data retention &amp; deletion</h2>
+<p>We store none of your data, so there is nothing on our side to delete. Data on the device is fully under your control:</p>
+<ul>
+<li>Delete chats or folders individually inside the app.</li>
+<li>Clear everything via <em>Android Settings → Apps → 9droid → Storage → Clear data</em>.</li>
+<li>Uninstalling removes all local data, including offline models and encrypted keys.</li>
+<li>Any GitHub backup you uploaded lives in your own repository; delete it there when no longer needed.</li>
 </ul>
 
-<h2>6. Children</h2>
+<h2>8. Children</h2>
 <p>9droid is not intended for children under 13, and we do not knowingly collect data from children.</p>
 
-<h2>7. Changes to this policy</h2>
-<p>We may update this policy when features change. Changes will be marked with a new effective date on this page.</p>
+<h2>9. Changes to this policy</h2>
+<p>This policy is updated when new features change data flows — version 1.1 adds microphone recordings, offline models, VPS Runner, MCP servers, GitHub backup, and the APK install permission. Changes are marked with a new effective date on this page.</p>
 
-<h2>8. Contact</h2>
-<p>Questions about privacy? Contact us at <a href="mailto:hello@9droid.my.id">hello@9droid.my.id</a>.</p>
+<h2>10. Contact</h2>
+<p>Questions about privacy? Contact <a href="mailto:hello@9droid.my.id">hello@9droid.my.id</a> or open an issue on <a href="https://github.com/edulazycreator-beep/9droid" rel="noopener">GitHub</a>.</p>
 </section>
 </main>
 

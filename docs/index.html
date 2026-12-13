@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>9droid — AI Agent + Multi-API Key Router untuk Android</title>
-<meta name="description" content="9droid bikin HP Android kamu jadi tempat agen AI bekerja. Tool-calling jalan di HP, router multi-key merapikan banyak API key — satu key kena limit, obrolan tetap jalan. Gratis dan open source.">
+<title>9droid — Agen AI + Router Multi-API-Key untuk Android</title>
+<meta name="description" content="9droid menyatukan agen AI dengan tool-calling dan router 7 provider multi-API-key di HP Android. 30 tool, delegasi antar agen, server MCP, VPS Runner, dan mode offline. Key disimpan terenkripsi di perangkat, tanpa daftar akun.">
 <meta name="theme-color" content="#0A0A0C">
 <script>
 (function(){
@@ -21,8 +21,8 @@
 <link rel="canonical" href="https://9droid.my.id/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="9droid">
-<meta property="og:title" content="9droid — AI Agent + Multi-API Key Router">
-<meta property="og:description" content="Agen AI dengan tool-calling langsung di HP kamu, plus router yang merapikan banyak API key: bagi beban, jeda otomatis, pindah key kalau perlu.">
+<meta property="og:title" content="9droid — Agen AI + Router Multi-API-Key">
+<meta property="og:description" content="Agen AI dengan tool-calling langsung di HP kamu, plus router yang menjaga banyak API key tetap jalan: bagi beban, jeda otomatis, pindah key saat perlu.">
 <meta property="og:url" content="https://9droid.my.id/">
 <meta property="og:image" content="https://9droid.my.id/assets/icon.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -63,7 +63,7 @@ html[data-theme="light"]{
   --cta:#16151A; --cta-ink:#FFFFFF;
   --nav-bg:rgba(251,250,251,.82); --card-bg:rgba(255,255,255,.80);
   --line-soft:rgba(22,21,26,.09); --dim:rgba(196,23,43,.16);
-  --hover:rgba(22,21,26,.05); --hero-em:#95929A;
+  --hover:rgba(22,21,26,.05); --hero-em:#8A8790;
   --dot-ring:rgba(196,23,43,.14); --badge-line:rgba(196,23,43,.34);
   --shadow-phone:0 34px 70px -34px rgba(22,21,26,.30);
   --glow-a:rgba(200,48,58,.11); --glow-b:rgba(200,48,58,.04);
@@ -270,6 +270,21 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
 .rv{opacity:0;transform:translateY(14px);transition:opacity .6s cubic-bezier(.2,.7,.2,1),transform .6s cubic-bezier(.2,.7,.2,1)}
 .rv.in{opacity:1;transform:none}
 
+/* ============ AGEN & TOOL ============ */
+.agrid{display:grid;gap:12px;margin-top:36px;grid-template-columns:1fr}
+.ag{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:16px 18px;
+  display:flex;flex-direction:column;gap:5px;transition:border-color .2s}
+.ag:hover{border-color:var(--faint)}
+.ag b{font-size:15px;font-weight:600;letter-spacing:-.01em}
+.ag span{font-size:13.5px;color:var(--muted);line-height:1.55}
+.toolbox{margin-top:26px;border:1px solid var(--line);border-radius:var(--r-card);background:var(--card-bg);padding:24px}
+.tb-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px;justify-content:space-between}
+.tb-head .h3{margin:0}
+.tchips{display:flex;flex-wrap:wrap;gap:7px;margin-top:18px}
+.tchip{font:500 12.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);
+  border:1px solid var(--line);background:var(--elevated);border-radius:var(--r-pill);padding:6px 10px}
+.tb-note{margin:18px 0 0;font-size:13.5px;color:var(--muted);line-height:1.65}
+
 /* ============ BREAKPOINT 768 ============ */
 @media (min-width:768px){
   .links{display:flex}
@@ -278,6 +293,7 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
   .b2{grid-column:span 2}.b3{grid-column:span 3}.b4{grid-column:span 4}.b6{grid-column:span 6}
   .metrics{grid-template-columns:repeat(4,1fr)}
   .steps-grid{grid-template-columns:repeat(2,1fr)}
+  .agrid{grid-template-columns:repeat(2,1fr)}
   .sec-split{grid-template-columns:1.05fr .95fr;gap:44px}
   .split-end{display:flex;align-items:center;gap:44px}
   .split-end>*{flex:1}
@@ -286,6 +302,7 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
 @media (min-width:1120px){
   body{font-size:17px}
   .steps-grid{grid-template-columns:repeat(4,1fr)}
+  .agrid{grid-template-columns:repeat(3,1fr)}
   .phone{width:352px}
 }
 @media (prefers-reduced-motion:reduce){
@@ -312,6 +329,12 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
 <symbol id="i-gh" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.73.5.9 5.33.9 11.6c0 4.9 3.17 9.05 7.57 10.52.55.1.75-.24.75-.53v-1.9c-3.08.67-3.73-1.3-3.73-1.3-.5-1.28-1.23-1.62-1.23-1.62-1-.69.08-.67.08-.67 1.1.08 1.68 1.14 1.68 1.14.99 1.7 2.6 1.21 3.23.93.1-.72.39-1.21.7-1.49-2.46-.28-5.05-1.23-5.05-5.48 0-1.21.43-2.2 1.14-2.98-.11-.28-.5-1.41.11-2.94 0 0 .93-.3 3.05 1.14a10.5 10.5 0 0 1 5.56 0c2.12-1.44 3.05-1.14 3.05-1.14.61 1.53.22 2.66.11 2.94.71.78 1.14 1.77 1.14 2.98 0 4.26-2.6 5.19-5.07 5.47.4.35.76 1.03.76 2.08v3.08c0 .3.2.64.76.53 4.4-1.47 7.56-5.62 7.56-10.52C23.1 5.33 18.27.5 12 .5z"/></symbol>
 <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9"/></symbol>
 <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+<symbol id="i-cpu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/></symbol>
+<symbol id="i-db" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol>
+<symbol id="i-server" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/></symbol>
+<symbol id="i-wrench" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></symbol>
 </defs></svg>
 
 <header class="nav">
@@ -322,6 +345,7 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
     </a>
     <nav class="links" aria-label="Navigasi utama">
       <a href="#fitur">Fitur</a>
+      <a href="#agen-tool">Agen &amp; Tool</a>
       <a href="#cara-kerja">Cara kerja</a>
       <a href="#keamanan">Keamanan</a>
       <a href="#faq">FAQ</a>
@@ -337,50 +361,51 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
 </header>
 
 <main id="main">
-
   <!-- HERO -->
   <section class="hero" id="top">
     <div class="wrap">
-      <p class="chip"><span class="dot" aria-hidden="true"></span>Versi 1.0.108 — baru rilis</p>
-      <h1 class="h1">Agen AI-nya ada di HP kamu. <em>Bukan di server orang lain.</em></h1>
-      <p class="lead">9droid menjalankan agen dengan tool-calling langsung di Android. Di belakangnya ada router multi-key yang mengurus semua API key kamu: satu key kena limit, obrolan tetap jalan. Sesederhana itu.</p>
+      <p class="chip"><span class="dot" aria-hidden="true"></span>Versi 1.0.128 · 9 Desember 2026 · 44,98 MB</p>
+      <h1 class="h1">Agen AI yang benar-benar bisa bekerja. <em>Di HP kamu sendiri.</em></h1>
+      <p class="lead">9droid menyatukan agen tool-calling dengan router multi-API-key: 7 provider, 30 tool bawaan, dan delegasi antar agen. Key tetap di HP, percakapan berjalan langsung ke provider pilihanmu.</p>
       <div class="cta-row">
-        <a class="btn btn-primary btn-lg" href="https://github.com/edulazycreator-beep/9droid/releases/latest/download/9droid.apk">
-          <svg aria-hidden="true"><use href="#i-download"/></svg>Unduh APK · 43 MB
+        <a class="btn btn-primary btn-lg" href="https://github.com/edulazycreator-beep/9droid/releases/latest">
+          <svg aria-hidden="true"><use href="#i-download"/></svg>Unduh APK · 45 MB
         </a>
         <a class="btn btn-ghost btn-lg" href="https://github.com/edulazycreator-beep/9droid">
           <svg aria-hidden="true"><use href="#i-gh"/></svg>Lihat kode sumber
         </a>
       </div>
-      <p class="note">Android 8.0 ke atas · gratis · open source · tanpa daftar akun</p>
+      <p class="note">Android 8.0 ke atas · tanpa daftar akun · kode terbuka di GitHub · update menimpa versi lama</p>
 
       <div class="stage">
-        <div class="phone" role="img" aria-label="Pratinjau aplikasi 9droid: percakapan dengan agent yang menampilkan langkah tool execution dan badge provider, key, serta token">
+        <div class="phone" role="img" aria-label="Pratinjau aplikasi 9droid: Asisten mendelegasikan tugas ke agen Web Builder, empat langkah tool execution berjalan, lalu balasan dengan badge provider, key, model, dan token">
           <div class="screen">
             <div class="sbar"><span>09:41</span><span>9droid</span></div>
             <div class="shead">
               <svg width="18" height="18" aria-hidden="true" style="color:var(--brand)"><use href="#i-bot"/></svg>
-              <b>Agent</b>
-              <span class="tag">Auto</span>
+              <b>Asisten</b>
+              <span class="tag">Izin: tanya dulu</span>
             </div>
             <div class="body">
-              <div class="msg me">Cek suhu Jakarta sekarang, lalu hitung selisihnya dengan kemarin.</div>
+              <div class="msg me">Bikin situs profil untuk kedai kopi saya, lalu publikasikan.</div>
               <div class="card">
                 <div class="card-h">
-                  <svg aria-hidden="true"><use href="#i-zap"/></svg>
-                  Tool execution
-                  <span class="sp">2 langkah</span>
+                  <svg aria-hidden="true"><use href="#i-network"/></svg>
+                  Delegasi agen
+                  <span class="sp">Asisten → Web Builder</span>
                 </div>
                 <div class="steps">
-                  <div class="step ok"><i><svg aria-hidden="true"><use href="#i-check"/></svg></i>web_fetch · open-meteo.com</div>
-                  <div class="step ok"><i><svg aria-hidden="true"><use href="#i-check"/></svg></i>calculator · 31,4 − 30,1</div>
+                  <div class="step ok"><i><svg aria-hidden="true"><use href="#i-check"/></svg></i>delegate_to_agent · Web Builder</div>
+                  <div class="step ok"><i><svg aria-hidden="true"><use href="#i-check"/></svg></i>github_write_files · 3 file</div>
+                  <div class="step ok"><i><svg aria-hidden="true"><use href="#i-check"/></svg></i>github_pages · aktif</div>
                 </div>
               </div>
-              <div class="msg ai">Suhu Jakarta sekarang <b style="color:var(--text)">31,4 °C</b> — naik 1,3 °C dibanding kemarin (30,1 °C).</div>
+              <div class="msg ai">Situsnya sudah tayang. Tiga halaman, aset lokal, tanpa CDN — tinggal kirim linknya ke pelanggan.</div>
               <div class="badges">
-                <span class="badge hot">gemini</span>
+                <span class="badge hot">OpenRouter</span>
                 <span class="badge">key #2</span>
-                <span class="badge">2.184 tok</span>
+                <span class="badge">model · claude</span>
+                <span class="badge">8.940 token</span>
               </div>
             </div>
           </div>
@@ -389,86 +414,174 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
     </div>
   </section>
 
-  <!-- PROVIDER -->
-  <div class="strip">
+  <div class="strip" aria-label="Provider yang didukung">
     <div class="wrap strip-in">
-      <p class="label">Nyambung ke provider yang sudah kamu pakai</p>
+      <p class="label">Tujuh provider, satu router</p>
       <span class="pv">OpenAI</span>
       <span class="pv">Anthropic</span>
       <span class="pv">Google Gemini</span>
       <span class="pv">DeepSeek</span>
       <span class="pv">Groq</span>
       <span class="pv">OpenRouter</span>
-      <span class="pv">OpenAI-compatible</span>
+      <span class="pv">Custom OpenAI-compatible</span>
     </div>
   </div>
 
-  <!-- FITUR -->
+  <!-- FITUR: DUA MESIN -->
   <section id="fitur">
     <div class="wrap">
       <div class="sec-head rv">
         <p class="label">Fitur</p>
-        <h2 class="h2">Dua mesin dalam satu aplikasi: agen dan router.</h2>
-        <p>Agen yang mengerjakan tugasnya. Router yang memastikan permintaanmu tetap terkirim walau ada key yang kena batas kuota.</p>
+        <h2 class="h2">Dua mesin: agen yang bekerja, router yang menjaga.</h2>
+        <p>Agen memutuskan langkah berikutnya dan memanggil tool. Router memastikan setiap permintaan tetap sampai ke model — walaupun satu key sedang kena limit.</p>
       </div>
 
       <div class="bento">
-        <article class="card-f b4 accent rv">
-          <div class="ic"><svg aria-hidden="true"><use href="#i-network"/></svg></div>
-          <h3 class="h3">Router multi-key ala 9Router</h3>
-          <p>Kumpulkan banyak key dari satu atau beberapa provider. Tiap permintaan otomatis dikirim lewat key yang paling pas.</p>
-          <ul class="ticks">
-            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span><b>Round-Robin, Priority/Fallback, Least-Used</b> — tinggal pilih sesuai kebutuhan.</span></li>
-            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span><b>Router Group</b> lintas provider; kalau group-nya kosong, semua key aktif ikut dipakai.</span></li>
-            <li><svg aria-hidden="true"><use href="#i-check"/></svg><span><b>Test All Keys</b> lewat <code style="font-family:ui-monospace,monospace;font-size:.92em">GET /models</code> — tanpa memakan token sama sekali.</span></li>
-          </ul>
-          <div class="route" aria-hidden="true">
-            <div class="rrow"><code>key #1</code><span class="bar"><span style="width:78%"></span></span>aktif</div>
-            <div class="rrow"><code>key #2</code><span class="bar"><span style="width:52%"></span></span>aktif</div>
-            <div class="rrow"><code>key #3</code><span class="bar"><span class="s" style="width:18%"></span></span>cooldown</div>
-          </div>
-        </article>
-
-        <article class="card-f b2 rv">
+        <article class="card-f b2 accent rv">
           <div class="ic"><svg aria-hidden="true"><use href="#i-bot"/></svg></div>
-          <h3 class="h3">Agen dengan tool-calling</h3>
-          <p>Loop ReAct: model berpikir, memanggil tool, membaca hasilnya, lalu menjawab. Empat tool bawaan: <b style="color:var(--text)">http_request, web_fetch, calculator,</b> dan <b style="color:var(--text)">local_notes</b>.</p>
-          <p>Tiap langkah muncul sebagai kartu Reasoning &amp; Tool Execution yang bisa dibuka-tutup — jadi kamu tahu persis apa yang sedang dikerjakan.</p>
-        </article>
-
-        <article class="card-f b2 rv">
-          <div class="ic"><svg aria-hidden="true"><use href="#i-gauge"/></svg></div>
-          <h3 class="h3">Fallback yang masuk akal</h3>
-          <p>Key kena 429? Diparkir dulu mengikuti <code style="font-family:ui-monospace,monospace;font-size:.92em">Retry-After</code>. 401/403/402 langsung ditandai error. 5xx dan timeout dapat jeda (backoff). Sedangkan error 400 — biasanya salah di permintaan — tidak bikin key kamu dihukum.</p>
-        </article>
-
-        <article class="card-f b2 rv">
-          <div class="ic"><svg aria-hidden="true"><use href="#i-zap"/></svg></div>
-          <h3 class="h3">Streaming &amp; Markdown</h3>
-          <p>Jawaban mengalir real-time, lengkap dengan heading, tabel, kutipan, code block dengan sorotan sintaks, dan tombol salin sekali ketuk.</p>
+          <h3 class="h3">Agen</h3>
+          <p>Loop ReAct dengan tool-calling: agen membaca tugas, memilih tool, menjalankan, lalu memeriksa hasilnya sebelum menjawab. Batas iterasi dan timeout bisa kamu atur sendiri.</p>
+          <div class="badges" style="margin-top:16px">
+            <span class="badge">ReAct</span><span class="badge">Tool-calling</span><span class="badge">Delegasi</span>
+          </div>
         </article>
 
         <article class="card-f b2 rv">
           <div class="ic"><svg aria-hidden="true"><use href="#i-key"/></svg></div>
-          <h3 class="h3">Dashboard key</h3>
-          <p>Lihat status tiap key — aktif, cooldown, atau error — plus jumlah request, perkiraan token, dan log fallback yang jalan langsung.</p>
+          <h3 class="h3">Router</h3>
+          <p>Tujuh provider dalam satu daftar key. Pilih Bergantian, Prioritas + cadangan, atau Paling jarang dipakai. Router Group memungkinkan satu tugas memakai key dari beberapa provider sekaligus.</p>
+          <div class="badges" style="margin-top:16px">
+            <span class="badge">Round-Robin</span><span class="badge">Priority</span><span class="badge">Least-used</span>
+          </div>
         </article>
 
-        <article class="card-f b6 rv">
-          <div class="ic"><svg aria-hidden="true"><use href="#i-shield"/></svg></div>
-          <h3 class="h3">Key tetap di HP kamu</h3>
-          <p>Tidak ada server perantara milik kami. Key asli cuma disimpan di <b style="color:var(--text)">EncryptedSharedPreferences</b> (AES-256-GCM, master key di Android Keystore). Database hanya menyimpan versi tersamarkan, dan backup cloud dimatikan.</p>
-          <div class="badges" style="margin-top:16px">
-            <span class="badge">AES-256-GCM</span><span class="badge">Android Keystore</span><span class="badge">allowBackup=false</span><span class="badge">Import/Export .json</span>
-          </div>
+        <article class="card-f b2 rv">
+          <div class="ic"><svg aria-hidden="true"><use href="#i-gauge"/></svg></div>
+          <h3 class="h3">Fallback</h3>
+          <p>429 memarkir key sesuai <code style="font-family:ui-monospace,monospace;font-size:.92em">Retry-After</code>. 401, 403, atau kuota habis menandai key error. 5xx dan timeout dapat backoff. Error 400 tidak menghukum key — biasanya masalahnya di permintaan, bukan di key.</p>
         </article>
       </div>
 
       <div class="metrics rv">
-        <div class="metric"><b class="mono-num">7</b><span>provider siap pakai, termasuk endpoint custom</span></div>
-        <div class="metric"><b class="mono-num">3</b><span>strategi routing: round-robin, priority, least-used</span></div>
-        <div class="metric"><b class="mono-num">0</b><span>server perantara — API key-mu tidak pernah kami pegang</span></div>
-        <div class="metric"><b class="mono-num">4</b><span>tool bawaan supaya agen bisa benar-benar bekerja</span></div>
+        <div class="metric"><b class="mono-num">7</b><span>provider, termasuk endpoint OpenAI-compatible buatanmu</span></div>
+        <div class="metric"><b class="mono-num">30</b><span>tool bawaan, plus tool HTTP kustom dan server MCP</span></div>
+        <div class="metric"><b class="mono-num">9</b><span>agen siap pakai — semuanya bisa diedit atau ditambah</span></div>
+        <div class="metric"><b class="mono-num">0</b><span>server perantara milik kami yang memegang API key</span></div>
+      </div>
+
+      <div class="sec-head rv" style="margin-top:clamp(56px,8vw,88px)">
+        <p class="label">Kemampuan</p>
+        <h2 class="h2">Bukan sekadar chat. Ini ruang kerja.</h2>
+        <p>Sembilan hal yang membuat 9droid terasa seperti tim kecil di dalam satu aplikasi.</p>
+      </div>
+
+      <div class="bento">
+        <article class="card-f b2 rv">
+          <div class="ic"><svg aria-hidden="true"><use href="#i-network"/></svg></div>
+          <h3 class="h3">Router multi-key &amp; dashboard</h3>
+          <p>Status aktif, cooldown, dan error terlihat per key. Ada jumlah request, estimasi token, live log fallback, katalog harga dengan estimasi biaya, dan batas biaya per jawaban. Sweep cooldown jalan tiap 3 detik dengan timer mundur.</p>
+        </article>
+
+        <article class="card-f b2 rv">
+          <div class="ic"><svg aria-hidden="true"><use href="#i-bot"/></svg></div>
+          <h3 class="h3">Delegasi antar agen</h3>
+          <p>Asisten memecah tugas besar dan menyerahkan bagian yang independen ke agen lain — berjalan paralel. Ada mode rencana untuk tugas panjang, dan pilihan izin: tanya dulu atau otomatis.</p>
+        </article>
+
+        <article class="card-f b2 rv">
+          <div class="ic"><svg aria-hidden="true"><use href="#i-wrench"/></svg></div>
+          <h3 class="h3">30 tool &amp; MCP</h3>
+          <p>Dari web_search dan run_javascript sampai github_pages dan android_scaffold. Tambah tool HTTP buatan sendiri, atau sambungkan server MCP lewat klien MCP dengan dukungan OAuth.</p>
+        </article>
+
+        <article class="card-f b3 rv">
+          <div class="ic"><svg aria-hidden="true"><use href="#i-server"/></svg></div>
+          <h3 class="h3">VPS Runner</h3>
+          <p>Hubungkan komputer Linux milikmu dengan kode, lalu jalankan agen dalam mode VPS. Chat tetap di HP, eksekusi pindah ke mesin yang lebih kuat — lengkap dengan workspace, tugas terjadwal, dan panel status.</p>
+          <div class="badges" style="margin-top:16px">
+            <span class="badge">Streaming remote</span><span class="badge">Tugas terjadwal</span><span class="badge">Widget status</span>
+          </div>
+        </article>
+
+        <article class="card-f b3 rv">
+          <div class="ic"><svg aria-hidden="true"><use href="#i-cpu"/></svg></div>
+          <h3 class="h3">Mode offline</h3>
+          <p>Model bahasa kecil berjalan di HP lewat MediaPipe LLM Inference. Model sekitar 1,5 GB diunduh hanya saat kamu memintanya, lalu dipakai ketika tidak ada internet atau semua API key gagal.</p>
+          <div class="badges" style="margin-top:16px">
+            <span class="badge">MediaPipe LLM</span><span class="badge">Unduh sesuai permintaan</span>
+          </div>
+        </article>
+
+        <article class="card-f b2 rv">
+          <div class="ic"><svg aria-hidden="true"><use href="#i-mic"/></svg></div>
+          <h3 class="h3">Suara &amp; maskot</h3>
+          <p>Balasan dibacakan lewat ElevenLabs, termasuk kloning suaramu sendiri dari rekaman atau unggahan. Ada kamus kata pengenal suara, layar panggilan suara, dan maskot 3D dengan ekspresi yang bisa dikurangi atau dimatikan.</p>
+        </article>
+
+        <article class="card-f b2 rv">
+          <div class="ic"><svg aria-hidden="true"><use href="#i-image"/></svg></div>
+          <h3 class="h3">Gambar &amp; kanvas</h3>
+          <p>Buat dan sunting gambar, lalu tandai bagian yang perlu diubah dengan coretan atau lingkaran pada lampiran. Kanvas menampung dokumen, kode, dan halaman; playground interaktif menampilkan hasilnya langsung.</p>
+        </article>
+
+        <article class="card-f b2 rv">
+          <div class="ic"><svg aria-hidden="true"><use href="#i-db"/></svg></div>
+          <h3 class="h3">Memori, pengetahuan &amp; proyek</h3>
+          <p>Memori jangka panjang, catatan lokal, pencarian riwayat lama, dan basis pengetahuan. Proyek menyimpan file sendiri, jadi agen bisa melanjutkan pekerjaan kemarin tanpa mengulang dari nol.</p>
+        </article>
+
+        <article class="card-f b6 rv">
+          <div class="ic"><svg aria-hidden="true"><use href="#i-gauge"/></svg></div>
+          <h3 class="h3">Kontrol iterasi, biaya, dan izin</h3>
+          <p>Setiap tugas punya plafon: berapa iterasi, berapa lama, dan berapa biaya. Kartu Reasoning dan Tool Execution bisa dibuka-tutup, info rute (provider · key · model · token) tampil di tiap balasan, dan tindakan sensitif menunggu persetujuanmu bila kamu memilih “tanya dulu”.</p>
+          <div class="badges" style="margin-top:16px">
+            <span class="badge">Batas iterasi</span><span class="badge">Batas biaya</span><span class="badge">Timeout</span><span class="badge">Izin tindakan</span><span class="badge">Log aktivitas</span>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- AGEN & TOOL -->
+  <section id="agen-tool">
+    <div class="wrap">
+      <div class="sec-head rv">
+        <p class="label">Agen &amp; Tool</p>
+        <h2 class="h2">Sembilan spesialis. Tiga puluh tool.</h2>
+        <p>Asisten jadi pintu masuk. Kalau tugasnya spesifik, ia memanggil agen yang tepat — dan agen itu memakai tool yang sama, di HP yang sama.</p>
+      </div>
+
+      <div class="agrid rv">
+        <div class="ag"><b>Asisten</b><span>Pintu masuk semua tugas, memecah dan mendelegasikan.</span></div>
+        <div class="ag"><b>Android Builder</b><span>Menyusun aplikasi Kotlin + Compose sampai APK.</span></div>
+        <div class="ag"><b>Web Builder</b><span>Situs statis, lalu publikasi ke GitHub Pages.</span></div>
+        <div class="ag"><b>Image Artist</b><span>Membuat gambar dan ilustrasi dari deskripsi.</span></div>
+        <div class="ag"><b>Kit Play Store</b><span>Menyiapkan materi rilis untuk Google Play.</span></div>
+        <div class="ag"><b>Asisten Kode</b><span>Membaca, mencari, dan memperbaiki kode di repo GitHub.</span></div>
+        <div class="ag"><b>Peneliti</b><span>Riset mendalam dengan sumber yang bisa ditelusuri.</span></div>
+        <div class="ag"><b>Pencari Web</b><span>Menjawab satu pertanyaan sempit dari web.</span></div>
+        <div class="ag"><b>QA Reviewer</b><span>Meninjau hasil sebelum dipublikasikan.</span></div>
+      </div>
+      <p class="note rv" style="text-align:left">Ditambah dua agen internal — Planner dan Automation — yang bekerja di belakang layar. Semua agen bisa kamu ubah, atau buat sendiri dari nol.</p>
+
+      <div class="toolbox rv">
+        <div class="tb-head">
+          <h3 class="h3">30 tool bawaan</h3>
+          <p class="note" style="margin:0">Tinggal panggil dari percakapan — tidak perlu menulis kode.</p>
+        </div>
+        <div class="tchips">
+          <span class="tchip">web_search</span><span class="tchip">web_fetch</span><span class="tchip">http_request</span>
+          <span class="tchip">calculator</span><span class="tchip">run_javascript</span><span class="tchip">phone_action</span>
+          <span class="tchip">local_notes</span><span class="tchip">memory</span><span class="tchip">search_past_chats</span>
+          <span class="tchip">canvas</span><span class="tchip">load_skill</span><span class="tchip">todo</span>
+          <span class="tchip">ask_user</span><span class="tchip">generate_image</span><span class="tchip">edit_image</span>
+          <span class="tchip">image_transform</span><span class="tchip">elevenlabs</span><span class="tchip">search_knowledge</span>
+          <span class="tchip">delegate_to_agent</span><span class="tchip">github_read_file</span><span class="tchip">github_grep</span>
+          <span class="tchip">github_edit_file</span><span class="tchip">github_write_files</span><span class="tchip">github_create_repo</span>
+          <span class="tchip">github_pages</span><span class="tchip">github_save_image</span><span class="tchip">github_commit_diff</span>
+          <span class="tchip">github_actions_status</span><span class="tchip">android_scaffold</span><span class="tchip">android_set_icon</span>
+        </div>
+        <p class="tb-note">Bisa ditambah: tool HTTP kustom buatanmu sendiri, server MCP (klien MCP + OAuth), dan 19 skill bawaan yang dimuat otomatis sesuai tugas — mulai dari debug sampai desain Android dan web. Skill baru juga bisa kamu tulis sendiri.</p>
       </div>
     </div>
   </section>
@@ -478,14 +591,14 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
     <div class="wrap">
       <div class="sec-head rv">
         <p class="label">Cara kerja</p>
-        <h2 class="h2">Empat langkah, sekitar dua menit.</h2>
-        <p>Tidak ada akun, tidak ada langganan aplikasi. Modalnya cuma API key dari provider pilihanmu.</p>
+        <h2 class="h2">Empat langkah, tanpa pendaftaran.</h2>
+        <p>Tidak ada akun 9droid, tidak ada langganan aplikasi. Modalnya API key dari provider yang kamu pilih sendiri.</p>
       </div>
       <div class="steps-grid">
-        <article class="st rv"><p class="n">01</p><h3 class="h3">Pasang APK</h3><p>Unduh dari halaman rilis GitHub, izinkan pemasangan dari sumber tidak dikenal, lalu buka aplikasinya.</p></article>
-        <article class="st rv"><p class="n">02</p><h3 class="h3">Tempel API key</h3><p>Masukkan key OpenAI, Gemini, Groq, atau provider lain. Begitu ditempel, key langsung dienkripsi di HP.</p></article>
-        <article class="st rv"><p class="n">03</p><h3 class="h3">Atur routing</h3><p>Pilih strategi, susun Router Group, lalu jalankan Test All Keys untuk memastikan semuanya sehat.</p></article>
-        <article class="st rv"><p class="n">04</p><h3 class="h3">Beri tugas</h3><p>Ngobrol biasa, atau minta agen mengambil data dari web lalu menghitungnya untukmu.</p></article>
+        <article class="st rv"><p class="n">01</p><h3 class="h3">Pasang APK</h3><p>Unduh dari halaman rilis GitHub, izinkan pemasangan dari sumber tidak dikenal, lalu buka aplikasinya. Versi baru menimpa yang lama — tidak perlu hapus data.</p></article>
+        <article class="st rv"><p class="n">02</p><h3 class="h3">Tempel API key</h3><p>Tambahkan key OpenAI, Anthropic, Gemini, DeepSeek, Groq, atau OpenRouter. Begitu disimpan, key langsung dienkripsi di HP.</p></article>
+        <article class="st rv"><p class="n">03</p><h3 class="h3">Atur routing &amp; agen</h3><p>Pilih strategi, susun Router Group, jalankan Test All Keys, lalu tentukan izin tindakan dan batas iterasi. Semua bisa diubah kapan saja.</p></article>
+        <article class="st rv"><p class="n">04</p><h3 class="h3">Beri tugas</h3><p>Minta agen membangun situs, membaca repo, mengambil data web, atau membuat gambar. Pantau langkahnya, lalu ambil hasilnya.</p></article>
       </div>
     </div>
   </section>
@@ -495,21 +608,25 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
     <div class="wrap sec-split">
       <div class="rv">
         <p class="label">Keamanan</p>
-        <h2 class="h2" style="margin-top:14px">Key-mu milikmu. Titik.</h2>
-        <p class="lead" style="margin-top:18px">9droid berjalan penuh di HP kamu. Tidak ada dashboard web yang menyimpan kredensial, tidak ada relay yang ikut membaca percakapanmu.</p>
-        <ul class="ticks">
-          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Key asli hanya ada di <b>EncryptedSharedPreferences</b>, dienkripsi AES-256-GCM.</span></li>
-          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Room hanya menyimpan <b>versi tersamarkan</b> untuk ditampilkan di layar.</span></li>
-          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span><b>allowBackup=false</b> supaya isi vault tidak ikut tersalin ke cloud.</span></li>
-          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Logging HTTP cuma aktif di build debug, dan header otentikasi disamarkan.</span></li>
+        <h2 class="h2" style="margin-top:14px">Kunci di HP. Kendali di tanganmu.</h2>
+        <p class="lead" style="margin-top:18px">9droid berjalan penuh di perangkatmu. Tidak ada dashboard web milik kami yang menyimpan kredensial, dan tidak ada relay yang ikut membaca percakapanmu.</p>
+        <ul class="ticks" style="margin-top:26px">
+          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>API key disimpan di <b>EncryptedSharedPreferences</b>, dienkripsi AES-256-GCM dengan kunci di <b>Android Keystore</b>.</span></li>
+          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span><b>allowBackup=&quot;false&quot;</b> — backup cloud Android dimatikan, jadi vault tidak ikut tersalin.</span></li>
+          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Key hanya dikirim ke <b>provider yang kamu pilih</b>, langsung dari HP. Tidak lewat server 9droid.</span></li>
+          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Ekspor/impor konfigurasi <b>.json</b> dengan opsi menyembunyikan key, plus <b>mode tamu</b> ber-PIN.</span></li>
+          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Backup ke <b>GitHub milikmu</b> hanya bila kamu nyalakan — manual atau harian. Log aktivitas agen tersimpan lokal.</span></li>
+          <li><svg aria-hidden="true"><use href="#i-check"/></svg><span>Update APK diambil dari <b>rilis GitHub resmi</b> dan ditandatangani kunci tetap, sehingga pembaruan bisa menimpa versi lama.</span></li>
         </ul>
       </div>
       <div class="vault rv" aria-hidden="true">
         <div class="kv"><span class="k">openai</span><span class="v"><svg><use href="#i-shield"/></svg>••••••••3f9a</span></div>
-        <div class="kv"><span class="k">gemini</span><span class="v"><svg><use href="#i-shield"/></svg>••••••••k2m7</span></div>
-        <div class="kv"><span class="k">groq</span><span class="v"><svg><use href="#i-shield"/></svg>••••••••p0x1</span></div>
+        <div class="kv"><span class="k">anthropic</span><span class="v"><svg><use href="#i-shield"/></svg>••••••••k2m7</span></div>
+        <div class="kv"><span class="k">gemini</span><span class="v"><svg><use href="#i-shield"/></svg>••••••••p0x1</span></div>
         <div class="kv"><span class="k">openrouter</span><span class="v"><svg><use href="#i-shield"/></svg>••••••••8b4c</span></div>
         <div class="kv"><span class="k">keystore</span><span class="v"><svg><use href="#i-key"/></svg>AES-256-GCM</span></div>
+        <div class="kv"><span class="k">backup cloud</span><span class="v"><svg><use href="#i-shield"/></svg>nonaktif</span></div>
+        <div class="kv"><span class="k">mode tamu</span><span class="v"><svg><use href="#i-key"/></svg>PIN</span></div>
       </div>
     </div>
   </section>
@@ -523,28 +640,44 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
       </div>
       <div class="faq">
         <details open>
-          <summary>Perlu server sendiri?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-          <div class="ans">Tidak perlu. 9droid itu aplikasi native Android — logika agen dan router jalan semua di HP. Kamu cuma butuh internet untuk memanggil provider AI.</div>
+          <summary>Butuh internet terus?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <div class="ans">Untuk model cloud, ya — agen memanggil provider AI lewat internet. Tapi 9droid punya <b>mode offline</b>: model bahasa kecil (sekitar 1,5 GB) bisa diunduh lalu dijalankan di HP lewat MediaPipe LLM Inference, dipakai saat tidak ada jaringan atau semua key gagal.</div>
         </details>
         <details>
-          <summary>API key-ku aman?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-          <div class="ans">Aman, selama HP-mu juga aman. Key disimpan terenkripsi di perangkat (AES-256-GCM dengan master key di Android Keystore) dan tidak dikirim ke server mana pun selain provider yang kamu pilih. Satu catatan penting: file ekspor <code style="font-family:ui-monospace,monospace">.json</code> berisi key dalam teks biasa — simpan baik-baik.</div>
+          <summary>Apakah API key dikirim ke server 9droid?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <div class="ans">Tidak. Tidak ada server perantara milik kami. Key tersimpan terenkripsi di HP dan dipakai langsung untuk memanggil provider yang kamu pilih. Satu catatan: file ekspor <code style="font-family:ui-monospace,monospace">.json</code> berisi key — simpan baik-baik.</div>
         </details>
         <details>
-          <summary>Provider apa saja yang bisa dipakai?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-          <div class="ans">OpenAI, Anthropic (Messages API native), Google Gemini (native), DeepSeek, Groq, dan OpenRouter. Pakai endpoint lain? Selama kompatibel dengan OpenAI, tinggal isi base URL, header, dan model ID.</div>
+          <summary>Bisa dipakai tanpa daftar akun?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <div class="ans">Bisa. 9droid tidak punya sistem akun. Yang kamu butuhkan hanya APK dan API key dari provider. Kalau HP dipakai bergantian, aktifkan mode tamu dengan PIN.</div>
         </details>
         <details>
-          <summary>Kalau satu key kena rate limit?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-          <div class="ans">Key itu dipindah ke status cooldown — mengikuti <code style="font-family:ui-monospace,monospace">Retry-After</code> kalau provider mengirimkannya — lalu permintaan otomatis dialihkan ke key berikutnya. Sweep cooldown jalan tiap 3 detik, dan hitung mundurnya bisa kamu lihat di dashboard.</div>
+          <summary>Apa bedanya agen dan router?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <div class="ans">Agen adalah yang <em>berpikir dan bertindak</em>: memilih tool, menjalankan, memeriksa hasil. Router adalah yang <em>mengantar permintaan</em>: memilih key dan model yang tersedia, memarkir key bermasalah, lalu mencoba lagi. Keduanya bekerja bersamaan di setiap permintaan.</div>
         </details>
         <details>
-          <summary>Gratis, kan?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-          <div class="ans">Gratis dan open source. Biaya pemakaian model ditagih langsung oleh provider API ke akunmu — bukan lewat 9droid.</div>
+          <summary>Apakah bisa dijalankan lewat VPS?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <div class="ans">Bisa. Hubungkan komputer Linux milikmu lewat kode, lalu pilih mode VPS. Chat dan kendali tetap di HP, sementara eksekusi tugas berjalan di mesin itu — dengan workspace, streaming, tugas terjadwal, dan panel status. Datanya ada di servermu, bukan di kami.</div>
         </details>
         <details>
-          <summary>Butuh Android versi berapa?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
-          <div class="ans">Android 8.0 (API 26) ke atas, target SDK 35. Ukuran APK sekitar 43 MB. Rilis terbaru selalu ada di <a href="https://github.com/edulazycreator-beep/9droid/releases">halaman Releases</a>.</div>
+          <summary>Seberapa besar APK-nya dan butuh Android apa?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <div class="ans">APK versi 1.0.128 berukuran 44,98 MB (sekitar 45 MB). Minimal Android 8.0 (API 26), target SDK 35. Rilis terbaru selalu ada di <a href="https://github.com/edulazycreator-beep/9droid/releases/latest">halaman Releases</a>.</div>
+        </details>
+        <details>
+          <summary>Apakah data chat saya diunggah?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <div class="ans">Riwayat percakapan tersimpan di database lokal HP. Isi pesan hanya keluar saat dikirim ke provider AI yang kamu pilih, ke server VPS milikmu bila mode VPS aktif, atau ke server MCP yang kamu sambungkan. Backup GitHub hanya berjalan kalau kamu menyalakannya.</div>
+        </details>
+        <details>
+          <summary>Apakah agen bisa mengendalikan HP saya?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <div class="ans">Hanya lewat tool <code style="font-family:ui-monospace,monospace">phone_action</code> dan sebatas yang kamu izinkan: alarm, timer, kalender, membuka aplikasi, atau menyiapkan pesan. Kamu bisa memilih mode izin “tanya dulu” agar setiap tindakan menunggu persetujuan.</div>
+        </details>
+        <details>
+          <summary>Bagaimana cara update-nya?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <div class="ans">Aplikasi mengecek rilis baru di GitHub, lalu mengunduh dan memasang APK-nya (izin <code style="font-family:ui-monospace,monospace">REQUEST_INSTALL_PACKAGES</code>). Karena ditandatangani kunci tetap, update menimpa versi lama tanpa menghapus data. Nomor versi naik otomatis di setiap build CI — sekarang di 1.0.128.</div>
+        </details>
+        <details>
+          <summary>Gratis?<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+          <div class="ans">Aplikasinya gratis dan kodenya terbuka di GitHub. Biaya pemakaian model ditagih langsung oleh provider API ke akunmu — kamu bisa memantau estimasinya di katalog harga dan memasang batas biaya per jawaban.</div>
         </details>
       </div>
     </div>
@@ -554,21 +687,20 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
   <section class="final">
     <div class="wrap">
       <p class="label">Mulai</p>
-      <h2 class="h2">Pasang, tempel key, langsung kerja.</h2>
-      <p class="lead">Tanpa pendaftaran, tanpa masa uji coba. Unduh APK-nya, lalu biarkan agen mengambil alih tugas yang membosankan.</p>
+      <h2 class="h2">Pasang, tempel key, beri tugas.</h2>
+      <p class="lead">Tanpa pendaftaran, tanpa masa uji coba. Unduh APK-nya, lalu biarkan agen mengambil alih pekerjaan yang membosankan.</p>
       <div class="cta-row">
-        <a class="btn btn-primary btn-lg" href="https://github.com/edulazycreator-beep/9droid/releases/latest/download/9droid.apk">
-          <svg aria-hidden="true"><use href="#i-download"/></svg>Unduh APK
+        <a class="btn btn-primary btn-lg" href="https://github.com/edulazycreator-beep/9droid/releases/latest">
+          <svg aria-hidden="true"><use href="#i-download"/></svg>Unduh APK · 45 MB
         </a>
         <a class="btn btn-ghost btn-lg" href="https://github.com/edulazycreator-beep/9droid">
-          <svg aria-hidden="true"><use href="#i-gh"/></svg>Bintang di GitHub
-          <svg aria-hidden="true"><use href="#i-arrow"/></svg>
+          <svg aria-hidden="true"><use href="#i-gh"/></svg>Buka repo
         </a>
-        <a class="btn btn-ghost btn-lg" href="/privacy.html">Kebijakan Privasi</a>
       </div>
-      <p class="note">Versi 1.0.108 · dirilis 5 Desember 2026</p>
+      <p class="note">Versi 1.0.128 · 9 Desember 2026 · Android 8.0+</p>
     </div>
   </section>
+
 </main>
 
 <footer>
