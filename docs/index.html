@@ -311,6 +311,7 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
   .rv{opacity:1;transform:none}
 }
 </style>
+<noscript><style>.rv{opacity:1;transform:none}</style></noscript>
 </head>
 <body>
 <a class="skip" href="#main">Lewati ke konten</a>
@@ -521,7 +522,7 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
         <article class="card-f b2 rv">
           <div class="ic"><svg aria-hidden="true"><use href="#i-image"/></svg></div>
           <h3 class="h3">Gambar &amp; kanvas</h3>
-          <p>Buat dan sunting gambar, lalu tandai bagian yang perlu diubah dengan coretan atau lingkaran pada lampiran. Kanvas menampung dokumen, kode, dan halaman; playground interaktif menampilkan hasilnya langsung.</p>
+          <p>Buat dan sunting gambar, lalu tandai bagian yang perlu diubah dengan coretan atau lingkaran pada lampiran. Kanvas menampung dokumen, kode, dan halaman; playground interaktif menampilkan hasilnya langsung. Diagram mermaid dan grafik chart ikut tampil di dalam percakapan.</p>
         </article>
 
         <article class="card-f b2 rv">
@@ -722,7 +723,7 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
 <script>
 (function(){
   var els = document.querySelectorAll('.rv');
-  if (!('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches){
+  if (location.hash || !('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches){
     els.forEach(function(e){ e.classList.add('in'); });
     return;
   }
