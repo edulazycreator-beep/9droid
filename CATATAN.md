@@ -34,3 +34,9 @@ Jalankan update di host jika belum dilakukan; buka domain live pada mobile dan d
 
 ## Verifikasi redesign
 Empat unit test lulus (normal, gangguan/riwayat kosong, escaping/fallback URL, jendela 288 sampel); diff whitespace bersih. Preview dibuka di mobile dan desktop. Browser otomatis 375/1440 px: tidak ada overflow horizontal; 23 kartu dari snapshot live; klik kartu pertama membuka domain tujuan yang benar; tidak ada pageerror JavaScript. QA Reviewer tidak menemukan blocker. Container tidak memiliki `/opt/9runner`, `9runner`, maupun akses SSH host yang dikonfigurasi; push repo tidak sama dengan deploy host.
+
+## Redesain glassmorphism + 3D (15 Des 2026, commit 1f3d007)
+- `docs/index.html` 54.237 → 67.690 B: token kaca/3D di `:root` & `html[data-theme="light"]` (`--glass-*`, `--orb-*`, `--grid-*`, `--floor-shadow`), border gradien 1px via `mask-composite:exclude`, spotlight kartu lewat CSS var `--mx/--my`, `.stage{perspective:1400px}` + `.phone` `rotateY(-16deg) rotateX(6deg)`, orb + grid perspektif, fallback `@supports not (backdrop-filter)`, `prefers-reduced-motion`.
+- Verifikasi live (bukan lokal) 375 & 1280, dark & light: `scrollWidth==clientWidth`, console & pageerror kosong, `backdrop-filter blur(22px) saturate(1.8)` di `.phone` dan `blur(16px)` di `.card-f`, transform matrix3d aktif, Space Grotesk termuat, toggle tema OK.
+- Pelajaran: agent Web Builder bisa berhenti sebelum `git push` → selalu cek `git status`/`git log` di workspace-nya, commit+push sendiri, lalu verifikasi live via `curl` ukuran file + Playwright ke URL asli.
+- Pages API `.../pages/builds/latest` mengembalikan 404 untuk repo ini, jadi status build bukan sumber bukti — pakai ukuran byte file live yang berubah.
