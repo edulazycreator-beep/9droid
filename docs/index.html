@@ -53,6 +53,25 @@
   --maxw:1120px; --r-card:20px; --r-pill:999px;
   --pad:clamp(72px,10vw,112px); --gut:clamp(16px,4vw,24px);
   --h1:clamp(40px,6.2vw,74px); --h2:clamp(30px,4.5vw,52px); --h3:clamp(19px,2.4vw,23px);
+  /* --- token kaca & 3D --- */
+  --glass-grad:linear-gradient(158deg,rgba(255,255,255,.085) 0%,rgba(255,255,255,.022) 46%,rgba(255,255,255,.05) 100%);
+  --glass-grad-2:linear-gradient(158deg,rgba(255,255,255,.10) 0%,rgba(255,255,255,.03) 100%);
+  --glass-grad-3:linear-gradient(158deg,rgba(255,255,255,.15) 0%,rgba(255,255,255,.05) 100%);
+  --glass-fallback:linear-gradient(158deg,#1B1C1F 0%,#131417 100%);
+  --glass-line:rgba(255,255,255,.09); --glass-high:rgba(255,255,255,.16);
+  --glass-edge-top:rgba(255,255,255,.30); --glass-edge-mid:rgba(255,255,255,.07); --glass-edge-bottom:rgba(255,255,255,.02);
+  --glass-sheen:rgba(255,255,255,.06); --glass-btn-under:rgba(0,0,0,.10);
+  --glass-drop:rgba(0,0,0,.85);
+  --glass-inner:inset 0 1px 0 rgba(255,255,255,.14),inset 0 -1px 0 rgba(255,255,255,.03);
+  --glass-shadow:0 1px 0 rgba(255,255,255,.02),0 20px 44px -28px rgba(0,0,0,.9),0 60px 90px -60px rgba(0,0,0,.8);
+  --glass-shadow-hover:0 1px 0 rgba(255,255,255,.03),0 30px 60px -30px rgba(0,0,0,.95),0 0 60px -30px var(--glow-c);
+  --shine:rgba(255,255,255,.10);
+  --orb-a:radial-gradient(50% 50% at 50% 50%,rgba(229,56,59,.30),transparent 70%);
+  --orb-b:radial-gradient(50% 50% at 50% 50%,rgba(200,48,58,.18),transparent 70%);
+  --orb-c:radial-gradient(50% 50% at 50% 50%,rgba(229,56,59,.12),transparent 72%);
+  --grid-line:rgba(255,255,255,.07); --grid-op:.9;
+  --floor-shadow:rgba(0,0,0,.75); --phone-glow:rgba(200,48,58,.45);
+  --screen-bg:rgba(8,8,10,.92); --metric-bg:rgba(10,10,12,.55);
 }
 /* ============ TEMA TERANG ============ */
 html[data-theme="light"]{
@@ -68,6 +87,25 @@ html[data-theme="light"]{
   --shadow-phone:0 34px 70px -34px rgba(22,21,26,.30);
   --glow-a:rgba(200,48,58,.11); --glow-b:rgba(200,48,58,.04);
   --glow-c:rgba(200,48,58,.10); --glow-d:rgba(200,48,58,.10); --glow-e:rgba(200,48,58,.12);
+  /* --- token kaca & 3D (terang) --- */
+  --glass-grad:linear-gradient(158deg,rgba(255,255,255,.92) 0%,rgba(255,255,255,.62) 46%,rgba(255,255,255,.80) 100%);
+  --glass-grad-2:linear-gradient(158deg,rgba(255,255,255,.95) 0%,rgba(255,255,255,.70) 100%);
+  --glass-grad-3:linear-gradient(158deg,rgba(255,255,255,1) 0%,rgba(255,255,255,.82) 100%);
+  --glass-fallback:linear-gradient(158deg,#FFFFFF 0%,#F6F4F6 100%);
+  --glass-line:rgba(22,21,26,.10); --glass-high:rgba(255,255,255,.95);
+  --glass-edge-top:rgba(255,255,255,1); --glass-edge-mid:rgba(22,21,26,.08); --glass-edge-bottom:rgba(22,21,26,.16);
+  --glass-sheen:rgba(255,255,255,.75); --glass-btn-under:rgba(0,0,0,.12);
+  --glass-drop:rgba(22,21,26,.30);
+  --glass-inner:inset 0 1px 0 rgba(255,255,255,.9),inset 0 -1px 0 rgba(22,21,26,.04);
+  --glass-shadow:0 1px 0 rgba(255,255,255,.9),0 18px 40px -26px rgba(22,21,26,.28),0 50px 80px -60px rgba(22,21,26,.22);
+  --glass-shadow-hover:0 1px 0 rgba(255,255,255,.95),0 26px 54px -28px rgba(22,21,26,.32),0 0 50px -28px var(--glow-c);
+  --shine:rgba(255,255,255,.85);
+  --orb-a:radial-gradient(50% 50% at 50% 50%,rgba(229,56,59,.14),transparent 70%);
+  --orb-b:radial-gradient(50% 50% at 50% 50%,rgba(200,48,58,.09),transparent 70%);
+  --orb-c:radial-gradient(50% 50% at 50% 50%,rgba(200,48,58,.07),transparent 72%);
+  --grid-line:rgba(22,21,26,.07); --grid-op:.75;
+  --floor-shadow:rgba(22,21,26,.28); --phone-glow:rgba(200,48,58,.22);
+  --screen-bg:rgba(255,255,255,.94); --metric-bg:rgba(255,255,255,.55);
 }
 *,*::before,*::after{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;scroll-behavior:smooth;overflow-x:clip}
@@ -310,6 +348,121 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
   *,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important}
   .rv{opacity:1;transform:none}
 }
+
+/* ============ LAYER KACA + 3D (redesign) ============ */
+
+/* NAV KACA */
+.nav{background:var(--nav-bg);backdrop-filter:blur(18px) saturate(180%);-webkit-backdrop-filter:blur(18px) saturate(180%);
+  border-bottom:1px solid transparent;box-shadow:0 1px 0 var(--glass-line),0 18px 44px -34px var(--glass-drop)}
+.nav::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(180deg,var(--glass-sheen),transparent 78%)}
+.nav-in{position:relative;z-index:1}
+
+/* KARTU KACA */
+.card-f,.ag,.st,.vault,.toolbox,.metrics{
+  position:relative;isolation:isolate;
+  background:
+    radial-gradient(240px circle at var(--mx,50%) var(--my,0%),var(--shine),transparent 62%),
+    var(--glass-grad);
+  backdrop-filter:blur(16px) saturate(170%);-webkit-backdrop-filter:blur(16px) saturate(170%);
+  border:1px solid transparent;
+  box-shadow:var(--glass-inner),var(--glass-shadow);
+  overflow:hidden;
+  transition:transform .4s cubic-bezier(.2,.7,.2,1),box-shadow .35s,border-color .25s,opacity .6s cubic-bezier(.2,.7,.2,1)
+}
+.card-f,.ag,.st{transform:perspective(1000px) rotateX(var(--ty,0deg)) rotateY(var(--tx,0deg)) translateY(var(--lift,0px));will-change:transform}
+.card-f:hover,.ag:hover,.st:hover{--lift:-4px;border-color:transparent;box-shadow:var(--glass-inner),var(--glass-shadow-hover)}
+
+/* transisi reveal tetap jalan walau transform dipakai untuk tilt */
+.card-f.rv:not(.in),.ag.rv:not(.in),.st.rv:not(.in){transform:perspective(1000px) translateY(16px)}
+.rv.in.card-f,.rv.in.ag,.rv.in.st{transform:perspective(1000px) rotateX(var(--ty,0deg)) rotateY(var(--tx,0deg)) translateY(var(--lift,0px))}
+.rv.in.card-f:hover,.rv.in.ag:hover,.rv.in.st:hover{transform:perspective(1000px) rotateX(var(--ty,0deg)) rotateY(var(--tx,0deg)) translateY(-4px)}
+
+/* border gradien 1px: terang atas → gelap bawah */
+.card-f::after,.ag::after,.st::after,.vault::after,.toolbox::after,.metrics::after,.strip::after,.chip::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;z-index:3;
+  background:linear-gradient(158deg,var(--glass-edge-top) 0%,var(--glass-edge-mid) 40%,var(--glass-edge-bottom) 100%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude}
+
+/* ikon kaca */
+.ic{background:var(--glass-grad-2);border-color:transparent;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+  box-shadow:inset 0 1px 0 var(--glass-high),0 8px 20px -14px var(--glass-drop)}
+
+/* CHIP & TOMBOL KACA */
+.chip{position:relative;background:var(--glass-grad-2);backdrop-filter:blur(14px) saturate(160%);
+  -webkit-backdrop-filter:blur(14px) saturate(160%);border:1px solid transparent;
+  box-shadow:var(--glass-inner),0 12px 30px -24px var(--glass-drop)}
+.btn-primary{box-shadow:0 16px 34px -20px var(--glass-drop)}
+.btn-ghost{background:var(--glass-grad-2);backdrop-filter:blur(12px) saturate(150%);-webkit-backdrop-filter:blur(12px) saturate(150%);
+  border:1px solid transparent;box-shadow:var(--glass-inner),0 10px 26px -24px var(--glass-drop)}
+.btn-ghost:hover{border-color:transparent;background:var(--glass-grad-3)}
+.tbtn{background:var(--glass-grad-2);border:1px solid transparent;box-shadow:var(--glass-inner)}
+.tbtn:hover{border-color:transparent;color:var(--text);background:var(--glass-grad-3)}
+
+/* DEKORASI: ORB + GRID PERSPEKTIF */
+.deco{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:-2}
+.deco .orb{position:absolute;border-radius:50%;filter:blur(50px)}
+.deco .o1{width:min(520px,82vw);aspect-ratio:1;left:-14%;top:-10%;background:var(--orb-a)}
+.deco .o2{width:min(460px,72vw);aspect-ratio:1;right:-12%;top:8%;background:var(--orb-b)}
+.deco .o3{width:min(640px,92vw);aspect-ratio:1;left:50%;top:38%;margin-left:calc(min(640px,92vw) / -2);background:var(--orb-c)}
+.deco .plane{position:absolute;left:-20%;right:-20%;bottom:-8%;height:clamp(240px,36vw,400px);
+  transform-origin:50% 100%;transform:perspective(520px) rotateX(62deg);
+  background-image:linear-gradient(var(--grid-line) 1px,transparent 1px),linear-gradient(90deg,var(--grid-line) 1px,transparent 1px);
+  background-size:46px 46px;opacity:var(--grid-op);
+  -webkit-mask:linear-gradient(180deg,transparent,#000 52%,#000 74%,transparent);
+  mask:linear-gradient(180deg,transparent,#000 52%,#000 74%,transparent)}
+
+/* HERO MOCKUP 3D */
+.stage{perspective:1400px;perspective-origin:50% 55%;transform-style:preserve-3d}
+.stage::after{content:"";position:absolute;left:50%;bottom:-2%;width:min(420px,74vw);height:60px;
+  transform:translateX(-50%) rotateX(76deg);transform-origin:50% 50%;z-index:0;pointer-events:none;
+  background:radial-gradient(50% 50% at 50% 50%,var(--floor-shadow),transparent 72%);filter:blur(8px)}
+.phone{background:var(--glass-grad);backdrop-filter:blur(22px) saturate(180%);-webkit-backdrop-filter:blur(22px) saturate(180%);
+  border:1px solid transparent;
+  box-shadow:var(--glass-inner),var(--shadow-phone),0 0 100px -30px var(--phone-glow);
+  transform:rotateY(calc(var(--rot-y,-16deg) + var(--prx,0deg))) rotateX(calc(var(--rot-x,6deg) + var(--pry,0deg))) translateY(var(--ppy,0px));
+  transform-style:preserve-3d;will-change:transform;transition:transform .5s cubic-bezier(.2,.7,.2,1)}
+.phone::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;z-index:4;
+  background:linear-gradient(155deg,var(--glass-edge-top),var(--glass-edge-mid) 45%,var(--glass-edge-bottom));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude}
+.screen{position:relative;background:var(--screen-bg);transform:translateZ(14px);box-shadow:inset 0 1px 0 var(--glass-high)}
+.msg.me{background:var(--glass-grad-3);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border-color:var(--glass-line)}
+.msg.ai{background:var(--glass-grad-2);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border-color:var(--glass-line)}
+.card{background:var(--glass-grad-2);border-color:var(--glass-line);transform:translateZ(6px)}
+.shead .tag,.badge{background:var(--glass-grad-3);border-color:var(--glass-line)}
+
+/* METRIK, STRIP, FAQ, FOOTER */
+.metrics{gap:1px;border:1px solid transparent;background:var(--glass-grad)}
+.metric{background:var(--metric-bg);position:relative;z-index:1}
+.strip{position:relative;background:var(--glass-grad-2);backdrop-filter:blur(14px) saturate(160%);
+  -webkit-backdrop-filter:blur(14px) saturate(160%);border-block:1px solid transparent;box-shadow:var(--glass-inner)}
+.strip::after{border-radius:0}
+.faq{border-top:1px solid transparent;box-shadow:inset 0 1px 0 var(--glass-line)}
+details{border-bottom:1px solid var(--glass-line)}
+details summary:hover{color:var(--text)}
+footer{border-top:1px solid var(--glass-line);background:var(--glass-grad-2);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.tchip{background:var(--glass-grad-3);border-color:var(--glass-line)}
+
+/* FALLBACK TANPA backdrop-filter */
+@supports not ((backdrop-filter:blur(4px)) or (-webkit-backdrop-filter:blur(4px))){
+  .card-f,.ag,.st,.vault,.toolbox,.metrics,.chip,.strip,.nav,footer,.btn-ghost,.tbtn,.phone{background:var(--glass-fallback)}
+  .metric{background:var(--glass-fallback)}
+}
+
+/* HORMATI REDUCED MOTION */
+@media (prefers-reduced-motion:reduce){
+  .card-f,.ag,.st,.phone{transform:none!important;transition:none!important;will-change:auto}
+  .card-f,.ag,.st{box-shadow:var(--glass-inner),var(--glass-shadow)}
+  .stage{perspective:none}
+}
+@media (max-width:640px){
+  .phone{--rot-y:-9deg;--rot-x:3deg}
+  .deco .plane{opacity:calc(var(--grid-op) * .65)}
+  .screen{transform:translateZ(6px)}
+}
 </style>
 <noscript><style>.rv{opacity:1;transform:none}</style></noscript>
 </head>
@@ -364,6 +517,12 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
 <main id="main">
   <!-- HERO -->
   <section class="hero" id="top">
+    <div class="deco" aria-hidden="true">
+      <span class="orb o1"></span>
+      <span class="orb o2"></span>
+      <span class="orb o3"></span>
+      <span class="plane"></span>
+    </div>
     <div class="wrap">
       <p class="chip"><span class="dot" aria-hidden="true"></span>Versi 1.0.128 · 9 Desember 2026 · 44,98 MB</p>
       <h1 class="h1">Agen AI yang benar-benar bisa bekerja. <em>Di HP kamu sendiri.</em></h1>
@@ -764,6 +923,67 @@ footer{border-top:1px solid var(--line-soft);padding-block:40px 48px;font-size:1
       syncTheme();
     });
   }
+
+  // ===== 3D: tilt kartu + spotlight + parallax hero =====
+  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var fine = matchMedia('(hover: hover) and (pointer: fine)').matches;
+  if (!reduce){
+    // spotlight + tilt kartu
+    var cards = document.querySelectorAll('.card-f, .ag, .st');
+    if (fine){
+      cards.forEach(function(c){
+        c.style.transformStyle = 'preserve-3d';
+        c.addEventListener('pointermove', function(ev){
+          var r = c.getBoundingClientRect();
+          var px = (ev.clientX - r.left) / r.width;
+          var py = (ev.clientY - r.top) / r.height;
+          c.style.setProperty('--mx', (px * 100).toFixed(1) + '%');
+          c.style.setProperty('--my', (py * 100).toFixed(1) + '%');
+          c.style.setProperty('--ty', ((.5 - py) * 6).toFixed(2) + 'deg');
+          c.style.setProperty('--tx', ((px - .5) * 6).toFixed(2) + 'deg');
+        });
+        c.addEventListener('pointerleave', function(){
+          c.style.setProperty('--ty', '0deg');
+          c.style.setProperty('--tx', '0deg');
+          c.style.setProperty('--mx', '50%'); c.style.setProperty('--my', '0%');
+        });
+      });
+    }
+
+    // parallax tipis mockup HP
+    var phone = document.querySelector('.phone');
+    var stage = document.querySelector('.stage');
+    if (phone && stage){
+      var hero = document.querySelector('.hero');
+      if (fine){
+        hero.addEventListener('pointermove', function(ev){
+          var r = hero.getBoundingClientRect();
+          var px = (ev.clientX - r.left) / r.width - .5;
+          var py = (ev.clientY - r.top) / r.height - .5;
+          phone.style.setProperty('--prx', (px * 10).toFixed(2) + 'deg');
+          phone.style.setProperty('--pry', (-py * 6).toFixed(2) + 'deg');
+        });
+        hero.addEventListener('pointerleave', function(){
+          phone.style.setProperty('--prx', '0deg');
+          phone.style.setProperty('--pry', '0deg');
+        });
+      }
+      var ticking = false;
+      var onScroll = function(){
+        if (ticking) return;
+        ticking = true;
+        requestAnimationFrame(function(){
+          var y = window.scrollY || window.pageYOffset;
+          if (y < 900){
+            phone.style.setProperty('--ppy', Math.min(y * .06, 34).toFixed(1) + 'px');
+          }
+          ticking = false;
+        });
+      };
+      window.addEventListener('scroll', onScroll, { passive: true });
+    }
+  }
+
   // ikuti OS hanya bila pengguna belum pernah memilih
   if (window.matchMedia){
     var mq = matchMedia('(prefers-color-scheme: light)');
