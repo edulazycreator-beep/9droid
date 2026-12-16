@@ -4,7 +4,7 @@ import com.ninedroid.app.domain.agent.StepStatus
 import com.ninedroid.app.domain.agent.StepType
 import com.ninedroid.app.ui.screens.chat.ChatUiState
 
-/** Ekspresi maskot 9droid. [eyes] = nama node mata di droid.glb. */
+/** Ekspresi maskot 9droid. [eyes] = gaya mata yang digambar. */
 enum class MascotMood(val eyes: String, val label: String) {
     HAPPY("happy", "Senang"),
     THINKING("dot", "Berpikir"),

@@ -42,11 +42,35 @@ class ChatRepository(private val dao: ChatDao) {
 
     suspend fun clearAll() = dao.deleteAllSessions()
 
-    suspend fun searchSessionIds(query: String): Set<String> =
-        if (query.isBlank()) emptySet() else dao.searchSessionIds(query.trim()).toSet()
+    suspend fun searchSessionIds(query: String): Set<String> {
+        if (query.isBlank()) return emptySet()
+        ftsQuery(query)?.let { m ->
+            runCatching {
+                dao.rawSessionIds(androidx.sqlite.db.SimpleSQLiteQuery(
+                    "SELECT DISTINCT m.sessionId FROM messages m JOIN messages_fts f ON f.docid = m.rowid WHERE messages_fts MATCH ?", arrayOf(m)
+                ))
+            }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it.toSet() }
+        }
+        // Cadangan: potongan di tengah kata (mis. "otlin") atau FTS tidak tersedia.
+        return dao.searchSessionIds(query.trim()).toSet()
+    }
 
-    suspend fun searchMessages(query: String, limit: Int): List<MessageEntity> =
-        if (query.isBlank()) emptyList() else dao.searchMessages(query.trim(), limit)
+    /** "kotlin api" → "kotlin* api*" (awalan kata, semua kata wajib ada). null bila tak ada kata yang layak. */
+    private fun ftsQuery(query: String): String? =
+        Regex("[\\p{L}\\p{N}]{2,}").findAll(query).map { it.value + "*" }.take(8).joinToString(" ").ifBlank { null }
+
+    suspend fun searchMessages(query: String, limit: Int): List<MessageEntity> {
+        if (query.isBlank()) return emptyList()
+        ftsQuery(query)?.let { m ->
+            runCatching {
+                dao.rawMessages(androidx.sqlite.db.SimpleSQLiteQuery(
+                    "SELECT m.* FROM messages m JOIN messages_fts f ON f.docid = m.rowid WHERE messages_fts MATCH ? AND m.isError = 0 " +
+                        "ORDER BY m.createdAt DESC LIMIT ?", arrayOf<Any>(m, limit)
+                ))
+            }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        return dao.searchMessages(query.trim(), limit)
+    }
 
     suspend fun setPinned(id: String, pinned: Boolean) = dao.setPinned(id, pinned)
 

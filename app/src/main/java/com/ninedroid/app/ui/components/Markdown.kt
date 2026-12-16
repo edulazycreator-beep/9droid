@@ -69,7 +69,19 @@ object MarkdownParser {
     private val listRe = Regex("^(\\s*)([-*+]|\\d{1,3}[.)])\\s+(.*)$")
     private val tableSepRe = Regex("^\\|?\\s*:?-{2,}:?\\s*(\\|\\s*:?-{2,}:?\\s*)*\\|?\\s*$")
 
+    /**
+     * Cache hasil parse (LRU): membuka ulang chat panjang atau menggulir kembali ke pesan lama tidak perlu
+     * mengurai Markdown dari awal. Teks pendek tidak di-cache (murah diurai, dan tiap token stream berbeda).
+     */
+    private val cache = android.util.LruCache<String, List<MdBlock>>(160)
+
     fun parse(source: String): List<MdBlock> {
+        if (source.length < 160) return parseRaw(source)
+        cache.get(source)?.let { return it }
+        return parseRaw(source).also { cache.put(source, it) }
+    }
+
+    private fun parseRaw(source: String): List<MdBlock> {
         val lines = source.replace("\r\n", "\n").split("\n")
         val blocks = mutableListOf<MdBlock>()
         val para = mutableListOf<String>()
@@ -216,8 +228,14 @@ data class InlineStyles(
 
 object InlineMarkdown {
 
-    fun render(text: String, styles: InlineStyles): AnnotatedString =
-        buildAnnotatedString { appendInline(text, styles) }
+    private val cache = android.util.LruCache<Pair<String, InlineStyles>, AnnotatedString>(600)
+
+    fun render(text: String, styles: InlineStyles): AnnotatedString {
+        if (text.length < 24) return buildAnnotatedString { appendInline(text, styles) }
+        val key = text to styles
+        cache.get(key)?.let { return it }
+        return buildAnnotatedString { appendInline(text, styles) }.also { cache.put(key, it) }
+    }
 
     private fun AnnotatedString.Builder.appendInline(text: String, st: InlineStyles) {
         var i = 0

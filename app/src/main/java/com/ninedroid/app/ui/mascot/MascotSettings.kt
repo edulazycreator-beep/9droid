@@ -68,18 +68,6 @@ fun MascotSettingsRows() {
     }
     Divider(inset = 18.dp)
     SwitchRow(
-        "Maskot 3D",
-        "Robot 9droid 3D yang berekspresi sesuai kerja agent (berpikir, bekerja, bertanya, berhasil, sedih…). Mati = versi 2D ringan.",
-        s.mascot3d, { v -> repo.update { it.copy(mascot3d = v) } }, horizontalPadding = 18.dp
-    )
-    Divider(inset = 18.dp)
-    SwitchRow(
-        "Ikuti kemiringan HP",
-        "Kepala maskot mengikuti kemiringan HP; goyangkan HP untuk membuatnya pusing.",
-        s.mascotGyro, { v -> repo.update { it.copy(mascotGyro = v) } }, horizontalPadding = 18.dp
-    )
-    Divider(inset = 18.dp)
-    SwitchRow(
         "Maskot di chat",
         "Robot kecil di pojok chat yang bereaksi: berpikir, bekerja, bertanya, selesai, gagal.",
         s.mascotInChat, { v -> repo.update { it.copy(mascotInChat = v) } }, horizontalPadding = 18.dp

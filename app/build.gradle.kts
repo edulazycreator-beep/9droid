@@ -11,8 +11,6 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        // Hanya prosesor HP (ARM); x86 hanya dipakai emulator → APK jauh lebih kecil.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         applicationId = "com.ninedroid.app"
         minSdk = 26
         targetSdk = 35
@@ -69,9 +67,20 @@ android {
         abortOnError = false
         checkReleaseBuilds = false
     }
+    // Satu APK per prosesor: HP modern (arm64) tidak ikut mengunduh pustaka 32-bit → APK jauh lebih kecil.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
+        }
+    }
     packaging {
         resources {
             excludes += setOf(
+                // Tabel kripto pasca-kuantum BouncyCastle (picnic/sike, ±7,5 MB) — tidak dipakai aplikasi.
+                "org/bouncycastle/pqc/**",
                 "/META-INF/{AL2.0,LGPL2.1}",
                 "/META-INF/INDEX.LIST",
                 "/META-INF/DEPENDENCIES",
@@ -94,6 +103,7 @@ dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
 
@@ -128,6 +138,4 @@ dependencies {
     // Mode offline: model bahasa kecil berjalan di HP.
     implementation(libs.mediapipe.genai)
     // Maskot 3D (Filament + glTF).
-    implementation(libs.filament.android)
-    implementation(libs.filament.gltfio)
 }

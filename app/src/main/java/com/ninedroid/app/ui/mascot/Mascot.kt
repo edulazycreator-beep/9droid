@@ -1,11 +1,5 @@
 package com.ninedroid.app.ui.mascot
 
-import android.content.Context
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
-import android.view.TextureView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -16,7 +10,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,7 +17,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,25 +38,19 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import com.ninedroid.app.NineDroidApplication
 import kotlinx.coroutines.delay
-import kotlin.math.sqrt
 
 private val RED = Color(0xFFE5383B)
 private val HEAD = Color(0xFF2A2A32)
 private val EYE = Color(0xFFFAF8F9)
 
 /**
- * Maskot 9droid. 3D (Filament) bila diaktifkan & didukung perangkat; selain itu versi 2D.
- * Ketuk = kedip/malu · ketuk 5x = pura-pura marah · tekan lama = dielus · geser = memutar kepala ·
- * miringkan HP = kepala mengikuti · goyangkan HP = pusing.
+ * Maskot 9droid (2D, digambar langsung — ringan, tanpa mesin 3D).
+ * Ketuk = malu · ketuk 5x cepat = pura-pura marah · tekan lama = senang dielus.
  */
 @Composable
 fun Mascot(
@@ -82,104 +68,22 @@ fun Mascot(
     val settings by c.settingsRepository.settings.collectAsState()
     @Suppress("NAME_SHADOWING")
     val mood = if (raw) mood else MascotMoods.remap(mood, settings.mascotMoods)
-    var failed by remember { mutableStateOf(false) }
-    val use3d = settings.mascot3d && !failed && size >= 64.dp && MascotRenderer.available
-    Box(modifier.size(size), contentAlignment = Alignment.Center) {
-        if (use3d) {
-            Mascot3D(mood, interactive, settings.mascotGyro, settings.reduceMotion, level, talking, listening) { failed = true }
-        } else {
-            Mascot2D(mood, Modifier.fillMaxSize(), animate = !settings.reduceMotion, level = if (talking) level else { { 0f } })
-        }
-        MoodOverlay(mood, size)
-    }
-}
-
-@Composable
-private fun Mascot3D(
-    mood: MascotMood, interactive: Boolean, gyro: Boolean, reduceMotion: Boolean,
-    level: () -> Float, talking: Boolean, listening: Boolean, onFail: () -> Unit
-) {
-    val context = LocalContext.current
-    var renderer by remember { mutableStateOf<MascotRenderer?>(null) }
+    // Reaksi sentuhan sesaat, lalu kembali ke ekspresi dari keadaan agent.
+    var reaction by remember { mutableStateOf<MascotMood?>(null) }
     var taps by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(mood, renderer) { renderer?.mood = mood }
-    LaunchedEffect(reduceMotion, renderer) { renderer?.reduceMotion = reduceMotion }
-    LaunchedEffect(talking, listening, renderer) {
-        renderer?.let { it.talking = talking; it.listening = listening; it.levelProvider = level }
+    LaunchedEffect(reaction) { if (reaction != null) { delay(1_400); reaction = null } }
+    LaunchedEffect(taps) { if (taps > 0) { delay(900); taps = 0 } }
+    val shown = reaction ?: if (listening) MascotMood.LISTENING else mood
+    val touch = if (!interactive) Modifier else Modifier.pointerInput(Unit) {
+        detectTapGestures(
+            onTap = { taps++; reaction = if (taps >= 5) MascotMood.ANGRY else MascotMood.SHY },
+            onLongPress = { reaction = MascotMood.HAPPY }
+        )
     }
-    LaunchedEffect(taps) { if (taps > 0) { delay(1200); taps = 0 } }
-
-    // Jeda saat aplikasi tidak terlihat (hemat baterai).
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle, renderer) {
-        val r = renderer
-        val obs = LifecycleEventObserver { _, e ->
-            when (e) {
-                Lifecycle.Event.ON_RESUME -> r?.start()
-                Lifecycle.Event.ON_PAUSE -> r?.stop()
-                else -> Unit
-            }
-        }
-        lifecycle.addObserver(obs)
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) r?.start()
-        onDispose { lifecycle.removeObserver(obs); r?.stop() }
+    Box(modifier.size(size).then(touch), contentAlignment = Alignment.Center) {
+        Mascot2D(shown, Modifier.fillMaxSize(), animate = !settings.reduceMotion, level = if (talking) level else { { 0f } })
+        MoodOverlay(shown, size)
     }
-
-    // Giroskop/akselerometer: kepala mengikuti kemiringan HP; goyang → pusing.
-    DisposableEffect(gyro, interactive, renderer) {
-        val r = renderer
-        val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        val acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        var lastShake = 0L
-        val listener = object : SensorEventListener {
-            override fun onSensorChanged(ev: SensorEvent) {
-                val (x, y, z) = Triple(ev.values[0], ev.values[1], ev.values[2])
-                val g = sqrt(x * x + y * y + z * z)
-                val now = System.currentTimeMillis()
-                if (g > 22f && now - lastShake > 2500) { lastShake = now; r?.flash(MascotMood.DIZZY, 2500) }
-                if (gyro) { r?.lookX = (-x / 6f).coerceIn(-1f, 1f); r?.lookY = ((y - 6f) / 6f).coerceIn(-1f, 1f) * -0.6f }
-            }
-            override fun onAccuracyChanged(s: Sensor?, a: Int) = Unit
-        }
-        if (r != null && interactive && acc != null) sm.registerListener(listener, acc, SensorManager.SENSOR_DELAY_UI)
-        onDispose { sm.unregisterListener(listener) }
-    }
-
-    AndroidView(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(
-                if (!interactive) Modifier else Modifier
-                    .pointerInput(renderer) {
-                        detectTapGestures(
-                            onTap = {
-                                taps++
-                                if (taps >= 5) { taps = 0; renderer?.flash(MascotMood.ANGRY, 1800) } else renderer?.poke()
-                            },
-                            onLongPress = { renderer?.pet() }
-                        )
-                    }
-                    .pointerInput(renderer) {
-                        detectDragGestures(
-                            onDragEnd = { renderer?.lookX = 0f; renderer?.lookY = 0f },
-                            onDragCancel = { renderer?.lookX = 0f; renderer?.lookY = 0f }
-                        ) { change, _ ->
-                            val r = renderer ?: return@detectDragGestures
-                            r.lookX = ((change.position.x / size.width) * 2f - 1f).coerceIn(-1f, 1f)
-                            r.lookY = ((change.position.y / size.height) * 2f - 1f).coerceIn(-1f, 1f)
-                        }
-                    }
-            ),
-        factory = { ctx ->
-            TextureView(ctx).also { tv ->
-                runCatching { MascotRenderer(ctx, tv) }
-                    .onSuccess { renderer = it }
-                    .onFailure { onFail() }
-            }
-        },
-        onRelease = { renderer?.destroy(); renderer = null }
-    )
 }
 
 /** Hiasan 2D di atas maskot: tanda tanya, Zzz, bintang, tanda seru. */
@@ -205,7 +109,7 @@ private fun MoodOverlay(mood: MascotMood, size: Dp) {
     }
 }
 
-/** Versi 2D ringan (ukuran kecil, perangkat tanpa 3D, atau 3D dimatikan). */
+/** Maskot 2D: digambar dengan Canvas, animasi ringan (mati bila "kurangi gerakan" aktif). */
 @Composable
 fun Mascot2D(mood: MascotMood, modifier: Modifier = Modifier, animate: Boolean = true, level: () -> Float = { 0f }) {
     var talk by remember { mutableStateOf(0f) }

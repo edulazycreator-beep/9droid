@@ -33,8 +33,12 @@ class AppUpdater(private val context: Context, private val client: OkHttpClient,
             val o = json.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject ?: return@withContext null
             val tag = o["tag_name"]?.jsonPrimitive?.contentOrNull ?: return@withContext null
             val code = tag.substringAfterLast('.').toIntOrNull() ?: return@withContext null
-            val apk = (o["assets"] as? JsonArray)?.mapNotNull { it as? JsonObject }
-                ?.firstOrNull { it["name"]?.jsonPrimitive?.contentOrNull?.endsWith(".apk") == true }
+            // Rilis berisi APK per prosesor: pilih yang cocok dengan HP ini (arm64 → 9droid.apk, 32-bit → 9droid-32bit.apk).
+            val apks = (o["assets"] as? JsonArray)?.mapNotNull { it as? JsonObject }
+                ?.filter { it["name"]?.jsonPrimitive?.contentOrNull?.endsWith(".apk") == true }.orEmpty()
+            val is64 = android.os.Build.SUPPORTED_ABIS.contains("arm64-v8a")
+            val wanted = if (is64) "9droid.apk" else "9droid-32bit.apk"
+            val apk = (apks.firstOrNull { it["name"]?.jsonPrimitive?.contentOrNull == wanted } ?: apks.firstOrNull())
                 ?.get("browser_download_url")?.jsonPrimitive?.contentOrNull ?: return@withContext null
             if (code <= BuildConfig.VERSION_CODE) return@withContext null
             Release(

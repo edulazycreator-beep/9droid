@@ -95,6 +95,26 @@ abstract class NineDroidDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Indeks teks penuh (FTS4) untuk pencarian isi pesan — jauh lebih cepat dari LIKE '%…%' pada ribuan pesan.
+         * Sengaja dibuat di luar skema Room (tabel tambahan + trigger), jadi tidak perlu migrasi versi database
+         * dan tidak bisa membuat aplikasi gagal dibuka bila perangkat tidak mendukung FTS (pencarian kembali ke LIKE).
+         */
+        object MessageSearchIndex : RoomDatabase.Callback() {
+            override fun onOpen(db: SupportSQLiteDatabase) {
+                runCatching {
+                    val exists = db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages_fts'").use { it.moveToFirst() }
+                    if (exists) return
+                    db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS `messages_fts` USING FTS4(`content` TEXT NOT NULL, content=`messages`)")
+                    db.execSQL("CREATE TRIGGER IF NOT EXISTS fts_msg_bu BEFORE UPDATE ON `messages` BEGIN DELETE FROM `messages_fts` WHERE `docid`=OLD.`rowid`; END")
+                    db.execSQL("CREATE TRIGGER IF NOT EXISTS fts_msg_bd BEFORE DELETE ON `messages` BEGIN DELETE FROM `messages_fts` WHERE `docid`=OLD.`rowid`; END")
+                    db.execSQL("CREATE TRIGGER IF NOT EXISTS fts_msg_au AFTER UPDATE ON `messages` BEGIN INSERT INTO `messages_fts`(`docid`, `content`) VALUES (NEW.`rowid`, NEW.`content`); END")
+                    db.execSQL("CREATE TRIGGER IF NOT EXISTS fts_msg_ai AFTER INSERT ON `messages` BEGIN INSERT INTO `messages_fts`(`docid`, `content`) VALUES (NEW.`rowid`, NEW.`content`); END")
+                    db.execSQL("INSERT INTO `messages_fts`(`messages_fts`) VALUES('rebuild')")
+                }
+            }
+        }
+
         fun build(context: Context): NineDroidDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
@@ -102,6 +122,7 @@ abstract class NineDroidDatabase : RoomDatabase() {
                 "ninedroid.db"
             )
                 .addMigrations(MIGRATION_1_2)
+                .addCallback(MessageSearchIndex)
                 .fallbackToDestructiveMigrationOnDowngrade()
                 .build()
     }

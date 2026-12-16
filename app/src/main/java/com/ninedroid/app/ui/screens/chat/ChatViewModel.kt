@@ -50,6 +50,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -352,6 +354,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             chatRepo.deleteSession(id)
             container.answerVariants.clearSession(id)
             container.vpsSync.noteDeleted(id)
+            com.ninedroid.app.data.repository.UsageStats.clear(id)
             if (local.value.sessionId == id) local.update { it.copy(sessionId = null) }
         }
     }
@@ -714,16 +717,36 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
         val sse = viewModelScope.launch {
             var drops = 0
             while (sseSupported && drops < 6) {
+                // Hemat baterai & kuota: stream hanya saat aplikasi terlihat. Di latar, long-poll ringan +
+                // notifikasi selesai tetap jalan; begitu dibuka lagi stream tersambung dan menyusul teksnya.
+                com.ninedroid.app.system.AppForeground.visible.first { it }
                 var ended = false
-                val ok = try {
+                var paused = false
+                val ok: Boolean? = try {
                     val st = local.value.streaming
-                    remote.stream(runId, st.text.length, st.reasoning.length) { ev, d ->
-                        sseLive = true
-                        when (ev) {
-                            "text" -> local.update { s -> s.copy(streaming = s.streaming.copy(text = spliceAt(s.streaming.text, d.num("o").toInt(), d.str("d").orEmpty()))) }
-                            "think" -> local.update { s -> s.copy(streaming = s.streaming.copy(reasoning = spliceAt(s.streaming.reasoning, d.num("o").toInt(), d.str("d").orEmpty()))) }
-                            "tool" -> local.update { s -> s.copy(streaming = s.streaming.copy(liveTool = JsonObjectLive(d))) }
-                            "end" -> ended = true
+                    kotlinx.coroutines.coroutineScope {
+                        val conn = async {
+                            remote.stream(runId, st.text.length, st.reasoning.length) { ev, d ->
+                                sseLive = true
+                                when (ev) {
+                                    "text" -> local.update { s -> s.copy(streaming = s.streaming.copy(text = spliceAt(s.streaming.text, d.num("o").toInt(), d.str("d").orEmpty()))) }
+                                    "think" -> local.update { s -> s.copy(streaming = s.streaming.copy(reasoning = spliceAt(s.streaming.reasoning, d.num("o").toInt(), d.str("d").orEmpty()))) }
+                                    "tool" -> local.update { s -> s.copy(streaming = s.streaming.copy(liveTool = JsonObjectLive(d))) }
+                                    "end" -> ended = true
+                                }
+                            }
+                        }
+                        val watch = launch {
+                            com.ninedroid.app.system.AppForeground.visible.first { !it }
+                            paused = true
+                            conn.cancel()
+                        }
+                        try {
+                            conn.await()
+                        } catch (e: CancellationException) {
+                            if (paused) true else throw e
+                        } finally {
+                            watch.cancel()
                         }
                     }
                 } catch (e: CancellationException) {
@@ -733,6 +756,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
                 } finally {
                     sseLive = false
                 }
+                if (paused) continue
                 when {
                     ok == false -> sseSupported = false   // runner lama: tetap pakai long-poll
                     ended -> break
@@ -746,7 +770,9 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
                 val t0 = System.currentTimeMillis()
                 val run = try {
                     val cur = local.value.streaming
-                    remote.poll(runId, rev, textLen = if (sseLive) null else cur.text.length, textWake = !sseLive).also { failures = 0 }
+                    // Di latar: hanya bangun saat struktur berubah (langkah/selesai), bukan tiap kata.
+                    val wantText = !sseLive && com.ninedroid.app.system.AppForeground.isVisible
+                    remote.poll(runId, rev, textLen = if (wantText) cur.text.length else null, textWake = wantText).also { failures = 0 }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

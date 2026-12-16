@@ -267,7 +267,8 @@ object OpenAiAdapter : WireAdapter {
             obj["usage"].obj()?.let { u ->
                 usage = StreamEvent.Usage(
                     u["prompt_tokens"].int() ?: 0,
-                    u["completion_tokens"].int() ?: 0
+                    u["completion_tokens"].int() ?: 0,
+                    u["prompt_tokens_details"].obj()?.get("cached_tokens").int() ?: u["prompt_cache_hit_tokens"].int() ?: 0
                 )
             }
             val choice = obj["choices"].arr()?.firstOrNull().obj() ?: return out
@@ -459,6 +460,7 @@ object AnthropicAdapter : WireAdapter {
         private val order = mutableListOf<Int>()
         private var inputTokens = 0
         private var outputTokens = 0
+        private var cacheRead = 0
         private var stopReason: String? = null
         private var finished = false
         override var isDone: Boolean = false
@@ -476,6 +478,7 @@ object AnthropicAdapter : WireAdapter {
                     inputTokens = (usage?.get("input_tokens").int() ?: 0) +
                         ((usage?.get("cache_creation_input_tokens").int() ?: 0) * 5 / 4) +
                         ((usage?.get("cache_read_input_tokens").int() ?: 0) / 10)
+                    cacheRead = usage?.get("cache_read_input_tokens").int() ?: 0
                     outputTokens = usage?.get("output_tokens").int() ?: outputTokens
                 }
                 "content_block_start" -> {
@@ -518,7 +521,7 @@ object AnthropicAdapter : WireAdapter {
                     )
                 }
             if (calls.isNotEmpty()) out += StreamEvent.ToolCalls(calls)
-            out += StreamEvent.Usage(inputTokens, outputTokens)
+            out += StreamEvent.Usage(inputTokens, outputTokens, cacheRead)
             out += StreamEvent.Finished(stopReason)
             return out
         }
@@ -682,7 +685,8 @@ object GeminiAdapter : WireAdapter {
             obj["usageMetadata"].obj()?.let { u ->
                 usage = StreamEvent.Usage(
                     u["promptTokenCount"].int() ?: 0,
-                    (u["candidatesTokenCount"].int() ?: 0) + (u["thoughtsTokenCount"].int() ?: 0)
+                    (u["candidatesTokenCount"].int() ?: 0) + (u["thoughtsTokenCount"].int() ?: 0),
+                    u["cachedContentTokenCount"].int() ?: 0
                 )
             }
             val cand = obj["candidates"].arr()?.firstOrNull().obj() ?: return

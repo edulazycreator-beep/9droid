@@ -586,7 +586,7 @@ private val SETTINGS_INDEX = listOf(
     Triple("Suara (bicara & dengarkan)", "Suara & tampilan", true),
     Triple("Tampilan", "Suara & tampilan", true),
     Triple("Tema terang / gelap", "Suara & tampilan", true),
-    Triple("Maskot 3D (ekspresi & animasi)", "Suara & tampilan", true),
+    Triple("Maskot (ekspresi & animasi)", "Suara & tampilan", true),
     Triple("Kurangi animasi", "Suara & tampilan", true),
     Triple("Suara natural", "Suara & tampilan", true),
     Triple("Kloning suaraku (rekam / unggah audio)", "Suara & tampilan", true),

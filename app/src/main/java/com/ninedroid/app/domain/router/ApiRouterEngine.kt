@@ -274,7 +274,12 @@ class ApiRouterEngine(
                         is StreamEvent.TextDelta -> { emittedContent = true; outChars += ev.text.length }
                         is StreamEvent.ReasoningDelta -> { emittedContent = true; outChars += ev.text.length }
                         is StreamEvent.ToolCalls -> { emittedContent = true; outChars += ev.calls.sumOf { it.arguments.length } }
-                        is StreamEvent.Usage -> { prompt = ev.promptTokens; completion = ev.completionTokens }
+                        is StreamEvent.Usage -> {
+                            prompt = ev.promptTokens; completion = ev.completionTokens
+                            // Catat token yang terbaca dari cache untuk statistik hemat per chat.
+                            kotlin.coroutines.coroutineContext[com.ninedroid.app.domain.agent.tools.ChatSessionScope]?.sessionId
+                                ?.let { sid -> com.ninedroid.app.data.repository.UsageStats.addCached(sid, ev.cachedTokens) }
+                        }
                         is StreamEvent.Finished -> Unit
                     }
                     listener.onEvent(ev)

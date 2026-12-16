@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.RawQuery
 import androidx.room.Transaction
 import androidx.room.Upsert
 import com.ninedroid.app.data.local.entity.AgentProfileEntity
@@ -185,6 +186,13 @@ interface ChatDao {
 
     @Query("SELECT DISTINCT sessionId FROM messages WHERE content LIKE '%' || :q || '%'")
     suspend fun searchSessionIds(q: String): List<String>
+
+    /** Pencarian lewat indeks FTS (lihat NineDroidDatabase.MessageSearchIndex). */
+    @RawQuery
+    suspend fun rawSessionIds(q: androidx.sqlite.db.SupportSQLiteQuery): List<String>
+
+    @RawQuery(observedEntities = [MessageEntity::class])
+    suspend fun rawMessages(q: androidx.sqlite.db.SupportSQLiteQuery): List<MessageEntity>
 
     @Query("SELECT * FROM messages WHERE isError = 0 AND content LIKE '%' || :q || '%' ORDER BY createdAt DESC LIMIT :limit")
     suspend fun searchMessages(q: String, limit: Int): List<MessageEntity>

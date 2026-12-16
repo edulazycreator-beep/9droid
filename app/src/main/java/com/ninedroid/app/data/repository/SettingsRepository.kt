@@ -74,7 +74,7 @@ data class AppSettings(
     val clarifyFirst: Boolean = true,
     /** Grup cadangan saat grup agent gagal (diisi oleh "Atur 3 grup otomatis"). */
     val fallbackGroupId: String? = null,
-    /** Maskot 3D (Filament); mati = versi 2D ringan. */
+    /** Tidak dipakai lagi (maskot kini selalu 2D); disimpan agar data lama tetap terbaca. */
     val mascot3d: Boolean = true,
     /** Kepala maskot mengikuti kemiringan HP. */
     val mascotGyro: Boolean = true,

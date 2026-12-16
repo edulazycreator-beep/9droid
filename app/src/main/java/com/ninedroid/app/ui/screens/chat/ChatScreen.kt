@@ -868,6 +868,11 @@ private fun SessionMenu(
     showResults: Boolean = true
 ) {
     var renaming by remember { mutableStateOf(false) }
+    var showStats by remember { mutableStateOf(false) }
+    if (showStats && session != null) {
+        ChatStatsDialog(session, onDismiss = { showStats = false; onDismiss() })
+        return
+    }
     var title by remember(session?.id) { mutableStateOf(session?.title.orEmpty()) }
     var confirmDelete by remember { mutableStateOf(false) }
     var pickFolder by remember { mutableStateOf(false) }
@@ -950,6 +955,7 @@ private fun SessionMenu(
                     actions.onShareLink(session.id)
                     onDismiss()
                 }
+                MenuRow(NineIcons.Pulse, "Statistik chat") { showStats = true }
                 MenuRow(NineIcons.File, "Ekspor ke Markdown") {
                     actions.onExportSession(session.id)
                     onDismiss()
@@ -2289,6 +2295,54 @@ private fun ScheduleDialog(onDismiss: () -> Unit, onPick: (Long) -> Unit) {
             Text("Isi kolom chat dikirim ke agent VPS pada waktu yang dipilih.", style = MaterialTheme.typography.bodySmall,
                 color = NineColors.TertiaryText, modifier = Modifier.padding(horizontal = 22.dp, vertical = 4.dp))
             options.forEach { (label, t) -> MenuRow(NineIcons.History, label) { onPick(t) } }
+        }
+    }
+}
+
+/** Statistik satu chat: token, biaya, dan token yang dihemat oleh cache prompt. */
+@Composable
+private fun ChatStatsDialog(session: ChatSessionEntity, onDismiss: () -> Unit) {
+    val c = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container
+    val msgs by androidx.compose.runtime.produceState<List<MessageEntity>?>(null, session.id) { value = c.chatRepository.getMessages(session.id) }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.widthIn(max = 400.dp).background(NineColors.Elevated, Radius.Panel).padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Statistik chat", style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText)
+            val m = msgs
+            if (m == null) {
+                Text("Menghitung…", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+            } else {
+                val prompt = m.sumOf { it.promptTokens.toLong() }
+                val completion = m.sumOf { it.completionTokens.toLong() }
+                val cost = m.sumOf { it.costMicros }
+                val cached = com.ninedroid.app.data.repository.UsageStats.cached(session.id)
+                val answers = m.count { it.role == com.ninedroid.app.data.model.MessageRole.ASSISTANT && !it.isError }
+                @Composable fun row(k: String, v: String) {
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(k, style = MaterialTheme.typography.bodyMedium, color = NineColors.SecondaryText, modifier = Modifier.weight(1f))
+                        Text(v, style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText)
+                    }
+                }
+                row("Pesan", "${m.size} (${answers} jawaban)")
+                row("Token masuk", formatTokens(prompt))
+                row("Token keluar", formatTokens(completion))
+                if (cost > 0) row("Perkiraan biaya", PricingCatalog.formatUsd(cost))
+                row("Dibaca dari cache", if (cached > 0) "${formatTokens(cached)} token" else "—")
+                if (cached > 0 && prompt > 0) {
+                    val pct = (cached * 100 / (prompt + cached).coerceAtLeast(1)).coerceIn(0, 100)
+                    Text(
+                        "±$pct% prompt dibaca dari cache penyedia — lebih murah & lebih cepat.",
+                        style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
+                    )
+                }
+                Text(
+                    "Cache tercatat untuk jawaban yang dikerjakan di HP. Di VPS, runner juga memakai cache prompt dan hanya memuat tool yang dibutuhkan.",
+                    style = MaterialTheme.typography.bodySmall, color = NineColors.FaintText
+                )
+            }
+            GhostButton("Tutup", onClick = onDismiss, color = NineColors.SecondaryText)
         }
     }
 }

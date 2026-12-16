@@ -62,7 +62,8 @@ sealed interface StreamEvent {
     data class TextDelta(val text: String) : StreamEvent
     data class ReasoningDelta(val text: String) : StreamEvent
     data class ToolCalls(val calls: List<ToolCall>) : StreamEvent
-    data class Usage(val promptTokens: Int, val completionTokens: Int) : StreamEvent
+    /** [cachedTokens] = token prompt yang dibaca dari cache penyedia (lebih murah & cepat). */
+    data class Usage(val promptTokens: Int, val completionTokens: Int, val cachedTokens: Int = 0) : StreamEvent
     data class Finished(val reason: String?) : StreamEvent
 }
 

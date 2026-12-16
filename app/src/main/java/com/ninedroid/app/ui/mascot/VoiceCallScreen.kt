@@ -45,7 +45,7 @@ import com.ninedroid.app.ui.theme.NineColors
 import com.ninedroid.app.ui.theme.NineIcons
 
 /**
- * Layar panggilan suara dengan maskot 3D besar: dengar → kenali → agent menjawab → dibacakan per kalimat,
+ * Layar panggilan suara dengan maskot besar: dengar → kenali → agent menjawab → dibacakan per kalimat,
  * bisa dipotong kapan saja, lalu mendengar lagi tanpa disentuh.
  */
 @OptIn(ExperimentalLayoutApi::class)
