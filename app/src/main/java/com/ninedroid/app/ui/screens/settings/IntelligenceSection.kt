@@ -57,7 +57,7 @@ private val STYLES = listOf(
 
 /** Pengaturan "kecerdasan": gaya jawaban, pencarian web, ingatan, dan skills. */
 @Composable
-fun IntelligenceRows() {
+fun IntelligenceRows(part: String = "all") {
     val container = (LocalContext.current.applicationContext as NineDroidApplication).container
     val settings by container.settingsRepository.settings.collectAsState()
     val memories by container.memoryStore.items.collectAsState()
@@ -66,10 +66,13 @@ fun IntelligenceRows() {
     var runnerOk by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(Unit) { runnerOk = runCatching { container.runnerApi.isConnected() }.getOrDefault(false) }
 
+    val basic = part != "advanced"
+    val advanced = part != "basic"
+    if (basic) {
     SwitchRow(
-        title = "Mode VPS",
+        title = "Kerjakan di VPS",
         subtitle = if (runnerOk) "Semua chat dikerjakan agent di VPS — tetap jalan walau aplikasi ditutup atau HP mati"
-        else "Hubungkan VPS Runner dulu (Pengaturan → Integrasi) untuk menjalankan semua chat di VPS",
+        else "Hubungkan VPS Runner dulu (Pengaturan → Koneksi) untuk menjalankan semua chat di VPS",
         checked = settings.vpsMode && runnerOk,
         onCheckedChange = { v -> if (runnerOk || !v) container.settingsRepository.update { it.copy(vpsMode = v) } },
         horizontalPadding = 18.dp
@@ -86,6 +89,28 @@ fun IntelligenceRows() {
     )
     Divider(inset = 68.dp)
     ListRow(
+        title = "Gaya jawaban",
+        subtitle = (STYLES.firstOrNull { it.first == settings.responseStyle }?.second?.first ?: "Standar") + " · " +
+            (AutoSetup.LANGUAGES.firstOrNull { it.first == settings.replyLanguage }?.second?.first ?: "Ikuti bahasaku"),
+        leading = { IconBadge(NineIcons.Chat) },
+        trailing = { Chevron() },
+        horizontalPadding = 18.dp,
+        onClick = { sheet = "style" }
+    )
+    Divider(inset = 68.dp)
+    ListRow(
+        title = "Ingatan",
+        subtitle = if (!settings.memoryEnabled) "Mati" else if (memories.isEmpty()) "Aktif · belum ada yang diingat"
+        else "Aktif · ${memories.size} hal diingat lintas chat",
+        leading = { IconBadge(NineIcons.Star) },
+        trailing = { Chevron() },
+        horizontalPadding = 18.dp,
+        onClick = { sheet = "memory" }
+    )
+    }
+    if (basic && advanced) Divider(inset = 68.dp)
+    if (advanced) {
+    ListRow(
         title = "Tugas bersamaan",
         subtitle = "Maks ${settings.maxParallelRuns} chat dikerjakan bersamaan di HP · sisanya antre (VPS tidak dibatasi)",
         subtitleMaxLines = 2,
@@ -93,15 +118,6 @@ fun IntelligenceRows() {
         trailing = { Chevron() },
         horizontalPadding = 18.dp,
         onClick = { sheet = "parallel" }
-    )
-    Divider(inset = 68.dp)
-    ListRow(
-        title = "Gaya jawaban",
-        subtitle = STYLES.firstOrNull { it.first == settings.responseStyle }?.second?.first ?: "Standar",
-        leading = { IconBadge(NineIcons.Chat) },
-        trailing = { Chevron() },
-        horizontalPadding = 18.dp,
-        onClick = { sheet = "style" }
     )
     Divider(inset = 68.dp)
     ListRow(
@@ -119,16 +135,6 @@ fun IntelligenceRows() {
     )
     Divider(inset = 68.dp)
     ListRow(
-        title = "Ingatan",
-        subtitle = if (!settings.memoryEnabled) "Mati" else if (memories.isEmpty()) "Aktif · belum ada yang diingat"
-        else "Aktif · ${memories.size} hal diingat lintas chat",
-        leading = { IconBadge(NineIcons.Star) },
-        trailing = { Chevron() },
-        horizontalPadding = 18.dp,
-        onClick = { sheet = "memory" }
-    )
-    Divider(inset = 68.dp)
-    ListRow(
         title = "Skills & perintah /",
         subtitle = "${skills.size} skill · ketik / di chat, mis. " + skills.take(3).joinToString(" ") { "/${it.name}" },
         subtitleMaxLines = 2,
@@ -137,13 +143,20 @@ fun IntelligenceRows() {
         horizontalPadding = 18.dp,
         onClick = { sheet = "skills" }
     )
+    }
 
     when (sheet) {
         "style" -> Sheet(title = "Gaya jawaban", subtitle = "Berlaku untuk semua agent", onDismiss = { sheet = null }) {
             STYLES.forEach { (key, label) ->
                 ChoiceRow(title = label.first, subtitle = label.second, selected = settings.responseStyle == key, onClick = {
                     container.settingsRepository.update { it.copy(responseStyle = key) }
-                    sheet = null
+                })
+            }
+            Text("Bahasa jawaban", style = MaterialTheme.typography.titleSmall, color = NineColors.PrimaryText,
+                modifier = Modifier.padding(top = 12.dp))
+            AutoSetup.LANGUAGES.forEach { (key, label) ->
+                ChoiceRow(title = label.first, subtitle = label.second, selected = settings.replyLanguage == key, onClick = {
+                    container.settingsRepository.update { it.copy(replyLanguage = key) }
                 })
             }
         }

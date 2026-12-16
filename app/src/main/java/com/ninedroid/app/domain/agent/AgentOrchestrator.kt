@@ -756,6 +756,12 @@ class AgentOrchestrator(
             "formal" -> append("\n\nGaya jawaban: formal dan profesional, bahasa baku.")
             "santai" -> append("\n\nGaya jawaban: santai dan bersahabat seperti teman, tetap jelas dan akurat.")
         }
+        when (settings.current.replyLanguage) {
+            "id" -> append("\n\nBahasa jawaban: selalu bahasa Indonesia, walau pengguna menulis dalam bahasa lain.")
+            "en" -> append("\n\nReply language: always answer in English, even if the user writes in another language.")
+            "ms" -> append("\n\nBahasa jawapan: sentiasa dalam Bahasa Melayu.")
+            else -> append("\n\nBahasa jawaban: ikuti bahasa yang dipakai pengguna di pesan terakhirnya.")
+        }
         if (deepThink) {
             append("\n\nMode BERPIKIR DALAM aktif: sebelum menjawab atau bertindak, analisis masalah secara menyeluruh — ")
             append("pahami tujuan sebenarnya, pertimbangkan beberapa pendekatan beserta kelemahannya, cari kasus tepi, ")

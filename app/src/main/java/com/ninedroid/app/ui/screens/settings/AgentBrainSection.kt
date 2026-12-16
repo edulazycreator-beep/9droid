@@ -23,14 +23,19 @@ import com.ninedroid.app.ui.theme.NineIcons
 
 /** Pengaturan "otak" agent: lanjut otomatis & model ringan untuk pekerjaan latar. */
 @Composable
-fun AgentBrainRows() {
+fun AgentBrainRows(part: String = "all") {
     val container = (LocalContext.current.applicationContext as NineDroidApplication).container
     val settings by container.settingsRepository.settings.collectAsState()
     val groups by container.providerRepository.groups.collectAsState(initial = emptyList())
     var pick by remember { mutableStateOf(false) }
 
-    OfflineRows()
-    Divider(inset = 18.dp)
+    // "model": model murah + batas biaya (halaman Model). "behavior": cara kerja agent (Perilaku → Lanjutan).
+    // "guest": mode tamu (Fitur tambahan). AI offline kini di Fitur tambahan.
+    if (part == "all") {
+        OfflineRows()
+        Divider(inset = 18.dp)
+    }
+    if (part == "all" || part == "guest") {
     var guestDialog by remember { mutableStateOf(false) }
     if (guestDialog) GuestPinDialog(enable = true, onDismiss = { guestDialog = false })
     com.ninedroid.app.ui.components.ListRow(
@@ -39,7 +44,9 @@ fun AgentBrainRows() {
         onClick = { guestDialog = true },
         horizontalPadding = 18.dp
     )
-    Divider(inset = 18.dp)
+    }
+    if (part == "all" || part == "behavior") {
+    if (part == "all") Divider(inset = 18.dp)
     com.ninedroid.app.ui.components.SwitchRow(
         "Tanya dulu sampai paham",
         "Sebelum mengerjakan tugas besar, agent bertanya (beberapa ronde bila perlu) lalu meminta konfirmasi ringkasannya",
@@ -83,7 +90,9 @@ fun AgentBrainRows() {
         format = { if (it.toInt() == 0) "Mati" else "${it.toInt()}×" },
         horizontalPadding = 18.dp
     )
-    Divider(inset = 18.dp)
+    }
+    if (part == "all" || part == "model") {
+    if (part == "all") Divider(inset = 18.dp)
     StepperRow(
         "Batas biaya per jawaban",
         "Bila biaya satu jawaban melewati batas ini, agent berhenti & minta izin untuk lanjut (HP & VPS)",
@@ -132,5 +141,6 @@ fun AgentBrainRows() {
                 )
             }
         }
+    }
     }
 }

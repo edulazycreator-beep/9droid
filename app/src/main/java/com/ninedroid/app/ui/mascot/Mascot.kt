@@ -50,7 +50,7 @@ private val EYE = Color(0xFFFAF8F9)
 
 /**
  * Maskot 9droid (2D, digambar langsung — ringan, tanpa mesin 3D).
- * Ketuk = malu · ketuk 5x cepat = pura-pura marah · tekan lama = senang dielus.
+ * Ketuk = malu · ketuk 2x = senang · ketuk 5x cepat = pura-pura marah · tahan = pengaturan maskot.
  */
 @Composable
 fun Mascot(
@@ -74,16 +74,22 @@ fun Mascot(
     LaunchedEffect(reaction) { if (reaction != null) { delay(1_400); reaction = null } }
     LaunchedEffect(taps) { if (taps > 0) { delay(900); taps = 0 } }
     val shown = reaction ?: if (listening) MascotMood.LISTENING else mood
+    // Tahan maskot = pengaturan maskot langsung di tempat (tanpa masuk Pengaturan).
+    var showSettings by remember { mutableStateOf(false) }
     val touch = if (!interactive) Modifier else Modifier.pointerInput(Unit) {
         detectTapGestures(
             onTap = { taps++; reaction = if (taps >= 5) MascotMood.ANGRY else MascotMood.SHY },
-            onLongPress = { reaction = MascotMood.HAPPY }
+            onDoubleTap = { reaction = MascotMood.HAPPY },
+            onLongPress = { showSettings = true }
         )
     }
     Box(modifier.size(size).then(touch), contentAlignment = Alignment.Center) {
         Mascot2D(shown, Modifier.fillMaxSize(), animate = !settings.reduceMotion, level = if (talking) level else { { 0f } })
         MoodOverlay(shown, size)
     }
+    if (showSettings) com.ninedroid.app.ui.components.Sheet(
+        title = "Maskot", subtitle = "Ketuk = malu · ketuk 2x = senang · ketuk 5x = pura-pura marah", onDismiss = { showSettings = false }
+    ) { MascotSettingsRows() }
 }
 
 /** Hiasan 2D di atas maskot: tanda tanya, Zzz, bintang, tanda seru. */

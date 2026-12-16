@@ -49,7 +49,7 @@ private fun older(v: String?, want: String): Boolean {
 
 /** Kartu ringkas status VPS: versi runner (+ tombol perbarui), mesin suara, AI lokal, beban — tanpa perlu SSH. */
 @Composable
-fun VpsStatusCard() {
+fun VpsStatusCard(embedded: Boolean = false) {
     val c = (LocalContext.current.applicationContext as NineDroidApplication).container
     val scope = rememberCoroutineScope()
     var info by remember { mutableStateOf<JsonObject?>(null) }
@@ -70,7 +70,10 @@ fun VpsStatusCard() {
     val version = info?.str("version")
     val needsAction = (version != null && older(version, RUNNER_WANTED)) || ai?.bool("installed") == false || msg != null
     if (!needsAction) return
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(top = 12.dp).background(NineColors.Surface, Radius.Panel)) {
+    Column(
+        if (embedded) Modifier.fillMaxWidth()
+        else Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(top = 12.dp).background(NineColors.Surface, Radius.Panel)
+    ) {
         Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row {
                 Text("VPS Runner " + (version?.let { "v$it" } ?: "…"), style = MaterialTheme.typography.bodyLarge,

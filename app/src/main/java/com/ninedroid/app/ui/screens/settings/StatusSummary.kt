@@ -146,7 +146,19 @@ fun StatusSummary(onOpenKeys: () -> Unit) {
                     modifier = Modifier.padding(bottom = 6.dp)
                 )
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
+            // Satu ringkasan untuk semuanya (key, GitHub, VPS): langsung tahu ada masalah atau tidak.
+            val problems = listOfNotNull(
+                "API key".takeIf { list != null && active == 0 },
+                "VPS".takeIf { vpsConfigured && vps == false }
+            )
+            Text(
+                if (list == null) "Memeriksa…" else if (problems.isEmpty()) "✅ Semua baik" else "⚠️ ${problems.size} perlu perhatian: ${problems.joinToString()}",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (problems.isEmpty()) NineColors.SecondaryText else NineColors.StatusError,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+            Spacer(Modifier.height(10.dp))
             Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(1.dp).background(NineColors.Hairline))
             Spacer(Modifier.height(4.dp))
             StatusLine(
@@ -187,6 +199,8 @@ fun StatusSummary(onOpenKeys: () -> Unit) {
                 },
                 onClick = if (vps == true) ({ showVps = true }) else null
             )
+            // Pemberitahuan runner (perlu update / AI lokal belum terpasang) masuk ke kartu yang sama.
+            VpsStatusCard(embedded = true)
         }
     }
     if (showVps) VpsPanel(onDismiss = { showVps = false })

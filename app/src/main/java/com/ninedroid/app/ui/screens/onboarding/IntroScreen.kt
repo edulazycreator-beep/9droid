@@ -1,5 +1,6 @@
 package com.ninedroid.app.ui.screens.onboarding
 
+import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -81,7 +82,10 @@ fun IntroScreen(onDone: () -> Unit) {
             )
         )
     }
-    var index by remember { mutableIntStateOf(0) }
+    // Bisa digeser kiri/kanan seperti aplikasi pada umumnya; tombol Lanjut tetap ada.
+    val pager = androidx.compose.foundation.pager.rememberPagerState { pages.size }
+    val index = pager.currentPage
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     Column(
         Modifier
             .fillMaxSize()
@@ -92,11 +96,9 @@ fun IntroScreen(onDone: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), horizontalArrangement = Arrangement.End) {
             GhostButton("Lewati", onClick = onDone, color = NineColors.TertiaryText)
         }
-        AnimatedContent(
-            targetState = index,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            modifier = Modifier.weight(1f),
-            label = "intro"
+        androidx.compose.foundation.pager.HorizontalPager(
+            state = pager,
+            modifier = Modifier.weight(1f)
         ) { i ->
             val p = pages[i]
             AmbientGlowBox(Modifier.fillMaxSize(), intensity = 0.18f, spread = 0.9f, bias = Offset(0.85f, 0.15f)) {
@@ -138,7 +140,9 @@ fun IntroScreen(onDone: () -> Unit) {
             PrimaryButton(
                 if (index < pages.lastIndex) "Lanjut" else "Mulai",
                 icon = NineIcons.ChevronRight,
-                onClick = { if (index < pages.lastIndex) index++ else onDone() }
+                onClick = {
+                    if (index < pages.lastIndex) scope.launch { pager.animateScrollToPage(index + 1) } else onDone()
+                }
             )
         }
     }

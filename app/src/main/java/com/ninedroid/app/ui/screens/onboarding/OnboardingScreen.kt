@@ -118,20 +118,25 @@ fun OnboardingScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (state.step > 0) IconCircleButton(NineIcons.Back, "Kembali", { onStep(state.step - 1) }) else Spacer(Modifier.size(44.dp))
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center) {
-                repeat(3) { i ->
-                    Box(
-                        Modifier
-                            .padding(horizontal = 3.dp)
-                            .width(if (i == state.step) 22.dp else 6.dp)
-                            .height(6.dp)
-                            .background(if (i <= state.step) NineColors.PrimaryText else NineColors.Elevated, Radius.Pill)
-                    )
+            // Tiga langkah saja: Key → Atur → Mulai. Bilah progres bersegmen + nama langkah.
+            Column(Modifier.weight(1f).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    repeat(3) { i ->
+                        Box(
+                            Modifier.width(40.dp).height(4.dp)
+                                .background(if (i <= state.step) NineColors.PrimaryText else NineColors.Elevated, Radius.Pill)
+                        )
+                    }
                 }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Langkah ${state.step + 1} dari 3 · " + listOf("API key", "Cara kerja", "Mulai")[state.step.coerceIn(0, 2)],
+                    style = MaterialTheme.typography.labelSmall, color = NineColors.TertiaryText
+                )
             }
             GhostButton(
-                "Lewati",
-                onClick = { if (state.step == 1) onStep(2) else onFinish() },
+                if (state.step < 2) "Lewati" else "Selesai",
+                onClick = { if (state.step < 2) onStep(state.step + 1) else onFinish() },
                 color = NineColors.TertiaryText
             )
         }
@@ -145,8 +150,8 @@ fun OnboardingScreen(
         ) { step ->
             when (step) {
                 0 -> ConnectStep(state, onSelectType, onSecret, onCustomUrl, onCustomModel, onTest)
-                1 -> GitHubStep(state, onGitHubToken, onConnectGitHub)
-                else -> GoalStep(onGoal)
+                1 -> SetupStep(onNext = { onStep(2) })
+                else -> GoalStep(onGoal, github = { GitHubCard(state, onGitHubToken, onConnectGitHub) })
             }
         }
     }
@@ -212,9 +217,9 @@ private fun ConnectStep(
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Hubungkan API key", style = MaterialTheme.typography.headlineMedium, color = NineColors.PrimaryText)
+                Text("Hubungkan otak AI-nya", style = MaterialTheme.typography.headlineMedium, color = NineColors.PrimaryText)
                 Text(
-                    "Pilih satu untuk memulai. Provider & key lain bisa ditambah nanti di Pengaturan → API key.",
+                    "Pilih satu penyedia dan tempel API key-nya. Key disimpan terenkripsi di HP ini. Penyedia lain bisa ditambah kapan saja.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = NineColors.TertiaryText
                 )
@@ -295,65 +300,60 @@ private fun Done(onFinish: () -> Unit) {
     }
 }
 
-/** Langkah 2: hubungkan GitHub (opsional) untuk membuat aplikasi & website. */
+/** Langkah 2: "Atur otomatis" — 3 pertanyaan yang mengisi pengaturan awal. */
 @Composable
-private fun GitHubStep(state: OnboardingState, onToken: (String) -> Unit, onConnect: () -> Unit) {
+private fun SetupStep(onNext: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = NineSpacing.ScreenH, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Text("Atur cara kerjanya", style = MaterialTheme.typography.headlineMedium, color = NineColors.PrimaryText)
+        Text("Tiga pertanyaan singkat. Sisanya 9droid atur sendiri.", style = MaterialTheme.typography.bodyMedium, color = NineColors.TertiaryText)
+        com.ninedroid.app.ui.screens.settings.AutoSetupContent(onApplied = onNext, buttonLabel = "Lanjut")
+    }
+}
+
+/** GitHub opsional — dilipat di langkah terakhir, untuk yang ingin membuat aplikasi/website. */
+@Composable
+private fun GitHubCard(state: OnboardingState, onToken: (String) -> Unit, onConnect: () -> Unit) {
     val uri = LocalUriHandler.current
-    Column(Modifier.fillMaxSize()) {
-        Column(
-            Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = NineSpacing.ScreenH, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Text("Hubungkan GitHub", style = MaterialTheme.typography.headlineMedium, color = NineColors.PrimaryText)
-            Text(
-                "Opsional. Dibutuhkan untuk membuat aplikasi Android & website: agent membuat repo, menulis kode, " +
-                    "membangun APK, dan mempublikasikan website di akun GitHub-mu.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = NineColors.TertiaryText
-            )
-            Text(
-                "Buat Personal Access Token (fine-grained) dengan izin: Contents, Workflows, Administration, Pages " +
-                    "(Read and write) dan Actions (Read).",
-                style = MaterialTheme.typography.bodySmall,
-                color = NineColors.TertiaryText
-            )
-            GhostButton(
-                "Buat token di GitHub",
-                onClick = { uri.openUri("https://github.com/settings/personal-access-tokens/new") },
-                icon = NineIcons.Share
-            )
-            SoftTextField(
-                value = state.githubToken,
-                onValueChange = onToken,
-                label = "Token GitHub",
-                placeholder = "github_pat_…",
-                monospace = true,
-                isSecret = true
-            )
-            state.githubMessage?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall,
-                    color = if (it.startsWith("Terhubung")) NineColors.StatusActive else NineColors.StatusError)
+    var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val connected = state.githubMessage?.startsWith("Terhubung") == true
+    Column(
+        Modifier.fillMaxWidth().background(NineColors.Surface, Radius.Panel).pressable(scaleTo = 0.99f) { if (!connected) open = !open }.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("🐙", style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (connected) "GitHub tersambung" else "Sambungkan GitHub (opsional)", style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText)
+                Text(
+                    state.githubMessage?.takeIf { connected } ?: "Untuk membuat aplikasi Android & website. Bisa juga nanti di Pengaturan → Koneksi.",
+                    style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
+                )
             }
         }
-        PrimaryButton(
-            if (state.githubBusy) "Menghubungkan…" else "Hubungkan",
-            onClick = onConnect,
-            enabled = state.githubToken.isNotBlank() && !state.githubBusy,
-            loading = state.githubBusy,
-            icon = NineIcons.Key,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = NineSpacing.ScreenH, vertical = 16.dp)
-        )
+        if (open && !connected) {
+            Text(
+                "Buat Personal Access Token (fine-grained) dengan izin Contents, Workflows, Administration, Pages (Read and write) dan Actions (Read).",
+                style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText
+            )
+            GhostButton("Buat token di GitHub", onClick = { uri.openUri("https://github.com/settings/personal-access-tokens/new") }, icon = NineIcons.Share)
+            SoftTextField(value = state.githubToken, onValueChange = onToken, label = "Token GitHub", placeholder = "github_pat_…", monospace = true, isSecret = true)
+            state.githubMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = NineColors.StatusError) }
+            PrimaryButton(
+                if (state.githubBusy) "Menghubungkan…" else "Hubungkan",
+                onClick = onConnect, enabled = state.githubToken.isNotBlank() && !state.githubBusy, loading = state.githubBusy,
+                icon = NineIcons.Key, modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 }
 
 /** Langkah 3: pilih tujuan pertama. */
 @Composable
-private fun GoalStep(onGoal: (StartGoal) -> Unit) {
+private fun GoalStep(onGoal: (StartGoal) -> Unit, github: @Composable () -> Unit = {}) {
     Column(
         Modifier
             .fillMaxSize()
@@ -361,9 +361,10 @@ private fun GoalStep(onGoal: (StartGoal) -> Unit) {
             .padding(horizontal = NineSpacing.ScreenH, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Mau buat apa hari ini?", style = MaterialTheme.typography.headlineMedium, color = NineColors.PrimaryText)
-        Text("Pilih tujuan pertama. Semua bisa diakses lagi dari layar Chat.",
+        Text("Siap! Mau mulai dari mana?", style = MaterialTheme.typography.headlineMedium, color = NineColors.PrimaryText)
+        Text("Pilih satu untuk langsung mencoba. Atau ketuk Selesai untuk chat bebas.",
             style = MaterialTheme.typography.bodyMedium, color = NineColors.TertiaryText)
+        github()
         START_GOALS.forEach { g ->
             Row(
                 Modifier

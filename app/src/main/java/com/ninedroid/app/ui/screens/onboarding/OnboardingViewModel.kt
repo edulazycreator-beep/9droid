@@ -37,7 +37,7 @@ class OnboardingViewModel(private val container: AppContainer) : ViewModel() {
     val state: StateFlow<OnboardingState> = _state.asStateFlow()
 
     init {
-        // Sudah punya API key (mis. "Ulangi panduan awal"): mulai dari langkah GitHub.
+        // Sudah punya API key (mis. "Ulangi panduan awal"): mulai dari langkah "Atur cara kerja".
         viewModelScope.launch {
             if (container.providerRepository.getKeys().isNotEmpty()) _state.update { it.copy(step = 1) }
         }
@@ -109,7 +109,7 @@ class OnboardingViewModel(private val container: AppContainer) : ViewModel() {
                     val tools = container.mcpClient.listTools(server)
                     container.toolsRepository.updateMcpSync(server.id, tools, null)
                 }
-                _state.update { it.copy(githubBusy = false, githubMessage = "Terhubung sebagai @$login", step = 2) }
+                _state.update { it.copy(githubBusy = false, githubMessage = "Terhubung sebagai @$login") }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

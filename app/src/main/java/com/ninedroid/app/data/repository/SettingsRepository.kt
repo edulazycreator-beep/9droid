@@ -54,6 +54,12 @@ data class AppSettings(
     val autoApproveSessions: Set<String> = emptySet(),
     /** Maksimal pekerjaan agent di HP yang berjalan bersamaan (chat lain antre). */
     val maxParallelRuns: Int = 3,
+    /** Bahasa jawaban agent: auto (ikut bahasa pengguna) | id | en | ms. */
+    val replyLanguage: String = "auto",
+    /** Pilihan "Atur otomatis": hemat | seimbang | kualitas (kosong = belum pernah). */
+    val setupPriority: String = "",
+    /** Fitur tambahan yang dinyalakan pengguna (pengaturannya tampil di Pengaturan). */
+    val enabledExtras: Set<String> = emptySet(),
     /** Batas biaya per jawaban (USD). 0 = tanpa batas. Saat tercapai, agent berhenti & bertanya. */
     val budgetPerReplyUsd: Float = 0f,
     /** Tema: dark | light | system. */
@@ -154,6 +160,9 @@ class SettingsRepository(context: Context) {
         approvalMode = prefs.getString(K_APPROVAL, "ask") ?: "ask",
         autoApproveSessions = prefs.getStringSet(K_AUTO_SESS, emptySet())?.toSet() ?: emptySet(),
         maxParallelRuns = prefs.getInt(K_MAX_PARALLEL, 3),
+        replyLanguage = prefs.getString(K_REPLY_LANG, "auto") ?: "auto",
+        setupPriority = prefs.getString(K_SETUP_PRIORITY, "") ?: "",
+        enabledExtras = prefs.getStringSet(K_EXTRAS, emptySet())?.toSet() ?: emptySet(),
         budgetPerReplyUsd = prefs.getFloat(K_BUDGET, 0f),
         theme = prefs.getString(K_UI_THEME, "dark") ?: "dark",
         introSeen = prefs.getBoolean(K_INTRO, false),
@@ -220,6 +229,9 @@ class SettingsRepository(context: Context) {
             .putString(K_APPROVAL, next.approvalMode)
             .putStringSet(K_AUTO_SESS, next.autoApproveSessions)
             .putInt(K_MAX_PARALLEL, next.maxParallelRuns)
+            .putString(K_REPLY_LANG, next.replyLanguage)
+            .putString(K_SETUP_PRIORITY, next.setupPriority)
+            .putStringSet(K_EXTRAS, next.enabledExtras)
             .putFloat(K_BUDGET, next.budgetPerReplyUsd)
             .putString(K_UI_THEME, next.theme)
             .putBoolean(K_INTRO, next.introSeen)
@@ -286,6 +298,9 @@ class SettingsRepository(context: Context) {
         private const val K_APPROVAL = "approval_mode"
         private const val K_AUTO_SESS = "auto_approve_sessions"
         private const val K_MAX_PARALLEL = "max_parallel_runs"
+        private const val K_REPLY_LANG = "reply_language"
+        private const val K_SETUP_PRIORITY = "setup_priority"
+        private const val K_EXTRAS = "enabled_extras"
         private const val K_BUDGET = "budget_per_reply_usd"
         private const val K_UI_THEME = "ui_theme"
         private const val K_INTRO = "intro_seen"

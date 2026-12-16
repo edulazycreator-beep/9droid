@@ -57,6 +57,7 @@ fun VoiceCallScreen(
     onAnswer: (String?) -> Unit = {},
     onApproval: (Boolean) -> Unit = {}
 ) {
+    var showVoiceSettings by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val context = LocalContext.current
     val c = (context.applicationContext as NineDroidApplication).container
     val call = remember {
@@ -183,6 +184,11 @@ fun VoiceCallScreen(
                 CallButton(if (cs.phase == VoiceCall.Phase.MUTED) "Nyalakan mic" else "Bisukan", NineIcons.Mic, NineColors.Surface) { call.toggleMute() }
                 CallButton("Akhiri", NineIcons.Close, Color(0xFFE5383B)) { call.end(); onClose() }
                 CallButton("Potong", NineIcons.Stop, NineColors.Surface) { call.stopSpeaking() }
+                CallButton("Suara", NineIcons.Settings, NineColors.Surface) { showVoiceSettings = true }
+            }
+            // Pengaturan suara langsung dari layar panggilan.
+            if (showVoiceSettings) com.ninedroid.app.ui.components.Sheet(title = "Suara", onDismiss = { showVoiceSettings = false }) {
+                com.ninedroid.app.ui.screens.settings.VoiceQuickSettings()
             }
         }
     }

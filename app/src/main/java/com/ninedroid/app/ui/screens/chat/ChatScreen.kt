@@ -472,6 +472,8 @@ fun ChatScreen(
     var showSessionMenu by remember { mutableStateOf(false) }
     var showVps by remember { mutableStateOf(false) }
     var showResults by remember { mutableStateOf(false) }
+    // Tahan nama agent di bilah atas → pengaturan cepat (gaya, bahasa, model, berpikir dalam).
+    var showQuick by remember { mutableStateOf(false) }
     val appSettings = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication)
         .container.settingsRepository.settings.collectAsState().value
     val mascotPos = appSettings.mascotPosition
@@ -496,8 +498,10 @@ fun ChatScreen(
                 onMore = { showSessionMenu = true },
                 onNewChat = actions.onNewChat,
                 showMore = state.currentSession != null || state.vpsActive,
-                mascotMood = if (mascotPos == "top") com.ninedroid.app.ui.mascot.MascotMoods.remap(com.ninedroid.app.ui.mascot.MascotMood.from(state), appSettings.mascotMoods) else null
+                mascotMood = if (mascotPos == "top") com.ninedroid.app.ui.mascot.MascotMoods.remap(com.ninedroid.app.ui.mascot.MascotMood.from(state), appSettings.mascotMoods) else null,
+                onAgentLong = { showQuick = true }
             )
+            if (showQuick) QuickChatSettings(state, actions, onDismiss = { showQuick = false })
             // Tugas di chat lain yang masih berjalan: satu ketuk untuk melihat / berpindah / menghentikan.
             val otherRuns = state.activeRuns.values.filter { it.sessionId != state.currentSession?.id }
             var showRunning by remember { mutableStateOf(false) }
@@ -579,6 +583,7 @@ fun ChatScreen(
     if (showVps) com.ninedroid.app.ui.screens.settings.VpsPanel(onDismiss = { showVps = false })
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ChatTopBar(
     agent: AgentProfileEntity?,
@@ -590,7 +595,8 @@ private fun ChatTopBar(
     onMore: () -> Unit,
     onNewChat: () -> Unit,
     showMore: Boolean = hasSession,
-    mascotMood: com.ninedroid.app.ui.mascot.MascotMood? = null
+    mascotMood: com.ninedroid.app.ui.mascot.MascotMood? = null,
+    onAgentLong: () -> Unit = {}
 ) {
     Row(
         Modifier
@@ -605,7 +611,7 @@ private fun ChatTopBar(
             Row(
                 Modifier
                     .background(NineColors.Surface, Radius.Pill)
-                    .pressable(enabled = canSwitch, scaleTo = 0.96f, onClick = onAgent)
+                    .combinedClickable(onClick = { if (canSwitch) onAgent() }, onLongClick = onAgentLong)
                     .padding(start = 5.dp, end = 14.dp, top = 5.dp, bottom = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2454,6 +2460,37 @@ private fun RunningPanel(state: ChatUiState, actions: ChatActions, onDismiss: ()
                     MenuRow(NineIcons.Chat, f.title) { actions.onOpenSession(f.id); onDismiss() }
                 }
             }
+        }
+    }
+}
+
+/** Pengaturan cepat dari chat (tahan nama agent): gaya & bahasa jawaban, model agent, berpikir dalam, rencana dulu. */
+@Composable
+private fun QuickChatSettings(state: ChatUiState, actions: ChatActions, onDismiss: () -> Unit) {
+    val c = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container
+    val settings by c.settingsRepository.settings.collectAsState()
+    val scope = rememberCoroutineScope()
+    val agent = state.selectedAgent
+    Sheet(title = "Pengaturan cepat", subtitle = "Berlaku langsung untuk chat berikutnya. Semua ada juga di Pengaturan.", onDismiss = onDismiss) {
+        Text("Cara berpikir", style = MaterialTheme.typography.titleSmall, color = NineColors.PrimaryText)
+        com.ninedroid.app.ui.components.SwitchRow("Berpikir dalam", "Lebih teliti untuk soal sulit, sedikit lebih lambat", state.deepThink, { actions.onToggleThink() })
+        com.ninedroid.app.ui.components.SwitchRow("Rencana dulu", "Agent menulis rencana dan menunggu persetujuanmu", state.planFirst, { actions.onTogglePlan() })
+        if (agent != null && state.routerGroups.size > 1) {
+            Text("Model untuk ${agent.name}", style = MaterialTheme.typography.titleSmall, color = NineColors.PrimaryText,
+                modifier = Modifier.padding(top = 10.dp))
+            state.routerGroups.forEach { (id, name) ->
+                com.ninedroid.app.ui.components.ChoiceRow(name, agent.routerGroupId == id, {
+                    scope.launch { c.agentRepository.save(agent.copy(routerGroupId = id)) }
+                })
+            }
+        }
+        Text("Gaya jawaban", style = MaterialTheme.typography.titleSmall, color = NineColors.PrimaryText, modifier = Modifier.padding(top = 10.dp))
+        listOf("default" to "Standar", "ringkas" to "Ringkas", "penjelasan" to "Penjelasan", "formal" to "Formal", "santai" to "Santai").forEach { (k, label) ->
+            com.ninedroid.app.ui.components.ChoiceRow(label, settings.responseStyle == k, { c.settingsRepository.update { it.copy(responseStyle = k) } })
+        }
+        Text("Bahasa jawaban", style = MaterialTheme.typography.titleSmall, color = NineColors.PrimaryText, modifier = Modifier.padding(top = 10.dp))
+        com.ninedroid.app.ui.screens.settings.AutoSetup.LANGUAGES.forEach { (k, v) ->
+            com.ninedroid.app.ui.components.ChoiceRow(v.first, settings.replyLanguage == k, { c.settingsRepository.update { it.copy(replyLanguage = k) } })
         }
     }
 }
