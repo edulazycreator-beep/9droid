@@ -98,7 +98,10 @@ private data class LocalState(
     val notice: String? = null,
     val question: PendingQuestion? = null,
     val deepThink: Boolean = false,
-    val planFirst: Boolean = false
+    val planFirst: Boolean = false,
+    /** Chat yang baru dihapus dan masih bisa diurungkan (disembunyikan dulu, dihapus permanen setelah jeda). */
+    val pendingDelete: Set<String> = emptySet(),
+    val undoSessionId: String? = null
 )
 
 /** Penanda akhir jawaban "mode rencana" — memunculkan tombol Jalankan / Ubah rencana. */
@@ -106,6 +109,7 @@ const val PLAN_MARKER = "⟦RENCANA⟧"
 
 data class ChatUiState(
     val sessions: List<ChatSessionEntity> = emptyList(),
+    val pendingDelete: Set<String> = emptySet(),
     val currentSession: ChatSessionEntity? = null,
     val messages: List<MessageEntity> = emptyList(),
     val agents: List<AgentProfileEntity> = emptyList(),
@@ -181,7 +185,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         agentRepo.agents,
         local,
         extras
-    ) { sessions, messages, agents, st, extra ->
+    ) { allSessions, messages, agents, st, extra ->
+        val sessions = if (st.pendingDelete.isEmpty()) allSessions else allSessions.filter { it.id !in st.pendingDelete }
         val selected = agents.firstOrNull { it.id == st.selectedAgentId }
             ?: agents.firstOrNull { it.isDefault }
             ?: agents.firstOrNull()
@@ -190,6 +195,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val q = st.searchQuery.trim().lowercase()
         ChatUiState(
             sessions = sessions,
+            pendingDelete = st.pendingDelete,
             currentSession = session,
             messages = messages,
             agents = agents,
@@ -281,8 +287,65 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun deleteSession(id: String) {
-        viewModelScope.launch {
+    /** Hapus dengan jeda urungkan (±6 dtk): chat disembunyikan dulu, baru dihapus permanen. */
+    fun deleteSession(id: String) = deleteSessions(setOf(id))
+
+    private var deleteJob: Job? = null
+
+    fun deleteSessions(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        // Penghapusan sebelumnya yang masih menunggu langsung dituntaskan.
+        val earlier = local.value.pendingDelete
+        deleteJob?.cancel()
+        if (earlier.isNotEmpty()) earlier.forEach { deleteSessionNow(it) }
+        val cur = local.value.sessionId
+        if (cur != null && cur in ids && local.value.streaming.active) stop()
+        local.update {
+            it.copy(
+                pendingDelete = ids,
+                undoSessionId = cur?.takeIf { c -> c in ids },
+                sessionId = if (cur != null && cur in ids) null else cur
+            )
+        }
+        deleteJob = viewModelScope.launch {
+            delay(6_000)
+            commitDelete()
+        }
+    }
+
+    fun undoDelete() {
+        deleteJob?.cancel()
+        local.update { it.copy(pendingDelete = emptySet(), sessionId = it.undoSessionId ?: it.sessionId, undoSessionId = null) }
+    }
+
+    private fun commitDelete() {
+        val ids = local.value.pendingDelete
+        local.update { it.copy(pendingDelete = emptySet(), undoSessionId = null) }
+        ids.forEach { deleteSessionNow(it) }
+    }
+
+    override fun onCleared() {
+        // Jangan tinggalkan chat "setengah terhapus" saat layar ditutup.
+        val ids = local.value.pendingDelete
+        if (ids.isNotEmpty()) kotlinx.coroutines.GlobalScope.launch { ids.forEach { purgeSession(it) } }
+        super.onCleared()
+    }
+
+    /** Coba ulang jawaban terakhir dengan grup router lain (provider/key/model berbeda). */
+    fun retryOtherGroup() {
+        val st = state.value
+        val last = st.messages.lastOrNull() ?: return
+        val cur = st.selectedAgent?.routerGroupId
+        val alt = st.routerGroups.keys.firstOrNull { it != cur }
+        if (alt == null) retryLast() else regenerate(last.id, alt)
+    }
+
+    private fun deleteSessionNow(id: String) {
+        viewModelScope.launch { purgeSession(id) }
+    }
+
+    private suspend fun purgeSession(id: String) {
+        run {
             chatRepo.getMessages(id).forEach { m ->
                 AttachmentJson.decode(m.attachmentsJson).forEach { container.attachmentStore.delete(it) }
             }
@@ -1123,6 +1186,50 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     }
 
     private suspend fun runAgent(
+        initialSession: ChatSessionEntity,
+        agent: AgentProfileEntity,
+        history: List<MessageEntity>,
+        input: String,
+        attachments: List<Attachment>,
+        forceLocal: Boolean = false
+    ) {
+        runAgentInner(initialSession, agent, history, input, attachments, forceLocal)
+        maybeAutoTitle(initialSession.id, agent)
+    }
+
+    private val greetingOnly = Regex("(?i)^\\s*(hai+|halo+|hallo|hi+|hello|hey|tes|test|p|ping|assalamu'?alaikum|selamat (pagi|siang|sore|malam)|pagi|siang|malam)[\\s!.?]*$")
+    private val autoTitled = mutableSetOf<String>()
+
+    /**
+     * Judul otomatis dari isi percakapan (seperti Claude), dibuat sekali setelah ada isi yang berarti.
+     * Judul yang sudah diganti pengguna tidak disentuh.
+     */
+    private fun maybeAutoTitle(sessionId: String, agent: AgentProfileEntity) {
+        if (sessionId in autoTitled) return
+        viewModelScope.launch {
+            runCatching {
+                val session = chatRepo.getSession(sessionId) ?: return@launch
+                val msgs = chatRepo.getMessages(sessionId).filter { !it.isError }
+                val users = msgs.filter { it.role == MessageRole.USER }
+                if (users.isEmpty() || msgs.none { it.role == MessageRole.ASSISTANT }) return@launch
+                val first = users.first().content.lineSequence().firstOrNull()?.take(48).orEmpty()
+                val isAuto = session.title == first || session.title in setOf("Chat baru", "Percakapan", "") ||
+                    greetingOnly.matches(session.title)
+                if (!isAuto) { autoTitled += sessionId; return@launch }
+                // Sapaan saja ("Hai") belum cukup untuk judul — tunggu pesan yang berisi.
+                if (users.all { greetingOnly.matches(it.content.trim()) }) return@launch
+                autoTitled += sessionId
+                val group = container.settingsRepository.current.utilityGroupId ?: agent.routerGroupId
+                val title = container.summarizer.title(group, msgs)
+                if (title.length >= 3) {
+                    val fresh = chatRepo.getSession(sessionId) ?: return@launch
+                    if (fresh.title == session.title) chatRepo.updateSession(fresh.copy(title = title))
+                }
+            }
+        }
+    }
+
+    private suspend fun runAgentInner(
         initialSession: ChatSessionEntity,
         agent: AgentProfileEntity,
         history: List<MessageEntity>,

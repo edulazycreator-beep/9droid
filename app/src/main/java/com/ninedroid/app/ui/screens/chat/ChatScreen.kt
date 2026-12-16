@@ -90,6 +90,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.combinedClickable
 import com.ninedroid.app.data.local.entity.AgentProfileEntity
 import com.ninedroid.app.data.local.entity.ChatSessionEntity
 import com.ninedroid.app.data.local.entity.MessageEntity
@@ -156,6 +157,9 @@ data class ChatActions(
     val onNewChat: () -> Unit = {},
     val onOpenSession: (String) -> Unit = {},
     val onDeleteSession: (String) -> Unit = {},
+    val onDeleteSessions: (Set<String>) -> Unit = {},
+    val onUndoDelete: () -> Unit = {},
+    val onRetryOtherModel: (() -> Unit)? = null,
     val onRenameSession: (String, String) -> Unit = { _, _ -> },
     val onTogglePin: (String) -> Unit = {},
     val onExportSession: (String) -> Unit = {},
@@ -287,6 +291,13 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
             viewModel.dismissError()
         }
     }
+    LaunchedEffect(state.pendingDelete.size) {
+        if (state.pendingDelete.isNotEmpty()) {
+            val r = snackbar.showSnackbar("${state.pendingDelete.size} chat dihapus", actionLabel = "Urungkan",
+                duration = androidx.compose.material3.SnackbarDuration.Short)
+            if (r == androidx.compose.material3.SnackbarResult.ActionPerformed) viewModel.undoDelete()
+        }
+    }
     LaunchedEffect(state.notice) {
         state.notice?.let {
             viewModel.consumeNotice()
@@ -393,6 +404,9 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
                 onNewChat = viewModel::newChat,
                 onOpenSession = viewModel::openSession,
                 onDeleteSession = viewModel::deleteSession,
+                onDeleteSessions = viewModel::deleteSessions,
+                onUndoDelete = viewModel::undoDelete,
+                onRetryOtherModel = { viewModel.retryOtherGroup() },
                 onRenameSession = viewModel::renameSession,
                 onTogglePin = viewModel::togglePin,
                 onExportSession = { id ->
@@ -629,6 +643,11 @@ private fun HistorySheet(
     val links by folderStore.links.collectAsState()
     var folderFilter by remember { mutableStateOf<String?>(null) }
     var menuFor by remember { mutableStateOf<ChatSessionEntity?>(null) }
+    // Mode pilih banyak: tahan satu chat untuk mulai memilih.
+    var picked by remember { mutableStateOf(emptySet<String>()) }
+    var pickFolderFor by remember { mutableStateOf(emptySet<String>()) }
+    var confirmBulkDelete by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = picked.isNotEmpty()) { picked = emptySet() }
     var editingFolder by remember { mutableStateOf<com.ninedroid.app.data.repository.FolderStore.Folder?>(null) }
     editingFolder?.let { f ->
         FolderEditor(f, onDismiss = { editingFolder = null }, onSaved = { folderFilter = it.id; editingFolder = null },
@@ -640,11 +659,38 @@ private fun HistorySheet(
         subtitle = if (state.sessions.isEmpty()) "Belum ada percakapan" else "${state.sessions.size} percakapan",
         onDismiss = onDismiss,
         footer = {
-            PrimaryButton(
-                if (activeFolder != null) "Chat baru di ${activeFolder.name}" else "Chat baru",
-                onClick = { if (activeFolder != null) { actions.onNewChatInFolder(activeFolder.id); onDismiss() } else onNewChat() },
-                icon = NineIcons.Plus, modifier = Modifier.fillMaxWidth()
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (state.pendingDelete.isNotEmpty()) {
+                    // Hapus bisa diurungkan beberapa detik sebelum benar-benar terhapus.
+                    Row(
+                        Modifier.fillMaxWidth().background(NineColors.Elevated, Radius.Field).padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("${state.pendingDelete.size} chat dihapus", style = MaterialTheme.typography.bodyMedium,
+                            color = NineColors.SecondaryText, modifier = Modifier.weight(1f))
+                        GhostButton("Urungkan", onClick = actions.onUndoDelete, color = NineColors.PrimaryText)
+                    }
+                }
+                if (picked.isNotEmpty()) {
+                    val allPinned = state.sessions.filter { it.id in picked }.all { it.pinned }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${picked.size} dipilih", style = MaterialTheme.typography.titleSmall, color = NineColors.PrimaryText, modifier = Modifier.weight(1f))
+                        IconCircleButton(NineIcons.Pin, if (allPinned) "Lepas sematan" else "Sematkan", {
+                            state.sessions.filter { it.id in picked && it.pinned == allPinned }.forEach { actions.onTogglePin(it.id) }
+                            picked = emptySet()
+                        })
+                        IconCircleButton(NineIcons.Folder, "Pindahkan ke folder", { pickFolderFor = picked })
+                        IconCircleButton(NineIcons.Trash, "Hapus", { confirmBulkDelete = true })
+                        IconCircleButton(NineIcons.Close, "Batal", { picked = emptySet() })
+                    }
+                } else {
+                    PrimaryButton(
+                        if (activeFolder != null) "Chat baru di ${activeFolder.name}" else "Chat baru",
+                        onClick = { if (activeFolder != null) { actions.onNewChatInFolder(activeFolder.id); onDismiss() } else onNewChat() },
+                        icon = NineIcons.Plus, modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
         }
     ) {
         // Folder proyek: filter + buat/atur folder.
@@ -694,40 +740,124 @@ private fun HistorySheet(
                     onDismiss = { menuFor = null }
                 )
             }
-            state.filteredSessions.filter { folderFilter == null || links[it.id] == folderFilter }.forEach { s ->
-                val agent = state.agents.firstOrNull { it.id == s.agentProfileId }
-                val selected = s.id == state.currentSession?.id
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(if (selected) NineColors.Surface else Color.Transparent, Radius.Field)
-                ) {
-                    ListRow(
-                        title = s.title,
-                        subtitle = (folders.firstOrNull { it.id == links[s.id] }?.let { "${it.emoji} ${it.name} · " } ?: "") +
-                            "${agent?.name ?: "Agent"} · ${fmt.format(Date(s.updatedAt))}",
-                        leading = {
-                            Box(
-                                Modifier
-                                    .size(36.dp)
-                                    .background(NineColors.Elevated, Radius.Pill),
-                                contentAlignment = Alignment.Center
-                            ) { Text(agent?.emoji ?: "💬") }
-                        },
-                        trailing = {
-                            // Menu pilihan per chat: sematkan, ganti judul, folder, bagikan, ekspor, hapus.
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (s.pinned) Icon(NineIcons.Pin, "Disematkan", tint = NineColors.TertiaryText, modifier = Modifier.size(14.dp))
-                                IconCircleButton(NineIcons.More, "Opsi chat", { menuFor = s }, size = 36.dp, iconSize = 16.dp,
-                                    tint = NineColors.SecondaryText)
-                            }
-                        },
-                        onClick = { onOpen(s.id) },
-                        horizontalPadding = 12.dp
+            val visible = state.filteredSessions.filter { folderFilter == null || links[it.id] == folderFilter }
+            // Dikelompokkan per waktu seperti Claude; yang disematkan selalu di atas.
+            historyGroups(visible).forEach { (label, items) ->
+                Text(
+                    label, style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText,
+                    modifier = Modifier.padding(start = 12.dp, top = 14.dp, bottom = 4.dp)
+                )
+                items.forEach { s ->
+                    val agent = state.agents.firstOrNull { it.id == s.agentProfileId }
+                    HistoryRow(
+                        s = s,
+                        agentName = agent?.name, agentEmoji = agent?.emoji,
+                        folderLabel = folders.firstOrNull { it.id == links[s.id] }?.let { "${it.emoji} ${it.name}" },
+                        time = fmt.format(Date(s.updatedAt)),
+                        current = s.id == state.currentSession?.id,
+                        selecting = picked.isNotEmpty(),
+                        picked = s.id in picked,
+                        onClick = { if (picked.isNotEmpty()) picked = picked.toggle(s.id) else onOpen(s.id) },
+                        onLongClick = { picked = picked.toggle(s.id) },
+                        onMenu = { menuFor = s }
                     )
                 }
             }
         }
+    }
+    if (pickFolderFor.isNotEmpty()) {
+        Dialog(onDismissRequest = { pickFolderFor = emptySet() }) {
+            Column(Modifier.widthIn(max = 400.dp).background(NineColors.Elevated, Radius.Panel).padding(vertical = 14.dp)) {
+                Text("Pindahkan ${pickFolderFor.size} chat ke folder", style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText,
+                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp))
+                MenuRow(NineIcons.Close, "Tanpa folder") { pickFolderFor.forEach { folderStore.move(it, null) }; pickFolderFor = emptySet(); picked = emptySet() }
+                folders.forEach { f ->
+                    MenuRow(NineIcons.Folder, "${f.emoji} ${f.name}") { pickFolderFor.forEach { folderStore.move(it, f.id) }; pickFolderFor = emptySet(); picked = emptySet() }
+                }
+            }
+        }
+    }
+    if (confirmBulkDelete) {
+        ConfirmDialog(
+            title = "Hapus ${picked.size} chat?",
+            message = "Chat beserta lampirannya akan dihapus. Kamu masih bisa mengurungkannya beberapa detik.",
+            confirmLabel = "Hapus",
+            onConfirm = { actions.onDeleteSessions(picked); picked = emptySet(); confirmBulkDelete = false },
+            onDismiss = { confirmBulkDelete = false }
+        )
+    }
+}
+
+private fun Set<String>.toggle(id: String): Set<String> = if (id in this) this - id else this + id
+
+/** "Disematkan", "Hari ini", "Kemarin", "7 hari terakhir", "30 hari terakhir", lalu per bulan. */
+internal fun historyGroups(sessions: List<ChatSessionEntity>, now: Long = System.currentTimeMillis()): List<Pair<String, List<ChatSessionEntity>>> {
+    val cal = java.util.Calendar.getInstance().apply {
+        timeInMillis = now; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val today = cal.timeInMillis
+    val day = 86_400_000L
+    val month = SimpleDateFormat("MMMM yyyy", Locale("id", "ID"))
+    val out = LinkedHashMap<String, MutableList<ChatSessionEntity>>()
+    sessions.filter { it.pinned }.takeIf { it.isNotEmpty() }?.let { out["Disematkan"] = it.toMutableList() }
+    sessions.filter { !it.pinned }.sortedByDescending { it.updatedAt }.forEach { s ->
+        val label = when {
+            s.updatedAt >= today -> "Hari ini"
+            s.updatedAt >= today - day -> "Kemarin"
+            s.updatedAt >= today - 7 * day -> "7 hari terakhir"
+            s.updatedAt >= today - 30 * day -> "30 hari terakhir"
+            else -> month.format(Date(s.updatedAt)).replaceFirstChar { it.uppercase() }
+        }
+        out.getOrPut(label) { mutableListOf() }.add(s)
+    }
+    return out.map { it.key to it.value }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun HistoryRow(
+    s: ChatSessionEntity, agentName: String?, agentEmoji: String?, folderLabel: String?, time: String,
+    current: Boolean, selecting: Boolean, picked: Boolean,
+    onClick: () -> Unit, onLongClick: () -> Unit, onMenu: () -> Unit
+) {
+    val haptics = LocalHapticFeedback.current
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .background(
+                when {
+                    picked -> NineColors.Elevated
+                    current -> NineColors.Surface
+                    else -> Color.Transparent
+                }, Radius.Field
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onLongClick() }
+            )
+    ) {
+        ListRow(
+            title = s.title,
+            subtitle = (folderLabel?.let { "$it · " } ?: "") + "${agentName ?: "Agent"} · $time",
+            leading = {
+                Box(
+                    Modifier.size(36.dp).background(if (picked) NineColors.PrimaryText else NineColors.Elevated, Radius.Pill),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (picked) Icon(NineIcons.Check, null, tint = NineColors.InverseText, modifier = Modifier.size(18.dp))
+                    else Text(agentEmoji ?: "💬")
+                }
+            },
+            trailing = {
+                // Menu pilihan per chat: sematkan, ganti judul, folder, bagikan, ekspor, hapus.
+                if (!selecting) Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (s.pinned) Icon(NineIcons.Pin, "Disematkan", tint = NineColors.TertiaryText, modifier = Modifier.size(14.dp))
+                    IconCircleButton(NineIcons.More, "Opsi chat", onMenu, size = 36.dp, iconSize = 16.dp, tint = NineColors.SecondaryText)
+                }
+            },
+            horizontalPadding = 12.dp
+        )
     }
 }
 
@@ -1604,6 +1734,8 @@ private fun AssistantMessage(
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (isLast) SecondaryButton("Coba lagi", onClick = actions.onRetry, icon = NineIcons.Refresh)
                     if (isLast && err.vps) SecondaryButton("Kerjakan di HP", onClick = actions.onRetryLocal, icon = NineIcons.Swap)
+                    // Satu ketuk ke model/grup router lain bila penyebabnya key, kuota, atau penyedia.
+                    if (isLast && err.keys) actions.onRetryOtherModel?.let { SecondaryButton("Coba model lain", onClick = it, icon = NineIcons.Swap) }
                     if (err.keys) GhostButton("Buka API key", onClick = actions.onOpenKeys, icon = NineIcons.Key)
                     GhostButton(if (showRaw) "Sembunyikan detail" else "Detail", onClick = { showRaw = !showRaw }, color = NineColors.TertiaryText)
                 }

@@ -115,6 +115,35 @@ class ConversationSummarizer(private val router: ApiRouterEngine) {
         return out.toString().trim()
     }
 
+    /** Judul pendek (2–6 kata) dari isi percakapan — seperti judul otomatis di Claude. */
+    suspend fun title(groupId: String?, messages: List<MessageEntity>): String {
+        val transcript = buildString {
+            messages.take(6).forEach { m ->
+                append(if (m.role == MessageRole.USER) "Pengguna" else "Asisten").append(": ").append(m.content.take(800)).append("\n\n")
+            }
+        }
+        val out = StringBuilder()
+        router.stream(
+            groupId = groupId,
+            request = LlmRequest(
+                messages = listOf(
+                    LlmMessage.System("Kamu memberi judul percakapan. Balas HANYA judulnya: 2–6 kata, bahasa sama dengan percakapan, tanpa tanda kutip, tanpa titik di akhir, tanpa emoji."),
+                    LlmMessage.User(transcript + "Judul percakapan ini:")
+                ),
+                temperature = 0.2f,
+                maxTokens = 40
+            ),
+            listener = object : ApiRouterEngine.Listener {
+                override suspend fun onEvent(event: StreamEvent) {
+                    if (event is StreamEvent.TextDelta) out.append(event.text)
+                }
+            }
+        )
+        return out.toString().lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+            .removePrefix("Judul:").removePrefix("judul:").trim()
+            .trim('"', '\'', '*', '“', '”', '`', '#', ' ').trimEnd('.').take(60)
+    }
+
     companion object {
         /** Ambang estimasi token riwayat sebelum diringkas. */
         const val THRESHOLD_TOKENS = 12_000
