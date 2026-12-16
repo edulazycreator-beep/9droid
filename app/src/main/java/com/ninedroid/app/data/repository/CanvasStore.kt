@@ -16,7 +16,7 @@ class CanvasStore(context: Context) {
     data class Meta(
         val id: String,
         val title: String,
-        /** markdown | html | code */
+        /** markdown | html | react | code | playground */
         val type: String,
         val language: String = "",
         val sessionId: String = "",
@@ -31,6 +31,13 @@ class CanvasStore(context: Context) {
     fun metaFile(id: String) = File(dir(id), "meta.json")
 
     fun get(id: String): Meta? = runCatching { json.decodeFromString(Meta.serializer(), metaFile(id).readText()) }.getOrNull()
+        ?.let { m ->
+            // Kanvas lama yang tersimpan sebagai "markdown" padahal isinya Playground ({"template": …, "data": …})
+            // — akibat bug normType sebelumnya — tetap dibuka sebagai Playground.
+            if (m.type == "markdown" && looksLikePlayground(runCatching { File(dir(id), "v${m.versions}.txt").bufferedReader().use { r ->
+                    val buf = CharArray(120); val n = r.read(buf); if (n > 0) String(buf, 0, n) else "" } }.getOrDefault(""))) m.copy(type = "playground")
+            else m
+        }
 
     fun content(id: String, version: Int? = null): String? {
         val m = get(id) ?: return null
@@ -89,7 +96,13 @@ class CanvasStore(context: Context) {
         fun normType(t: String): String = when (t.lowercase().trim()) {
             "html", "web", "website" -> "html"
             "code", "kode" -> "code"
+            "react", "jsx", "artifact" -> "react"
+            "playground", "pg" -> "playground"
             else -> "markdown"
         }
+
+        /** Awal isi berbentuk {"template": "…", …} → Playground. */
+        fun looksLikePlayground(head: String): Boolean =
+            Regex("""^\s*\{\s*"template"\s*:\s*"[a-z0-9-]+"""").containsMatchIn(head)
     }
 }

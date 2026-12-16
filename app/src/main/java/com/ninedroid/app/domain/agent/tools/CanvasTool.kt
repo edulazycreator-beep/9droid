@@ -39,7 +39,9 @@ class CanvasTool(private val store: CanvasStore) : AgentTool {
         val meta = when (args.string("action")?.lowercase()) {
             "create", null -> {
                 val content = args.string("content") ?: throw IllegalArgumentException("content wajib")
-                store.create(args.string("title") ?: "Kanvas", args.string("type") ?: "markdown", args.string("language").orEmpty(), content, session)
+                // Isi Playground ({"template": …, "data": …}) selalu disimpan sebagai playground walau type terlupa.
+                val type = if (CanvasStore.looksLikePlayground(content.take(120))) "playground" else args.string("type") ?: "markdown"
+                store.create(args.string("title") ?: "Kanvas", type, args.string("language").orEmpty(), content, session)
             }
             "update" -> {
                 val id = args.string("id") ?: throw IllegalArgumentException("id wajib")

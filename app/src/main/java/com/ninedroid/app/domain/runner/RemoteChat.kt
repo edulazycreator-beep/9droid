@@ -236,7 +236,8 @@ class RemoteChat(
         // Kanvas.
         for (c in run.objs("canvas_ops")) {
             val meta = canvases.upsert(
-                c.str("id").orEmpty(), c.str("title").orEmpty(), c.str("type") ?: "markdown",
+                c.str("id").orEmpty(), c.str("title").orEmpty(),
+                c.str("type")?.takeIf { it != "markdown" } ?: if (CanvasStore.looksLikePlayground(c.str("content").orEmpty().take(120))) "playground" else "markdown",
                 c.str("language").orEmpty(), c.str("content").orEmpty(), sessionId
             )
             atts += Attachment(
