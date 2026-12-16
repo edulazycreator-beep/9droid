@@ -833,6 +833,7 @@ private fun McpForm(
     var loggedIn by remember(existing?.id, oauthConnected) { mutableStateOf(oauthConnected) }
     var name by remember { mutableStateOf(existing?.name ?: preset?.name ?: "") }
     var url by remember { mutableStateOf(existing?.url ?: preset?.url ?: "https://") }
+    var headers by remember { mutableStateOf(existing?.headers ?: "") }
     // Client OAuth sendiri — untuk server yang tidak menerima pendaftaran otomatis (Canva, dll.).
     var clientId by remember { mutableStateOf(manual?.clientId ?: "") }
     var clientSecret by remember { mutableStateOf(manual?.clientSecret ?: "") }
@@ -847,7 +848,6 @@ private fun McpForm(
         // Mode otomatis menghapus client sendiri yang tersimpan; mode manual menyimpannya.
         onLoginManual(name, url, headers, if (showManual) manualClient else null) { uriHandler.openUri(it) }
     }
-    var headers by remember { mutableStateOf(existing?.headers ?: "") }
     val tools = remember(existing?.toolsJson) { ToolJson.decodeMcpTools(existing?.toolsJson) }
     val fmt = remember { SimpleDateFormat("d MMM, HH.mm", Locale("id", "ID")) }
 
