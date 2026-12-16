@@ -109,7 +109,49 @@ private data class LocalState(
 /** Penanda akhir jawaban "mode rencana" — memunculkan tombol Jalankan / Ubah rencana. */
 const val PLAN_MARKER = "⟦RENCANA⟧"
 
+/** Keadaan satu pekerjaan agent (per chat) yang ditampilkan saat chat itu dibuka. */
+data class SlotState(
+    val streaming: StreamingState = StreamingState(),
+    val approval: PendingApproval? = null,
+    val question: PendingQuestion? = null
+)
+
+/**
+ * Satu pekerjaan agent untuk satu chat. Beberapa chat bisa bekerja bersamaan; pindah chat tidak menghentikan
+ * pekerjaan. Dibawa di coroutine context supaya kode agent tahu sedang menulis ke chat yang mana.
+ */
+class RunSlot(val sessionId: String) : kotlin.coroutines.AbstractCoroutineContextElement(RunSlot) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<RunSlot>
+
+    val flow = MutableStateFlow(SlotState())
+    val value: SlotState get() = flow.value
+    fun update(f: (SlotState) -> SlotState) = flow.update(f)
+
+    @Volatile var job: Job? = null
+    @Volatile var approvalDeferred: CompletableDeferred<ApprovalChoice>? = null
+    @Volatile var questionDeferred: CompletableDeferred<String?>? = null
+    @Volatile var userStopped = false
+    @Volatile var steerInbox: com.ninedroid.app.domain.agent.SteerInbox? = null
+    @Volatile var remoteRun: String? = null
+    /** Dikerjakan di HP (dihitung dalam batas tugas bersamaan). */
+    @Volatile var onDevice = false
+    @Volatile var running = false
+    val startedAt = System.currentTimeMillis()
+}
+
+/** Ringkasan pekerjaan yang sedang berjalan (untuk Riwayat & panel "Sedang berjalan"). */
+data class ActiveRun(
+    val sessionId: String,
+    val status: String,
+    val steps: Int,
+    val waiting: Boolean,
+    val remote: Boolean,
+    val startedAt: Long
+)
+
 data class ChatUiState(
+    val activeRuns: Map<String, ActiveRun> = emptyMap(),
+    val unseen: Set<String> = emptySet(),
     val sessions: List<ChatSessionEntity> = emptyList(),
     val pendingDelete: Set<String> = emptySet(),
     val currentSession: ChatSessionEntity? = null,
@@ -150,8 +192,43 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     private val chatRepo = container.chatRepository
     private val agentRepo = container.agentRepository
     private val local = MutableStateFlow(LocalState(selectedAgentId = container.settingsRepository.current.lastAgentId))
+    /** Pekerjaan pra-run (sebelum chat punya slot), mis. membuat sesi & memilih agent. */
     private var job: Job? = null
-    private var approvalDeferred: CompletableDeferred<ApprovalChoice>? = null
+    private val slots = MutableStateFlow<Map<String, RunSlot>>(emptyMap())
+    /** Chat yang selesai dikerjakan saat tidak dibuka → titik "jawaban baru" di Riwayat. */
+    private val unseen = MutableStateFlow<Set<String>>(emptySet())
+
+    private fun currentSlot(): RunSlot? = local.value.sessionId?.let { slots.value[it] }
+    private fun isBusy(): Boolean = currentSlot() != null
+
+    private val currentSlotState = combine(local.map { it.sessionId }.distinctUntilChanged(), slots) { sid, m -> sid?.let { m[it] } }
+        .distinctUntilChanged()
+        .flatMapLatest { it?.flow ?: flowOf(SlotState()) }
+
+    private val activeRunsFlow = slots.flatMapLatest { m ->
+        if (m.isEmpty()) flowOf(emptyMap())
+        else combine(m.values.map { slot ->
+            slot.flow.map { st ->
+                ActiveRun(
+                    sessionId = slot.sessionId,
+                    status = when {
+                        st.approval != null -> "Menunggu izinmu"
+                        st.question != null -> "Menunggu jawabanmu"
+                        else -> st.streaming.status?.takeIf { it.isNotBlank() } ?: if (st.streaming.text.isNotEmpty()) "Menulis jawaban" else "Mengerjakan"
+                    },
+                    steps = st.streaming.steps.size,
+                    waiting = st.approval != null || st.question != null,
+                    remote = !slot.onDevice,
+                    startedAt = slot.startedAt
+                )
+            }.distinctUntilChanged()
+        }) { arr -> arr.associateBy { it.sessionId } }
+    }.distinctUntilChanged()
+
+    /** Keadaan lokal + pekerjaan chat yang sedang dibuka (streaming/izin/pertanyaan). */
+    private val viewLocal = combine(local, currentSlotState) { st, slot ->
+        st.copy(streaming = slot.streaming, approval = slot.approval, question = slot.question)
+    }
     private val sessionAllowedTools = mutableSetOf<String>()
 
     private val messagesFlow = local
@@ -185,9 +262,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         chatRepo.sessions,
         messagesFlow,
         agentRepo.agents,
-        local,
+        combine(viewLocal, activeRunsFlow, unseen) { a, b, c -> Triple(a, b, c) },
         extras
-    ) { allSessions, messages, agents, st, extra ->
+    ) { allSessions, messages, agents, triple, extra ->
+        val (st, runs, unseenIds) = triple
         val sessions = if (st.pendingDelete.isEmpty()) allSessions else allSessions.filter { it.id !in st.pendingDelete }
         val selected = agents.firstOrNull { it.id == st.selectedAgentId }
             ?: agents.firstOrNull { it.isDefault }
@@ -196,6 +274,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         val pending = messages.drop(session?.summarizedCount ?: 0)
         val q = st.searchQuery.trim().lowercase()
         ChatUiState(
+            activeRuns = runs,
+            unseen = unseenIds,
             sessions = sessions,
             pendingDelete = st.pendingDelete,
             currentSession = session,
@@ -232,7 +312,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     // -----------------------------------------------------------------
 
     fun openSession(id: String?) {
-        if (local.value.streaming.active) return
+        // Pekerjaan di chat lain tetap berjalan di latar; kita hanya berpindah tampilan.
+        if (id != null) unseen.update { it - id }
         viewModelScope.launch {
             val session = id?.let { chatRepo.getSession(it) }
             sessionAllowedTools.clear()
@@ -301,7 +382,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         deleteJob?.cancel()
         if (earlier.isNotEmpty()) earlier.forEach { deleteSessionNow(it) }
         val cur = local.value.sessionId
-        if (cur != null && cur in ids && local.value.streaming.active) stop()
+        ids.forEach { sid -> slots.value[sid]?.let { stopSlot(it) } }
         local.update {
             it.copy(
                 pendingDelete = ids,
@@ -480,22 +561,15 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             if (!isBudget && request.toolName in sessionAllowedTools) return true
             val s = container.settingsRepository.current
             if (isBudget) return askUser(request)
-            if (local.value.sessionId?.let { it in s.autoApproveSessions } == true) return true
+            val sid = kotlin.coroutines.coroutineContext[RunSlot]?.sessionId ?: local.value.sessionId
+            if (sid?.let { it in s.autoApproveSessions } == true) return true
             when (s.approvalMode) {
                 "full" -> return true
                 "auto" -> if (!isDestructive(request)) return true
             }
             val scope = request.scope
             if (scope != null && scope in container.settingsRepository.current.allowedScopes) return true
-            val deferred = CompletableDeferred<ApprovalChoice>()
-            approvalDeferred = deferred
-            local.update { it.copy(approval = PendingApproval(request)) }
-            val choice = try {
-                deferred.await()
-            } finally {
-                local.update { it.copy(approval = null) }
-                approvalDeferred = null
-            }
+            val choice = awaitApproval(request)
             if (choice == ApprovalChoice.ALLOW_SESSION) sessionAllowedTools += request.toolName
             if (choice == ApprovalChoice.ALLOW_SCOPE && scope != null) {
                 container.settingsRepository.update { it.copy(allowedScopes = it.allowedScopes + scope) }
@@ -505,21 +579,25 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     }
 
     /** Tampilkan dialog izin apa adanya (tanpa izin otomatis). */
-    private suspend fun askUser(request: ApprovalRequest): Boolean {
+    private suspend fun askUser(request: ApprovalRequest): Boolean = awaitApproval(request) != ApprovalChoice.DENY
+
+    /** Minta izin di chat milik pekerjaan ini; bila chat itu tidak sedang dibuka, beri tahu lewat notifikasi. */
+    private suspend fun awaitApproval(request: ApprovalRequest): ApprovalChoice {
+        val slot = kotlin.coroutines.coroutineContext[RunSlot] ?: return ApprovalChoice.DENY
         val deferred = CompletableDeferred<ApprovalChoice>()
-        approvalDeferred = deferred
-        local.update { it.copy(approval = PendingApproval(request)) }
-        val choice = try {
+        slot.approvalDeferred = deferred
+        slot.update { it.copy(approval = PendingApproval(request)) }
+        notifyIfAway(slot.sessionId, "Butuh izinmu", request.summary.ifBlank { request.toolName })
+        return try {
             deferred.await()
         } finally {
-            local.update { it.copy(approval = null) }
-            approvalDeferred = null
+            slot.update { it.copy(approval = null) }
+            slot.approvalDeferred = null
         }
-        return choice != ApprovalChoice.DENY
     }
 
     fun respondApproval(choice: ApprovalChoice) {
-        approvalDeferred?.complete(choice)
+        currentSlot()?.approvalDeferred?.complete(choice)
     }
 
     // -----------------------------------------------------------------
@@ -534,27 +612,38 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
 
     fun dismissError() = local.update { it.copy(error = null) }
 
+    /** Hentikan pekerjaan di chat yang sedang dibuka (pekerjaan chat lain tetap jalan). */
     fun stop() {
-        userStopped = true
-        approvalDeferred?.complete(ApprovalChoice.DENY)
-        questionDeferred?.complete(null)
-        job?.cancel()
+        val slot = currentSlot()
+        if (slot != null) stopSlot(slot) else job?.cancel()
+    }
+
+    /** Hentikan pekerjaan satu chat tertentu (dari panel "Sedang berjalan" / Riwayat). */
+    fun stopSession(sessionId: String) {
+        slots.value[sessionId]?.let { stopSlot(it) }
+    }
+
+    fun stopAll() = slots.value.values.forEach { stopSlot(it) }
+
+    private fun stopSlot(slot: RunSlot) {
+        slot.userStopped = true
+        slot.approvalDeferred?.complete(ApprovalChoice.DENY)
+        slot.questionDeferred?.complete(null)
+        slot.job?.cancel()
     }
 
     fun toggleDeepThink() = local.update { it.copy(deepThink = !it.deepThink) }
-
-    private var steerInbox: com.ninedroid.app.domain.agent.SteerInbox? = null
-    private var remoteSteerRun: String? = null
 
     /** "Arahkan": beri petunjuk ke agent yang sedang bekerja tanpa menghentikannya. */
     fun steer(text: String) {
         val t = text.trim()
         if (t.isEmpty()) return
-        val run = remoteSteerRun
-        if (state.value.vpsActive && run != null) {
+        val slot = currentSlot() ?: return
+        val run = slot.remoteRun
+        if (run != null) {
             viewModelScope.launch { runCatching { container.remoteChat.steer(run, t) } }
         } else {
-            steerInbox?.post(t)
+            slot.steerInbox?.post(t)
         }
     }
 
@@ -592,9 +681,9 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     /** Kirim ucapan dari mode panggilan; bila pengguna memotong saat agent masih bekerja, hentikan dulu. */
     fun sendVoice(text: String, interrupt: Boolean) {
         viewModelScope.launch {
-            if (local.value.streaming.active) {
+            if (isBusy()) {
                 stop()
-                kotlinx.coroutines.withTimeoutOrNull(6000) { while (local.value.streaming.active) kotlinx.coroutines.delay(100) }
+                kotlinx.coroutines.withTimeoutOrNull(6000) { while (isBusy()) kotlinx.coroutines.delay(100) }
             }
             send(text)
         }
@@ -621,19 +710,19 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     // Pertanyaan pilihan dari agent (ask_user)
     // -----------------------------------------------------------------
 
-    private var questionDeferred: CompletableDeferred<String?>? = null
-
     private val asker = object : UserAsker {
         override suspend fun ask(q: UserQuestion): String? {
+            val slot = kotlin.coroutines.coroutineContext[RunSlot] ?: return null
             val deferred = CompletableDeferred<String?>()
-            questionDeferred = deferred
-            local.update { it.copy(question = PendingQuestion(q)) }
+            slot.questionDeferred = deferred
+            slot.update { it.copy(question = PendingQuestion(q)) }
             AgentRunService.update(container.appContext, "Menunggu jawabanmu: ${q.question.take(60)}")
+            notifyIfAway(slot.sessionId, "Agent bertanya", q.question)
             return try {
                 deferred.await()
             } finally {
-                local.update { it.copy(question = null) }
-                questionDeferred = null
+                slot.update { it.copy(question = null) }
+                slot.questionDeferred = null
             }
         }
     }
@@ -651,7 +740,8 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             return if (unreadable.isEmpty()) "" else
                 "\n\n[Lampiran ${unreadable.joinToString { it.name }} tidak bisa dibaca langsung. Untuk mengolahnya, hubungkan VPS Runner di Pengaturan.]"
         }
-        local.update { it.copy(streaming = it.streaming.copy(status = "Mengunggah lampiran ke VPS…")) }
+        val slot = kotlin.coroutines.coroutineContext[RunSlot]
+        slot?.update { it.copy(streaming = it.streaming.copy(status = "Mengunggah lampiran ke VPS…")) }
         val folder = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
         val lines = attachments.mapNotNull { a ->
             val f = java.io.File(a.path)
@@ -659,7 +749,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             val safe = a.name.replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { f.name }
             runCatching { container.runnerApi.upload(f, "_uploads", "$folder/$safe") }.getOrNull()?.let { "- $it" }
         }
-        local.update { it.copy(streaming = it.streaming.copy(status = null)) }
+        slot?.update { it.copy(streaming = it.streaming.copy(status = null)) }
         return if (lines.isEmpty()) "" else
             "\n\n[Lampiran juga tersedia di VPS Runner (bisa diolah dengan runner__shell, runner__transcribe, dll.):\n${lines.joinToString("\n")}]"
     }
@@ -667,9 +757,6 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     // -----------------------------------------------------------------
     // Mode VPS: seluruh pekerjaan chat dikerjakan di VPS
     // -----------------------------------------------------------------
-
-    @Volatile
-    private var userStopped = false
 
     private fun isDestructive(r: ApprovalRequest): Boolean =
         Regex("(?i)hapus|delete|remove|drop |destroy|force|rm -rf|truncate").containsMatchIn(r.toolName + " " + r.summary + " " + r.detail.take(2000))
@@ -681,18 +768,21 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
         input: String,
         attachments: List<Attachment>
     ) {
-        local.update { it.copy(streaming = StreamingState(active = true, status = "Mengirim ke VPS…"), error = null) }
+        val slot = kotlin.coroutines.coroutineContext[RunSlot]!!
+        slot.update { it.copy(streaming = StreamingState(active = true, status = "Mengirim ke VPS…")) }
+        local.update { it.copy(error = null) }
         val usable = history.filter { !it.isError }
         val recent = usable.drop(session.summarizedCount.coerceAtMost(usable.size))
         val runId = try {
             val expanded = folderWrap(session.id, input, planWrap((container.skillStore.expand(input) ?: input) + uploadNote(attachments)))
             container.remoteChat.start(session, agent, recent, expanded, local.value.deepThink)
         } catch (e: CancellationException) {
-            local.update { it.copy(streaming = StreamingState()) }
+            slot.update { it.copy(streaming = StreamingState()) }
             throw e
         } catch (e: Exception) {
             // VPS tidak terjangkau: kerjakan di HP agar chat tidak gagal.
-            local.update { it.copy(streaming = StreamingState(), notice = "VPS tidak terjangkau — dikerjakan di HP") }
+            slot.update { it.copy(streaming = StreamingState()) }
+            local.update { it.copy(notice = "VPS tidak terjangkau — dikerjakan di HP") }
             runAgent(session, agent, history, input, attachments, forceLocal = true)
             return
         }
@@ -706,15 +796,16 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     /** Ikuti progres run di VPS (juga dipakai saat membuka ulang aplikasi). */
     private suspend fun followRemote(runId: String, retryLocal: (suspend () -> Unit)? = null) {
         val remote = container.remoteChat
-        remoteSteerRun = runId
-        local.update { it.copy(streaming = StreamingState(active = true, status = "Dikerjakan di VPS…"), error = null) }
+        val slot = kotlin.coroutines.coroutineContext[RunSlot]!!
+        slot.remoteRun = runId
+        slot.update { it.copy(streaming = StreamingState(active = true, status = "Dikerjakan di VPS…")) }
         var rev: Long? = null
         var failures = 0
         var answered = -1L
         // Jalur stream (SSE): teks, pikiran & isi tool mengalir token demi token. Long-poll tetap jalan untuk struktur.
         var sseLive = false
         var sseSupported = true
-        val sse = viewModelScope.launch {
+        val sse = viewModelScope.launch(slot) {
             var drops = 0
             while (sseSupported && drops < 6) {
                 // Hemat baterai & kuota: stream hanya saat aplikasi terlihat. Di latar, long-poll ringan +
@@ -723,15 +814,15 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
                 var ended = false
                 var paused = false
                 val ok: Boolean? = try {
-                    val st = local.value.streaming
+                    val st = slot.value.streaming
                     kotlinx.coroutines.coroutineScope {
                         val conn = async {
                             remote.stream(runId, st.text.length, st.reasoning.length) { ev, d ->
                                 sseLive = true
                                 when (ev) {
-                                    "text" -> local.update { s -> s.copy(streaming = s.streaming.copy(text = spliceAt(s.streaming.text, d.num("o").toInt(), d.str("d").orEmpty()))) }
-                                    "think" -> local.update { s -> s.copy(streaming = s.streaming.copy(reasoning = spliceAt(s.streaming.reasoning, d.num("o").toInt(), d.str("d").orEmpty()))) }
-                                    "tool" -> local.update { s -> s.copy(streaming = s.streaming.copy(liveTool = JsonObjectLive(d))) }
+                                    "text" -> slot.update { s -> s.copy(streaming = s.streaming.copy(text = spliceAt(s.streaming.text, d.num("o").toInt(), d.str("d").orEmpty()))) }
+                                    "think" -> slot.update { s -> s.copy(streaming = s.streaming.copy(reasoning = spliceAt(s.streaming.reasoning, d.num("o").toInt(), d.str("d").orEmpty()))) }
+                                    "tool" -> slot.update { s -> s.copy(streaming = s.streaming.copy(liveTool = JsonObjectLive(d))) }
                                     "end" -> ended = true
                                 }
                             }
@@ -769,7 +860,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             while (true) {
                 val t0 = System.currentTimeMillis()
                 val run = try {
-                    val cur = local.value.streaming
+                    val cur = slot.value.streaming
                     // Di latar: hanya bangun saat struktur berubah (langkah/selesai), bukan tiap kata.
                     val wantText = !sseLive && com.ninedroid.app.system.AppForeground.isVisible
                     remote.poll(runId, rev, textLen = if (wantText) cur.text.length else null, textWake = wantText).also { failures = 0 }
@@ -783,13 +874,13 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
                         }
                         return
                     }
-                    local.update { it.copy(streaming = it.streaming.copy(status = "Menyambung ulang ke VPS…")) }
+                    slot.update { it.copy(streaming = it.streaming.copy(status = "Menyambung ulang ke VPS…")) }
                     delay(3_000)
                     continue
                 }
                 if (run != null && run.bool("lite")) {
                     // Hanya teks yang bertambah (runner 1.15+): sambung potongannya, struktur tidak berubah.
-                    local.update { s ->
+                    slot.update { s ->
                         val t = run.str("text") ?: spliceAt(s.streaming.text, run.num("text_from").toInt(), run.str("text_delta").orEmpty())
                         val live = run.obj("live")
                         s.copy(streaming = s.streaming.copy(text = t, reasoning = live?.str("think").orEmpty(), liveTool = JsonObjectLive(live?.obj("tool"))))
@@ -801,7 +892,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
                     rev = run.long("rev")
                     val pending = run.obj("pending")
                     val live = run.obj("live")
-                    local.update {
+                    slot.update {
                         val serverText = run.str("text").orEmpty()
                         // Stream bisa sedikit lebih maju dari snapshot ini: jangan mundurkan teks yang sudah tampil.
                         val keep = sseLive && it.streaming.text.startsWith(serverText)
@@ -826,7 +917,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
                             run.str("error").orEmpty().contains("Semua model gagal")
                         if (providerFail && retryLocal != null) {
                             remote.discard(runId)
-                            local.update { it.copy(streaming = StreamingState()) }
+                            slot.update { it.copy(streaming = StreamingState()) }
                             retryLocal()
                             return
                         }
@@ -855,7 +946,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
                 delay(if (run == null && System.currentTimeMillis() - t0 < 1_000) 900 else 150)
             }
         } catch (e: CancellationException) {
-            if (userStopped) {
+            if (slot.userStopped) {
                 withContext(NonCancellable) {
                     remote.cancel(runId)
                     delay(1_500)
@@ -865,7 +956,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             throw e
         } finally {
             sse.cancel()
-            local.update { it.copy(streaming = StreamingState(), approval = null, question = null) }
+            slot.update { SlotState() }
         }
     }
 
@@ -877,20 +968,12 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             detail = p.str("detail").orEmpty(),
             scope = if (destructive) null else "vps:chat ini"
         )
-        val deferred = CompletableDeferred<ApprovalChoice>()
-        approvalDeferred = deferred
-        local.update { it.copy(approval = PendingApproval(request)) }
-        val choice = try {
-            deferred.await()
-        } finally {
-            local.update { it.copy(approval = null) }
-            approvalDeferred = null
-        }
+        val choice = awaitApproval(request)
         return when (choice) {
             ApprovalChoice.ALLOW_ONCE -> "allow"
             ApprovalChoice.ALLOW_SESSION -> "allow_tool"
             ApprovalChoice.ALLOW_SCOPE -> {
-                local.value.sessionId?.let { sid ->
+                (kotlin.coroutines.coroutineContext[RunSlot]?.sessionId ?: local.value.sessionId)?.let { sid ->
                     container.settingsRepository.update { it.copy(autoApproveSessions = it.autoApproveSessions + sid) }
                 }
                 "allow_all"
@@ -903,9 +986,8 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     private fun resumeRemote(sessionId: String?) {
         val sid = sessionId ?: return
         val runId = container.remoteChat.pendingFor(sid) ?: return
-        if (job?.isActive == true) return
-        userStopped = false
-        job = viewModelScope.launch { followRemote(runId) }
+        if (slots.value[sid] != null) return
+        viewModelScope.launch { withSlot(sid) { followRemote(runId) } }
     }
 
     // -----------------------------------------------------------------
@@ -1011,14 +1093,13 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     }
 
     fun answerQuestion(answer: String?) {
-        questionDeferred?.complete(answer?.trim()?.takeIf { it.isNotEmpty() })
+        currentSlot()?.questionDeferred?.complete(answer?.trim()?.takeIf { it.isNotEmpty() })
     }
 
     fun send(text: String) {
         val input = text.trim()
         val atts = local.value.attachments
-        if ((input.isEmpty() && atts.isEmpty()) || local.value.streaming.active) return
-        userStopped = false
+        if ((input.isEmpty() && atts.isEmpty()) || isBusy()) return
         if (input == "/vps" || input.startsWith("/vps ")) {
             startVpsTask(input)
             return
@@ -1057,7 +1138,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
 
     /** Ulangi jawaban terakhir (menghapus balasan error/terakhir). */
     fun retryLast(forceLocal: Boolean = false) {
-        if (local.value.streaming.active) return
+        if (isBusy()) return
         val sessionId = local.value.sessionId ?: return
         job = viewModelScope.launch {
             val all = chatRepo.getMessages(sessionId)
@@ -1088,7 +1169,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     /** Ubah pesan pengguna lalu kirim ulang; balasan setelahnya diganti. */
     fun editAndResend(messageId: String, newText: String) {
         val text = newText.trim()
-        if (text.isEmpty() || local.value.streaming.active) return
+        if (text.isEmpty() || isBusy()) return
         val sessionId = local.value.sessionId ?: return
         container.tts.stop()
         job = viewModelScope.launch {
@@ -1117,7 +1198,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
      * (provider/key/model berbeda); null = grup bawaan agent.
      */
     fun regenerate(messageId: String, routerGroupId: String? = null) {
-        if (local.value.streaming.active) return
+        if (isBusy()) return
         val sessionId = local.value.sessionId ?: return
         container.tts.stop()
         job = viewModelScope.launch {
@@ -1148,7 +1229,6 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
 
     /** Salin percakapan sampai pesan ini ke sesi baru, lalu buka sesi tersebut. */
     fun branchFrom(messageId: String) {
-        if (local.value.streaming.active) return
         val sessionId = local.value.sessionId ?: return
         viewModelScope.launch {
             val source = chatRepo.getSession(sessionId) ?: return@launch
@@ -1191,7 +1271,8 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
         val tokens = TokenEstimator.estimate(pending) + TokenEstimator.estimate(session.summary)
         if (tokens < ConversationSummarizer.THRESHOLD_TOKENS) return session
         val toSummarize = pending.dropLast(ConversationSummarizer.KEEP_RECENT)
-        local.update { it.copy(streaming = it.streaming.copy(status = "Meringkas riwayat percakapan…")) }
+        val slot = kotlin.coroutines.coroutineContext[RunSlot]
+        slot?.update { it.copy(streaming = it.streaming.copy(status = "Meringkas riwayat percakapan…")) }
         return try {
             // Model ringan (pengaturan) dulu agar hemat; grup agent sebagai cadangan.
             val utility = container.settingsRepository.current.utilityGroupId
@@ -1207,7 +1288,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
         } catch (e: Exception) {
             session
         } finally {
-            local.update { it.copy(streaming = it.streaming.copy(status = null)) }
+            slot?.update { it.copy(streaming = it.streaming.copy(status = null)) }
         }
     }
 
@@ -1219,7 +1300,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
         attachments: List<Attachment>,
         forceLocal: Boolean = false
     ) {
-        runAgentInner(initialSession, agent, history, input, attachments, forceLocal)
+        withSlot(initialSession.id) { runAgentInner(initialSession, agent, history, input, attachments, forceLocal) }
         maybeAutoTitle(initialSession.id, agent)
     }
 
@@ -1268,14 +1349,25 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             runRemote(initialSession, agent, history, input, attachments)
             return
         }
-        local.update { it.copy(streaming = StreamingState(active = true), error = null) }
+        val slot = kotlin.coroutines.coroutineContext[RunSlot]!!
+        local.update { it.copy(error = null) }
+        slot.update { it.copy(streaming = StreamingState(active = true)) }
+        // Batas tugas bersamaan di HP (supaya HP tidak panas & key tidak cepat kena limit); sisanya antre.
+        slot.onDevice = true
+        val max = container.settingsRepository.current.maxParallelRuns.coerceIn(1, 6)
+        while (slots.value.values.count { it.onDevice && it.running } >= max) {
+            slot.update { it.copy(streaming = it.streaming.copy(status = "Antre — menunggu tugas lain selesai (maks $max bersamaan)")) }
+            delay(700)
+        }
+        slot.running = true
+        slot.update { it.copy(streaming = it.streaming.copy(status = null)) }
         val ctx = container.appContext
         val runTitle = "${agent.emoji} ${agent.name} bekerja"
         AgentRunService.start(ctx, runTitle, "Memulai…")
-        AgentRunService.onCancel = { viewModelScope.launch { stop() } }
+        AgentRunService.onCancel = { viewModelScope.launch { stopAll() } }
         val listener = object : AgentListener {
             override fun onRoute(route: RouteInfo) =
-                local.update { it.copy(streaming = it.streaming.copy(route = route)) }
+                slot.update { it.copy(streaming = it.streaming.copy(route = route)) }
 
             // Layar diperbarui maks ±20x/detik (bukan tiap potongan kata) supaya chat tetap mulus & HP tidak panas.
             @Volatile var pendingText: String? = null
@@ -1288,7 +1380,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
                 val r = pendingReasoning
                 pendingText = null; pendingReasoning = null
                 lastPush = android.os.SystemClock.uptimeMillis()
-                local.update { s ->
+                slot.update { s ->
                     if (!s.streaming.active) s
                     else s.copy(streaming = s.streaming.copy(text = t ?: s.streaming.text, reasoning = r ?: s.streaming.reasoning))
                 }
@@ -1304,7 +1396,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             override fun onReasoningDelta(fullReasoning: String) { pendingReasoning = fullReasoning; push() }
 
             override fun onStepsChanged(steps: List<AgentStep>) {
-                local.update { it.copy(streaming = it.streaming.copy(steps = steps)) }
+                slot.update { it.copy(streaming = it.streaming.copy(steps = steps)) }
                 val current = steps.lastOrNull { it.status == StepStatus.RUNNING } ?: steps.lastOrNull()
                 if (current != null) {
                     val child = current.children.lastOrNull()?.title
@@ -1313,7 +1405,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             }
 
             override fun onIterationStart(iteration: Int) =
-                local.update { it.copy(streaming = it.streaming.copy(iteration = iteration)) }
+                slot.update { it.copy(streaming = it.streaming.copy(iteration = iteration)) }
         }
         try {
             val session = maybeSummarize(initialSession, agent, history)
@@ -1321,7 +1413,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             val recent = usable.drop(session.summarizedCount.coerceAtMost(usable.size))
             // "/skill teks" → instruksi skill + permintaan (yang tersimpan di chat tetap teks asli).
             val expanded = folderWrap(session.id, input, planWrap((container.skillStore.expand(input) ?: input) + uploadNote(attachments)))
-            val inbox = com.ninedroid.app.domain.agent.SteerInbox().also { steerInbox = it }
+            val inbox = com.ninedroid.app.domain.agent.SteerInbox().also { slot.steerInbox = it }
             val result = withContext(ChatSessionScope(session.id) + UserAskScope(asker) + inbox) {
                 container.agentOrchestrator.run(
                     profile = agent,
@@ -1352,13 +1444,9 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
                     attachmentsJson = AttachmentJson.encode(result.attachments)
                 )
             )
-            if (container.settingsRepository.current.ttsAutoRead) container.tts.speak(messageId, content)
-            AgentRunService.notifyDone(
-                ctx, "${agent.emoji} ${agent.name} selesai",
-                content.replace(Regex("[*_`#>]"), "").trim().take(180).ifBlank { "Tugas selesai" }
-            )
+            if (container.settingsRepository.current.ttsAutoRead && local.value.sessionId == sessionId) container.tts.speak(messageId, content)
         } catch (e: CancellationException) {
-            val snapshot = local.value.streaming
+            val snapshot = slot.value.streaming
             withContext(NonCancellable) {
                 chatRepo.saveMessage(
                     MessageEntity(
@@ -1375,7 +1463,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             }
             throw e
         } catch (e: Exception) {
-            val snapshot = local.value.streaming
+            val snapshot = slot.value.streaming
             chatRepo.saveMessage(
                 MessageEntity(
                     id = chatRepo.newId(),
@@ -1391,7 +1479,48 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             )
         } finally {
             AgentRunService.stop(ctx)
-            local.update { it.copy(streaming = StreamingState(), approval = null, question = null) }
+            slot.running = false
+            slot.update { SlotState() }
+        }
+    }
+
+    /**
+     * Jalankan [block] sebagai pekerjaan chat [sessionId]. Pekerjaan tetap berjalan saat pengguna pindah chat;
+     * selesai saat chat lain sedang dibuka → tanda "jawaban baru" + notifikasi yang membuka chat itu.
+     */
+    private suspend fun <T> withSlot(sessionId: String, block: suspend (RunSlot) -> T): T {
+        kotlin.coroutines.coroutineContext[RunSlot]?.let { if (it.sessionId == sessionId) return block(it) }
+        val slot = RunSlot(sessionId).also { it.job = kotlin.coroutines.coroutineContext[Job] }
+        slots.update { it + (sessionId to slot) }
+        var completed = false
+        try {
+            return withContext(slot) { block(slot) }.also { completed = true }
+        } finally {
+            slots.update { if (it[sessionId] === slot) it - sessionId else it }
+            if (completed && !slot.userStopped) {
+                val away = local.value.sessionId != sessionId || !com.ninedroid.app.system.AppForeground.isVisible
+                if (local.value.sessionId != sessionId) unseen.update { it + sessionId }
+                // Run VPS saat aplikasi di latar sudah diberi notifikasi oleh RemoteChat; jangan dobel.
+                if (away && (slot.remoteRun == null || com.ninedroid.app.system.AppForeground.isVisible)) viewModelScope.launch {
+                    val last = chatRepo.getMessages(sessionId).lastOrNull { it.role == MessageRole.ASSISTANT }
+                    val title = chatRepo.getSession(sessionId)?.title ?: "Chat"
+                    AgentRunService.notifyDone(
+                        container.appContext, sessionId,
+                        if (last?.isError == true) "⚠️ $title" else "✅ $title",
+                        last?.content?.replace(Regex("[*_`#>]"), "")?.trim()?.take(180)?.ifBlank { null } ?: "Tugas selesai"
+                    )
+                }
+            }
+        }
+    }
+
+    /** Notifikasi saat pekerjaan chat yang tidak sedang dibuka butuh perhatian (izin / pertanyaan). */
+    private fun notifyIfAway(sessionId: String, title: String, text: String) {
+        val away = local.value.sessionId != sessionId || !com.ninedroid.app.system.AppForeground.isVisible
+        if (!away) return
+        viewModelScope.launch {
+            val chat = chatRepo.getSession(sessionId)?.title ?: "Chat"
+            AgentRunService.notifyAttention(container.appContext, sessionId, "$title · $chat", text.take(180))
         }
     }
 

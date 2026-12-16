@@ -52,6 +52,8 @@ data class AppSettings(
     val approvalMode: String = "ask",
     /** Chat yang diberi izin otomatis penuh lewat dialog izin. */
     val autoApproveSessions: Set<String> = emptySet(),
+    /** Maksimal pekerjaan agent di HP yang berjalan bersamaan (chat lain antre). */
+    val maxParallelRuns: Int = 3,
     /** Batas biaya per jawaban (USD). 0 = tanpa batas. Saat tercapai, agent berhenti & bertanya. */
     val budgetPerReplyUsd: Float = 0f,
     /** Tema: dark | light | system. */
@@ -151,6 +153,7 @@ class SettingsRepository(context: Context) {
         vpsMode = prefs.getBoolean(K_VPS_MODE, true),
         approvalMode = prefs.getString(K_APPROVAL, "ask") ?: "ask",
         autoApproveSessions = prefs.getStringSet(K_AUTO_SESS, emptySet())?.toSet() ?: emptySet(),
+        maxParallelRuns = prefs.getInt(K_MAX_PARALLEL, 3),
         budgetPerReplyUsd = prefs.getFloat(K_BUDGET, 0f),
         theme = prefs.getString(K_UI_THEME, "dark") ?: "dark",
         introSeen = prefs.getBoolean(K_INTRO, false),
@@ -216,6 +219,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_VPS_MODE, next.vpsMode)
             .putString(K_APPROVAL, next.approvalMode)
             .putStringSet(K_AUTO_SESS, next.autoApproveSessions)
+            .putInt(K_MAX_PARALLEL, next.maxParallelRuns)
             .putFloat(K_BUDGET, next.budgetPerReplyUsd)
             .putString(K_UI_THEME, next.theme)
             .putBoolean(K_INTRO, next.introSeen)
@@ -281,6 +285,7 @@ class SettingsRepository(context: Context) {
         private const val K_VPS_MODE = "vps_mode"
         private const val K_APPROVAL = "approval_mode"
         private const val K_AUTO_SESS = "auto_approve_sessions"
+        private const val K_MAX_PARALLEL = "max_parallel_runs"
         private const val K_BUDGET = "budget_per_reply_usd"
         private const val K_UI_THEME = "ui_theme"
         private const val K_INTRO = "intro_seen"

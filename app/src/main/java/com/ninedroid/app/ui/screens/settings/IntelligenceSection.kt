@@ -86,6 +86,16 @@ fun IntelligenceRows() {
     )
     Divider(inset = 68.dp)
     ListRow(
+        title = "Tugas bersamaan",
+        subtitle = "Maks ${settings.maxParallelRuns} chat dikerjakan bersamaan di HP · sisanya antre (VPS tidak dibatasi)",
+        subtitleMaxLines = 2,
+        leading = { IconBadge(NineIcons.Bolt) },
+        trailing = { Chevron() },
+        horizontalPadding = 18.dp,
+        onClick = { sheet = "parallel" }
+    )
+    Divider(inset = 68.dp)
+    ListRow(
         title = "Gaya jawaban",
         subtitle = STYLES.firstOrNull { it.first == settings.responseStyle }?.second?.first ?: "Standar",
         leading = { IconBadge(NineIcons.Chat) },
@@ -151,6 +161,18 @@ fun IntelligenceRows() {
             if (settings.autoApproveSessions.isNotEmpty()) {
                 GhostButton("Cabut izin otomatis di ${settings.autoApproveSessions.size} chat", icon = NineIcons.Trash, color = NineColors.TertiaryText, onClick = {
                     container.settingsRepository.update { it.copy(autoApproveSessions = emptySet()) }
+                })
+            }
+        }
+        "parallel" -> Sheet(
+            title = "Tugas bersamaan",
+            subtitle = "Kamu bisa membuka chat baru saat agent masih bekerja. Batas ini menjaga HP tidak panas dan key API tidak cepat kena limit.",
+            onDismiss = { sheet = null }
+        ) {
+            listOf(1 to "Satu per satu", 2 to "Hemat baterai", 3 to "Seimbang (disarankan)", 4 to "Cepat", 6 to "Maksimal").forEach { (n, label) ->
+                ChoiceRow(title = "$n tugas", subtitle = label, selected = settings.maxParallelRuns == n, onClick = {
+                    container.settingsRepository.update { it.copy(maxParallelRuns = n) }
+                    sheet = null
                 })
             }
         }

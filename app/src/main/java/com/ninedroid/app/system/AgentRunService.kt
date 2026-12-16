@@ -75,8 +75,18 @@ class AgentRunService : Service() {
         @Volatile
         private var lastUpdate = 0L
 
+        /** Jumlah pekerjaan agent di HP yang sedang berjalan (beberapa chat bisa bekerja bersamaan). */
+        private val active = java.util.concurrent.atomic.AtomicInteger(0)
+
         fun start(context: Context, title: String, text: String) {
-            lastTitle = title
+            val n = active.incrementAndGet()
+            if (n > 1) {
+                lastTitle = "$n agent bekerja bersamaan"
+                if (running && canNotify(context)) {
+                    runCatching { NotificationManagerCompat.from(context).notify(PROGRESS_ID, progress(context, lastTitle, text)) }
+                    return
+                }
+            } else lastTitle = title
             val intent = Intent(context, AgentRunService::class.java)
                 .putExtra(EXTRA_TITLE, title)
                 .putExtra(EXTRA_TEXT, text)
@@ -97,6 +107,15 @@ class AgentRunService : Service() {
         }
 
         fun stop(context: Context) {
+            val left = active.decrementAndGet().coerceAtLeast(0)
+            if (left > 0) {
+                // Masih ada pekerjaan lain: notifikasi progres tetap, judulnya diperbarui.
+                lastTitle = if (left == 1) "Agent bekerja" else "$left agent bekerja bersamaan"
+                lastUpdate = 0
+                update(context, "Satu tugas selesai")
+                return
+            }
+            active.set(0)
             if (!running) return
             running = false
             runCatching { context.startService(Intent(context, AgentRunService::class.java).setAction(ACTION_STOP)) }
@@ -117,6 +136,36 @@ class AgentRunService : Service() {
                 .build()
             runCatching { NotificationManagerCompat.from(context).notify(DONE_ID, n) }
         }
+
+        /**
+         * Notifikasi untuk satu chat (selesai / butuh izin / bertanya) — tiap chat punya notifikasinya sendiri
+         * dan mengetuknya langsung membuka chat tersebut.
+         */
+        fun notifyChat(context: Context, sessionId: String, title: String, text: String, attention: Boolean = false) {
+            if (!canNotify(context)) return
+            ensureChannels(context)
+            val open = PendingIntent.getActivity(
+                context, sessionId.hashCode(),
+                Intent(Intent.ACTION_VIEW, android.net.Uri.parse("ninedroid://chat/$sessionId"), context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val n = NotificationCompat.Builder(context, CHANNEL_DONE)
+                .setSmallIcon(R.drawable.ic_stat_router)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .setPriority(if (attention) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+                .build()
+            runCatching { NotificationManagerCompat.from(context).notify(5_000 + (sessionId.hashCode() and 0xFFF), n) }
+        }
+
+        fun notifyDone(context: Context, sessionId: String, title: String, text: String) = notifyChat(context, sessionId, title, text)
+
+        fun notifyAttention(context: Context, sessionId: String, title: String, text: String) =
+            notifyChat(context, sessionId, title, text, attention = true)
 
         private fun progress(context: Context, title: String, text: String) =
             NotificationCompat.Builder(context, CHANNEL_PROGRESS)

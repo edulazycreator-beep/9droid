@@ -156,6 +156,7 @@ data class ChatActions(
     val onDeleteMessage: (String) -> Unit = {},
     val onNewChat: () -> Unit = {},
     val onOpenSession: (String) -> Unit = {},
+    val onStopSession: (String) -> Unit = {},
     val onDeleteSession: (String) -> Unit = {},
     val onDeleteSessions: (Set<String>) -> Unit = {},
     val onUndoDelete: () -> Unit = {},
@@ -403,6 +404,7 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
                 onDeleteMessage = viewModel::deleteMessage,
                 onNewChat = viewModel::newChat,
                 onOpenSession = viewModel::openSession,
+                onStopSession = viewModel::stopSession,
                 onDeleteSession = viewModel::deleteSession,
                 onDeleteSessions = viewModel::deleteSessions,
                 onUndoDelete = viewModel::undoDelete,
@@ -496,6 +498,30 @@ fun ChatScreen(
                 showMore = state.currentSession != null || state.vpsActive,
                 mascotMood = if (mascotPos == "top") com.ninedroid.app.ui.mascot.MascotMoods.remap(com.ninedroid.app.ui.mascot.MascotMood.from(state), appSettings.mascotMoods) else null
             )
+            // Tugas di chat lain yang masih berjalan: satu ketuk untuk melihat / berpindah / menghentikan.
+            val otherRuns = state.activeRuns.values.filter { it.sessionId != state.currentSession?.id }
+            var showRunning by remember { mutableStateOf(false) }
+            AnimatedVisibility(visible = otherRuns.isNotEmpty() || state.unseen.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp), horizontalArrangement = Arrangement.Center) {
+                    Row(
+                        Modifier.background(NineColors.Surface, Radius.Pill).clickable { showRunning = true }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (otherRuns.isNotEmpty()) RunDot(waiting = otherRuns.any { it.waiting })
+                        Text(
+                            buildString {
+                                if (otherRuns.isNotEmpty()) append("${otherRuns.size} tugas lain berjalan")
+                                if (otherRuns.isNotEmpty() && state.unseen.isNotEmpty()) append(" · ")
+                                if (state.unseen.isNotEmpty()) append("${state.unseen.size} jawaban baru")
+                            },
+                            style = MaterialTheme.typography.labelMedium, color = NineColors.SecondaryText
+                        )
+                        Icon(NineIcons.ChevronRight, null, tint = NineColors.TertiaryText, modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+            if (showRunning) RunningPanel(state, actions, onDismiss = { showRunning = false })
             Box(Modifier.weight(1f)) {
                 // Maskot memudar saat pesan digulir supaya tidak menutupi isi chat.
                 var scrolling by remember { mutableStateOf(false) }
@@ -740,6 +766,16 @@ private fun HistorySheet(
                     onDismiss = { menuFor = null }
                 )
             }
+            if (state.activeRuns.isNotEmpty()) {
+                Text(
+                    "Sedang berjalan", style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText,
+                    modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 4.dp)
+                )
+                state.activeRuns.values.sortedBy { it.startedAt }.forEach { r ->
+                    RunningRow(r, state.sessions.firstOrNull { it.id == r.sessionId }?.title ?: "Chat baru",
+                        onOpen = { onOpen(r.sessionId) }, onStop = { actions.onStopSession(r.sessionId) })
+                }
+            }
             val visible = state.filteredSessions.filter { folderFilter == null || links[it.id] == folderFilter }
             // Dikelompokkan per waktu seperti Claude; yang disematkan selalu di atas.
             historyGroups(visible).forEach { (label, items) ->
@@ -755,6 +791,8 @@ private fun HistorySheet(
                         folderLabel = folders.firstOrNull { it.id == links[s.id] }?.let { "${it.emoji} ${it.name}" },
                         time = fmt.format(Date(s.updatedAt)),
                         current = s.id == state.currentSession?.id,
+                        run = state.activeRuns[s.id],
+                        unseen = s.id in state.unseen,
                         selecting = picked.isNotEmpty(),
                         picked = s.id in picked,
                         onClick = { if (picked.isNotEmpty()) picked = picked.toggle(s.id) else onOpen(s.id) },
@@ -819,7 +857,8 @@ internal fun historyGroups(sessions: List<ChatSessionEntity>, now: Long = System
 private fun HistoryRow(
     s: ChatSessionEntity, agentName: String?, agentEmoji: String?, folderLabel: String?, time: String,
     current: Boolean, selecting: Boolean, picked: Boolean,
-    onClick: () -> Unit, onLongClick: () -> Unit, onMenu: () -> Unit
+    onClick: () -> Unit, onLongClick: () -> Unit, onMenu: () -> Unit,
+    run: ActiveRun? = null, unseen: Boolean = false
 ) {
     val haptics = LocalHapticFeedback.current
     Box(
@@ -839,7 +878,11 @@ private fun HistoryRow(
     ) {
         ListRow(
             title = s.title,
-            subtitle = (folderLabel?.let { "$it · " } ?: "") + "${agentName ?: "Agent"} · $time",
+            subtitle = when {
+                run != null -> "${run.status}" + (if (run.steps > 0) " · langkah ${run.steps}" else "") + (if (run.remote) " · VPS" else "")
+                unseen -> "Jawaban baru · $time"
+                else -> (folderLabel?.let { "$it · " } ?: "") + "${agentName ?: "Agent"} · $time"
+            },
             leading = {
                 Box(
                     Modifier.size(36.dp).background(if (picked) NineColors.PrimaryText else NineColors.Elevated, Radius.Pill),
@@ -851,7 +894,9 @@ private fun HistoryRow(
             },
             trailing = {
                 // Menu pilihan per chat: sematkan, ganti judul, folder, bagikan, ekspor, hapus.
-                if (!selecting) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!selecting) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (run != null) RunDot(waiting = run.waiting)
+                    else if (unseen) Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
                     if (s.pinned) Icon(NineIcons.Pin, "Disematkan", tint = NineColors.TertiaryText, modifier = Modifier.size(14.dp))
                     IconCircleButton(NineIcons.More, "Opsi chat", onMenu, size = 36.dp, iconSize = 16.dp, tint = NineColors.SecondaryText)
                 }
@@ -2343,6 +2388,72 @@ private fun ChatStatsDialog(session: ChatSessionEntity, onDismiss: () -> Unit) {
                 )
             }
             GhostButton("Tutup", onClick = onDismiss, color = NineColors.SecondaryText)
+        }
+    }
+}
+
+/** Titik berdenyut: tugas sedang dikerjakan (oranye bila menunggu izin/jawabanmu). */
+@Composable
+private fun RunDot(waiting: Boolean) {
+    val a by androidx.compose.animation.core.rememberInfiniteTransition(label = "run").animateFloat(
+        initialValue = 0.35f, targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(800), androidx.compose.animation.core.RepeatMode.Reverse
+        ), label = "runDot"
+    )
+    Box(
+        Modifier.size(8.dp).graphicsLayer { alpha = a }
+            .background(if (waiting) Color(0xFFF5A524) else Color(0xFF3DD68C), CircleShape)
+    )
+}
+
+@Composable
+private fun RunningRow(r: ActiveRun, title: String, onOpen: () -> Unit, onStop: () -> Unit) {
+    val elapsed by androidx.compose.runtime.produceState(System.currentTimeMillis() - r.startedAt, r.startedAt) {
+        while (true) { value = System.currentTimeMillis() - r.startedAt; kotlinx.coroutines.delay(1_000) }
+    }
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        RunDot(waiting = r.waiting)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                r.status + (if (r.steps > 0) " · langkah ${r.steps}" else "") + " · " +
+                    com.ninedroid.app.ui.components.formatDuration(elapsed) + (if (r.remote) " · VPS" else ""),
+                style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconCircleButton(NineIcons.Stop, "Hentikan", onStop, size = 34.dp, iconSize = 14.dp, tint = NineColors.SecondaryText)
+    }
+}
+
+/** Panel "Sedang berjalan": semua tugas aktif + chat yang punya jawaban baru. */
+@Composable
+private fun RunningPanel(state: ChatUiState, actions: ChatActions, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier.widthIn(max = 420.dp).background(NineColors.Elevated, Radius.Panel).padding(vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text("Sedang berjalan", style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+            val runs = state.activeRuns.values.sortedBy { it.startedAt }
+            if (runs.isEmpty()) Text("Tidak ada tugas yang berjalan.", style = MaterialTheme.typography.bodySmall,
+                color = NineColors.TertiaryText, modifier = Modifier.padding(horizontal = 20.dp))
+            runs.forEach { r ->
+                RunningRow(r, state.sessions.firstOrNull { it.id == r.sessionId }?.title ?: "Chat baru",
+                    onOpen = { actions.onOpenSession(r.sessionId); onDismiss() }, onStop = { actions.onStopSession(r.sessionId) })
+            }
+            val fresh = state.sessions.filter { it.id in state.unseen }
+            if (fresh.isNotEmpty()) {
+                Text("Jawaban baru", style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText,
+                    modifier = Modifier.padding(start = 20.dp, top = 10.dp, bottom = 2.dp))
+                fresh.forEach { f ->
+                    MenuRow(NineIcons.Chat, f.title) { actions.onOpenSession(f.id); onDismiss() }
+                }
+            }
         }
     }
 }
