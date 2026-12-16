@@ -21,6 +21,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -88,7 +89,10 @@ data class AgentActions(
     val onDeleteMcp: (McpServerEntity) -> Unit = {},
     val hasOAuth: (String) -> Boolean = { false },
     val onLoginOAuth: (String?, String, String, String, (String) -> Unit) -> Unit = { _, _, _, _, _ -> },
-    val onLogoutOAuth: (String) -> Unit = {}
+    val onLogoutOAuth: (String) -> Unit = {},
+    val manualClient: (String) -> com.ninedroid.app.domain.agent.mcp.McpOAuth.ManualClient? = { null },
+    val onPrepareManualClient: (com.ninedroid.app.domain.agent.mcp.McpOAuth.ManualClient?) -> Unit = {},
+    val redirectOptions: ((List<String>) -> Unit) -> Unit = {}
 )
 
 @Composable
@@ -117,6 +121,9 @@ fun AgentConfigRoute(viewModel: AgentConfigViewModel) {
             hasOAuth = viewModel::hasOAuth,
             onLoginOAuth = viewModel::loginMcpOAuth,
             onLogoutOAuth = viewModel::logoutMcpOAuth,
+            manualClient = viewModel::manualClient,
+            onPrepareManualClient = viewModel::prepareManualClient,
+            redirectOptions = viewModel::redirectOptions,
             onToggleMcp = viewModel::toggleMcp,
             onDeleteMcp = viewModel::deleteMcp
         )
@@ -126,7 +133,7 @@ fun AgentConfigRoute(viewModel: AgentConfigViewModel) {
 private sealed interface AgentEditor {
     data class Agent(val draft: AgentProfileEntity) : AgentEditor
     data class Tool(val existing: CustomToolEntity?) : AgentEditor
-    data class Mcp(val existingId: String?) : AgentEditor
+    data class Mcp(val existingId: String?, val preset: McpEntry? = null) : AgentEditor
     data class Confirm(val title: String, val message: String, val action: () -> Unit) : AgentEditor
 }
 
@@ -268,6 +275,8 @@ fun AgentConfigScreen(
                 catalog = false
                 when (e.auth) {
                     "oauth" -> actions.onLoginOAuth(null, e.name, e.url, "") { u -> runCatching { uriHandler.openUri(u) } }
+                    // Butuh client OAuth sendiri (mis. Canva): buka formulir berisi panduan langkah demi langkah.
+                    "client" -> editor = AgentEditor.Mcp(null, e)
                     "github" -> actions.onSaveMcp(null, e.name, e.url, githubHeader ?: "")
                     else -> actions.onSaveMcp(null, e.name, e.url, "")
                 }
@@ -343,7 +352,14 @@ fun AgentConfigScreen(
             },
             onSync = { e.existingId?.let(actions.onSyncMcp) },
             oauthConnected = e.existingId?.let(actions.hasOAuth) ?: false,
+            preset = e.preset,
+            manual = e.existingId?.let(actions.manualClient),
+            redirectOptions = actions.redirectOptions,
             onLogin = { name, url, headers, open ->
+                actions.onLoginOAuth(e.existingId, name, url, headers, open)
+            },
+            onLoginManual = { name, url, headers, client, open ->
+                actions.onPrepareManualClient(client)
                 actions.onLoginOAuth(e.existingId, name, url, headers, open)
             },
             onLogout = { e.existingId?.let(actions.onLogoutOAuth) },
@@ -806,12 +822,31 @@ private fun McpForm(
     oauthConnected: Boolean = false,
     onLogin: (String, String, String, (String) -> Unit) -> Unit = { _, _, _, _ -> },
     onLogout: () -> Unit = {},
-    onDelete: (() -> Unit)?
+    onDelete: (() -> Unit)?,
+    preset: McpEntry? = null,
+    manual: com.ninedroid.app.domain.agent.mcp.McpOAuth.ManualClient? = null,
+    redirectOptions: ((List<String>) -> Unit) -> Unit = {},
+    onLoginManual: (String, String, String, com.ninedroid.app.domain.agent.mcp.McpOAuth.ManualClient?, (String) -> Unit) -> Unit = { _, _, _, _, _ -> }
 ) {
     val uriHandler = LocalUriHandler.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     var loggedIn by remember(existing?.id, oauthConnected) { mutableStateOf(oauthConnected) }
-    var name by remember { mutableStateOf(existing?.name ?: "") }
-    var url by remember { mutableStateOf(existing?.url ?: "https://") }
+    var name by remember { mutableStateOf(existing?.name ?: preset?.name ?: "") }
+    var url by remember { mutableStateOf(existing?.url ?: preset?.url ?: "https://") }
+    // Client OAuth sendiri — untuk server yang tidak menerima pendaftaran otomatis (Canva, dll.).
+    var clientId by remember { mutableStateOf(manual?.clientId ?: "") }
+    var clientSecret by remember { mutableStateOf(manual?.clientSecret ?: "") }
+    var redirects by remember { mutableStateOf(listOf(com.ninedroid.app.domain.agent.mcp.McpOAuth.REDIRECT_URI)) }
+    var redirect by remember { mutableStateOf(manual?.redirectUri) }
+    var showManual by remember { mutableStateOf(manual != null || preset?.auth == "client") }
+    LaunchedEffect(Unit) { redirectOptions { opts -> redirects = opts; if (redirect == null) redirect = opts.first() } }
+    val manualClient = clientId.trim().takeIf { it.isNotEmpty() }?.let {
+        com.ninedroid.app.domain.agent.mcp.McpOAuth.ManualClient(it, clientSecret.trim().ifBlank { null }, redirect ?: redirects.first())
+    }
+    val login: () -> Unit = {
+        // Mode otomatis menghapus client sendiri yang tersimpan; mode manual menyimpannya.
+        onLoginManual(name, url, headers, if (showManual) manualClient else null) { uriHandler.openUri(it) }
+    }
     var headers by remember { mutableStateOf(existing?.headers ?: "") }
     val tools = remember(existing?.toolsJson) { ToolJson.decodeMcpTools(existing?.toolsJson) }
     val fmt = remember { SimpleDateFormat("d MMM, HH.mm", Locale("id", "ID")) }
@@ -849,11 +884,35 @@ private fun McpForm(
                     style = MaterialTheme.typography.bodySmall,
                     color = NineColors.TertiaryText
                 )
+                preset?.guide?.let { g ->
+                    Text(g, style = MaterialTheme.typography.bodySmall, color = NineColors.SecondaryText)
+                }
+                GhostButton(
+                    if (showManual) "Pakai pendaftaran otomatis" else "Pakai Client ID sendiri",
+                    onClick = { showManual = !showManual }, icon = NineIcons.Key, color = NineColors.TertiaryText
+                )
+                if (showManual) {
+                    SoftTextField(value = clientId, onValueChange = { clientId = it }, label = "Client ID", monospace = true)
+                    SoftTextField(
+                        value = clientSecret, onValueChange = { clientSecret = it }, label = "Client secret (bila ada)", monospace = true,
+                        supportingText = "Disimpan terenkripsi di HP ini."
+                    )
+                    Text("Daftarkan alamat redirect ini di portal developer penyedia:", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+                    redirects.forEach { r ->
+                        Row(
+                            Modifier.fillMaxWidth().background(if (r == redirect) NineColors.Elevated else Color.Transparent, Radius.Field)
+                                .clickable { redirect = r }.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(r, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                                color = if (r == redirect) NineColors.PrimaryText else NineColors.TertiaryText, modifier = Modifier.weight(1f))
+                            IconCircleButton(NineIcons.Copy, "Salin", { clipboard.setText(androidx.compose.ui.text.AnnotatedString(r)) }, size = 30.dp, iconSize = 13.dp)
+                        }
+                    }
+                }
                 if (loggedIn) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SecondaryButton("Login ulang", icon = NineIcons.Refresh, onClick = {
-                            onLogin(name, url, headers) { uriHandler.openUri(it) }
-                        })
+                        SecondaryButton("Login ulang", icon = NineIcons.Refresh, onClick = login)
                         GhostButton("Logout", onClick = {
                             onLogout()
                             loggedIn = false
@@ -863,10 +922,10 @@ private fun McpForm(
                     SecondaryButton(
                         "Login dengan OAuth",
                         icon = NineIcons.Key,
-                        enabled = url.length > 8 && !syncing,
+                        enabled = url.length > 8 && !syncing && (!showManual || manualClient != null),
                         loading = syncing,
                         modifier = Modifier.fillMaxWidth(),
-                        onClick = { onLogin(name, url, headers) { uriHandler.openUri(it) } }
+                        onClick = login
                     )
                 }
             }
@@ -944,30 +1003,59 @@ private fun CustomToolPreview() {
 }
 
 
-private data class McpEntry(val emoji: String, val name: String, val desc: String, val url: String, val auth: String)
+data class McpEntry(
+    val emoji: String, val name: String, val desc: String, val url: String, val auth: String,
+    val guide: String? = null, val free: Boolean = true
+)
 
 /** Server MCP populer: sekali ketuk tersambung (login OAuth dibuka otomatis bila perlu). */
 private val MCP_CATALOG = listOf(
+    // Gratis, tanpa login
     McpEntry("📚", "Context7", "Dokumentasi library & framework terbaru untuk coding", "https://mcp.context7.com/mcp", "none"),
     McpEntry("🧭", "DeepWiki", "Tanya-jawab tentang repo GitHub publik mana pun", "https://mcp.deepwiki.com/mcp", "none"),
     McpEntry("☁️", "Cloudflare Docs", "Dokumentasi Cloudflare (Tunnel, DNS, Workers)", "https://docs.mcp.cloudflare.com/mcp", "none"),
+    McpEntry("🪟", "Microsoft Learn", "Dokumentasi resmi Microsoft, Azure, .NET, Windows", "https://learn.microsoft.com/api/mcp", "none"),
+    McpEntry("🟧", "AWS Knowledge", "Dokumentasi & panduan resmi AWS", "https://knowledge-mcp.global.api.aws", "none"),
+    McpEntry("🔎", "Exa Search", "Pencarian web & kode untuk agent", "https://mcp.exa.ai/mcp", "none"),
+    McpEntry("🧮", "Wolfram", "Hitungan, sains, data faktual (Wolfram|Alpha)", "https://agenttools.wolfram.com/mcp", "none"),
+    McpEntry("🛡️", "Semgrep", "Pindai kode untuk celah keamanan", "https://mcp.semgrep.ai/mcp", "none"),
+    McpEntry("🚀", "Astro Docs", "Dokumentasi framework web Astro", "https://mcp.docs.astro.build/mcp", "none"),
+    McpEntry("📖", "GitMCP", "Dokumentasi repo GitHub mana pun (gitmcp.io)", "https://gitmcp.io/docs", "none"),
+    McpEntry("🌐", "Find-A-Domain", "Cek ketersediaan nama domain", "https://api.findadomain.dev/mcp", "none"),
+    // Akun gratis (login)
     McpEntry("🐙", "GitHub", "Issue, PR, repo & Actions (memakai token GitHub di 9droid)", "https://api.githubcopilot.com/mcp/", "github"),
+    McpEntry("🤗", "Hugging Face", "Cari model, dataset & Spaces (login)", "https://huggingface.co/mcp", "oauth"),
     McpEntry("📝", "Notion", "Baca & tulis halaman/database Notion (login)", "https://mcp.notion.com/mcp", "oauth"),
     McpEntry("📐", "Linear", "Kelola issue & proyek Linear (login)", "https://mcp.linear.app/mcp", "oauth"),
+    McpEntry("✅", "Todoist", "Tugas & proyek Todoist (login)", "https://ai.todoist.net/mcp", "oauth"),
+    McpEntry("🗄️", "Supabase", "Database & proyek Supabase (login, paket gratis)", "https://mcp.supabase.com/mcp", "oauth"),
+    McpEntry("🐘", "Neon", "Database Postgres Neon (login, paket gratis)", "https://mcp.neon.tech/mcp", "oauth"),
+    McpEntry("▲", "Vercel", "Deploy & proyek Vercel (login, paket Hobby)", "https://mcp.vercel.com/", "oauth"),
+    McpEntry("🌍", "Netlify", "Deploy situs Netlify (login, paket gratis)", "https://netlify-mcp.netlify.app/mcp", "oauth"),
+    McpEntry("🧠", "Stack Overflow", "Cari jawaban Stack Overflow (login)", "https://mcp.stackoverflow.com", "oauth"),
+    McpEntry("🟪", "Miro", "Papan Miro: sticky note, diagram (login)", "https://mcp.miro.com/", "oauth"),
+    McpEntry("🎞️", "Gamma", "Buat presentasi & dokumen Gamma (login)", "https://mcp.gamma.app/mcp", "oauth"),
     McpEntry("🐞", "Sentry", "Lihat error & crash aplikasi dari Sentry (login)", "https://mcp.sentry.dev/mcp", "oauth"),
-    McpEntry("🎨", "Canva", "Buat & ubah desain Canva (login)", "https://mcp.canva.com/mcp", "oauth"),
-    McpEntry("💳", "Stripe", "Pembayaran, pelanggan & tagihan Stripe (login)", "https://mcp.stripe.com", "oauth"),
-    McpEntry("🤗", "Hugging Face", "Cari model, dataset & Spaces (login)", "https://huggingface.co/mcp", "oauth")
+    McpEntry(
+        "🎨", "Canva", "Buat & ubah desain Canva (pakai app Canva milikmu — gratis)", "https://api.canva.com/connect/v1/mcp", "client",
+        guide = "Canva tidak menerima pendaftaran otomatis dari aplikasi baru. Sekali saja (gratis):\n" +
+            "1. Buka canva.com/developers/apps → Create an app.\n" +
+            "2. Outside Canva → Start integrating → nyalakan Canva MCP.\n" +
+            "3. Credentials: salin Client ID, klik Generate secret lalu salin.\n" +
+            "4. Redirect URLs: tempel alamat redirect di bawah (pilih yang https bila VPS Runner tersambung).\n" +
+            "5. Isi Client ID & secret di sini, lalu Login dengan OAuth."
+    ),
+    McpEntry("💳", "Stripe", "Pembayaran, pelanggan & tagihan Stripe (login)", "https://mcp.stripe.com", "oauth", free = false)
 )
 
 @Composable
 private fun McpCatalog(installed: Set<String>, onPick: (McpEntry) -> Unit, onDismiss: () -> Unit) {
     Sheet(title = "Katalog MCP", subtitle = "Sekali ketuk tersambung. Yang butuh login akan membuka halaman masuk.", onDismiss = onDismiss) {
         MCP_CATALOG.forEach { e ->
-            val done = e.url.trimEnd('/') in installed
+            val done = e.url.trimEnd('/') in installed || (e.name == "Canva" && "https://mcp.canva.com/mcp" in installed)
             ListRow(
                 title = e.name,
-                subtitle = e.desc + if (done) " · sudah tersambung" else "",
+                subtitle = e.desc + (if (e.auth == "none") " · gratis, tanpa login" else "") + if (done) " · sudah tersambung" else "",
                 leading = {
                     Box(Modifier.size(40.dp).background(NineColors.Surface, Radius.Pill), contentAlignment = Alignment.Center) {
                         Text(e.emoji, style = MaterialTheme.typography.titleMedium)

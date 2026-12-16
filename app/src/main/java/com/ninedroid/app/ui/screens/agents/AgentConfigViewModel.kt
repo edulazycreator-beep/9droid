@@ -180,6 +180,21 @@ class AgentConfigViewModel(private val container: AppContainer) : ViewModel() {
 
     fun hasOAuth(id: String): Boolean = container.mcpOAuth.hasToken(id)
 
+    fun manualClient(id: String): com.ninedroid.app.domain.agent.mcp.McpOAuth.ManualClient? = container.mcpOAuth.manualClient(id)
+
+    fun redirectOptions(cb: (List<String>) -> Unit) {
+        viewModelScope.launch { cb(container.mcpOAuth.redirectOptions()) }
+    }
+
+    /** Client OAuth sendiri (mis. app Canva di Developer Portal) disimpan terenkripsi, lalu login. */
+    private var nextManual: com.ninedroid.app.domain.agent.mcp.McpOAuth.ManualClient? = null
+    private var nextManualSet = false
+
+    fun prepareManualClient(c: com.ninedroid.app.domain.agent.mcp.McpOAuth.ManualClient?) {
+        nextManual = c
+        nextManualSet = true
+    }
+
     /** Simpan server (tanpa sinkron) lalu mulai login OAuth; [onUrl] membuka browser. */
     fun loginMcpOAuth(id: String?, name: String, url: String, headers: String, onUrl: (String) -> Unit) {
         if (!url.trim().startsWith("https://") && !url.trim().startsWith("http://")) {
@@ -196,6 +211,11 @@ class AgentConfigViewModel(private val container: AppContainer) : ViewModel() {
             )).copy(name = name.trim().ifBlank { "MCP" }, url = url.trim(), headers = headers)
             toolsRepo.saveMcpServer(server)
             container.mcpClient.reset(server.id)
+            if (nextManualSet) {
+                container.mcpOAuth.setManualClient(server.id, nextManual)
+                nextManualSet = false
+                nextManual = null
+            }
             ui.update { it.copy(syncing = server.id, message = "Menyiapkan login ${server.name}…") }
             try {
                 val authUrl = container.mcpOAuth.begin(server)

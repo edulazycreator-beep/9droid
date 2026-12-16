@@ -59,8 +59,14 @@ class McpOAuth(
         val accessToken: String,
         val refreshToken: String? = null,
         val expiresAt: Long = 0L,
-        val scope: String? = null
+        val scope: String? = null,
+        /** "basic" = client_secret lewat header Authorization (mis. Canva); "post" = di body form. */
+        val authMethod: String = "post"
     )
+
+    /** Client OAuth yang didaftarkan sendiri oleh pengguna (mis. app Canva di Developer Portal). */
+    @Serializable
+    data class ManualClient(val clientId: String, val clientSecret: String? = null, val redirectUri: String = REDIRECT_URI)
 
     @Serializable
     private data class Pending(
@@ -72,8 +78,24 @@ class McpOAuth(
         val tokenEndpoint: String,
         val resource: String,
         val createdAt: Long = System.currentTimeMillis(),
-        val redirectUri: String = REDIRECT_URI
+        val redirectUri: String = REDIRECT_URI,
+        val authMethod: String = "post"
     )
+
+    fun manualClient(serverId: String): ManualClient? = vault.get(MANUAL_PREFIX + serverId)?.let {
+        runCatching { LlmJson.decodeFromString(ManualClient.serializer(), it) }.getOrNull()
+    }
+
+    fun setManualClient(serverId: String, c: ManualClient?) {
+        if (c == null || c.clientId.isBlank()) vault.remove(MANUAL_PREFIX + serverId)
+        else vault.put(MANUAL_PREFIX + serverId, LlmJson.encodeToString(ManualClient.serializer(), c.copy(clientId = c.clientId.trim(), clientSecret = c.clientSecret?.trim()?.ifBlank { null })))
+    }
+
+    /** Alamat redirect yang bisa didaftarkan di portal developer penyedia (https lewat VPS Runner bila ada). */
+    suspend fun redirectOptions(): List<String> {
+        val https = runCatching { runnerBase() }.getOrNull()?.trimEnd('/')?.takeIf { it.startsWith("https://") }?.let { "$it/oauth/callback" }
+        return listOfNotNull(https, REDIRECT_URI)
+    }
 
     // -------------------------------------------------------------- token
 
@@ -98,13 +120,16 @@ class McpOAuth(
     }
 
     private fun refreshBlocking(t: TokenState, serverId: String): TokenState? = runCatching {
+        val basic = t.authMethod == "basic" && t.clientSecret != null
         val form = FormBody.Builder()
             .add("grant_type", "refresh_token")
             .add("refresh_token", t.refreshToken!!)
-            .add("client_id", t.clientId)
             .add("resource", t.resource)
-        t.clientSecret?.let { form.add("client_secret", it) }
-        val json = postForm(t.tokenEndpoint, form.build())
+        if (!basic) {
+            form.add("client_id", t.clientId)
+            t.clientSecret?.let { form.add("client_secret", it) }
+        }
+        val json = postForm(t.tokenEndpoint, form.build(), if (basic) okhttp3.Credentials.basic(t.clientId, t.clientSecret!!) else null)
         val next = t.copy(
             accessToken = json.str("access_token") ?: throw IOException("Refresh tanpa access_token"),
             refreshToken = json.str("refresh_token") ?: t.refreshToken,
@@ -134,17 +159,31 @@ class McpOAuth(
         // Identitas klien: pendaftaran otomatis (DCR) bila ada; bila tidak (mis. ElevenLabs), dokumen identitas klien
         // (CIMD) yang disajikan VPS Runner di https://<runner>/oauth/client.json.
         var redirectUri = REDIRECT_URI
-        val (clientId, clientSecret) = if (cimdSupported && registration == null) {
+        val manual = manualClient(server.id)
+        val (clientId, clientSecret) = if (manual != null) {
+            redirectUri = manual.redirectUri
+            manual.clientId to manual.clientSecret
+        } else if (cimdSupported && registration == null) {
             cimd().also { redirectUri = it.third }.let { it.first to null }
         } else {
             try {
                 register(registration ?: "${origin(issuer)}/register")
             } catch (e: IOException) {
-                val c = runCatching { cimd() }.getOrElse { ce -> throw IOException("${e.message} ${ce.message}") }
+                val c = runCatching { cimd() }.getOrElse { ce ->
+                    throw IOException(
+                        "${e.message} ${ce.message} Server ini mungkin butuh Client ID sendiri: buat app di portal developer " +
+                            "penyedianya, lalu isi bagian \"Client OAuth sendiri\" di pengaturan server MCP ini."
+                    )
+                }
                 redirectUri = c.third
                 c.first to null
             }
         }
+        // Cara kirim client_secret yang didukung server token (Canva: header Basic).
+        val methods = (asMeta?.get("token_endpoint_auth_methods_supported") as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+        val authMethod = if (clientSecret != null && "client_secret_basic" in methods &&
+            ("client_secret_post" !in methods || manual != null)) "basic" else "post"
 
         val verifier = randomToken(48)
         val challenge = Base64.getUrlEncoder().withoutPadding()
@@ -155,7 +194,7 @@ class McpOAuth(
             ?.joinToString(" ")
             ?.takeIf { it.isNotBlank() }
 
-        val pending = Pending(server.id, state, verifier, clientId, clientSecret, tokenEndpoint, resource, redirectUri = redirectUri)
+        val pending = Pending(server.id, state, verifier, clientId, clientSecret, tokenEndpoint, resource, redirectUri = redirectUri, authMethod = authMethod)
         vault.put(PENDING_KEY, LlmJson.encodeToString(Pending.serializer(), pending))
 
         val url = authorizeEndpoint.toHttpUrl().newBuilder()
@@ -186,15 +225,18 @@ class McpOAuth(
         if (params["state"] != pending.state) throw IOException("State OAuth tidak cocok. Ulangi login.")
         val code = params["code"] ?: throw IOException("Kode otorisasi tidak ada")
 
+        val basic = pending.authMethod == "basic" && pending.clientSecret != null
         val form = FormBody.Builder()
             .add("grant_type", "authorization_code")
             .add("code", code)
             .add("redirect_uri", pending.redirectUri)
-            .add("client_id", pending.clientId)
             .add("code_verifier", pending.verifier)
             .add("resource", pending.resource)
-        pending.clientSecret?.let { form.add("client_secret", it) }
-        val json = postForm(pending.tokenEndpoint, form.build())
+        if (!basic) {
+            form.add("client_id", pending.clientId)
+            pending.clientSecret?.let { form.add("client_secret", it) }
+        }
+        val json = postForm(pending.tokenEndpoint, form.build(), if (basic) okhttp3.Credentials.basic(pending.clientId, pending.clientSecret!!) else null)
         val token = TokenState(
             clientId = pending.clientId,
             clientSecret = pending.clientSecret,
@@ -203,7 +245,8 @@ class McpOAuth(
             accessToken = json.str("access_token") ?: throw IOException("Server tidak mengirim access_token"),
             refreshToken = json.str("refresh_token"),
             expiresAt = json.expiry(),
-            scope = json.str("scope")
+            scope = json.str("scope"),
+            authMethod = pending.authMethod
         )
         save(pending.serverId, token)
         vault.remove(PENDING_KEY)
@@ -283,8 +326,10 @@ class McpOAuth(
         client.newCall(req).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
+                val why = runCatching { (LlmJson.parseToJsonElement(text) as? JsonObject)?.let { it.str("error_description") ?: it.str("error") } }
+                    .getOrNull() ?: text.take(160).ifBlank { null }
                 throw IOException(
-                    "Server tidak mendukung pendaftaran klien otomatis (HTTP ${resp.code})."
+                    "Server tidak mendukung pendaftaran klien otomatis (HTTP ${resp.code}${why?.let { ": $it" } ?: ""})."
                 )
             }
             val json = LlmJson.parseToJsonElement(text) as? JsonObject ?: throw IOException("Respons registrasi tidak valid")
@@ -302,8 +347,9 @@ class McpOAuth(
         }
     }.getOrNull()
 
-    private fun postForm(url: String, form: FormBody): JsonObject {
-        val req = Request.Builder().url(url).header("Accept", "application/json").post(form).build()
+    private fun postForm(url: String, form: FormBody, basicAuth: String? = null): JsonObject {
+        val req = Request.Builder().url(url).header("Accept", "application/json").post(form)
+            .apply { basicAuth?.let { header("Authorization", it) } }.build()
         client.newCall(req).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             val json = runCatching { LlmJson.parseToJsonElement(text) as? JsonObject }.getOrNull()
@@ -343,6 +389,7 @@ class McpOAuth(
 
     companion object {
         const val REDIRECT_URI = "com.ninedroid.app://oauth/callback"
+        private const val MANUAL_PREFIX = "mcp_manual_client_"
         private const val KEY_PREFIX = "mcp_oauth:"
         private const val PENDING_KEY = "mcp_oauth_pending"
 
