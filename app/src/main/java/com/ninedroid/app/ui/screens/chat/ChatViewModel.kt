@@ -267,6 +267,8 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     ) { allSessions, messages, agents, triple, extra ->
         val (st, runs, unseenIds) = triple
         val sessions = if (st.pendingDelete.isEmpty()) allSessions else allSessions.filter { it.id !in st.pendingDelete }
+        // Kunci daftar harus unik: pesan ganda (mis. hasil sinkron VPS) membuat LazyColumn crash.
+        @Suppress("NAME_SHADOWING") val messages = messages.distinctBy { it.id }
         val selected = agents.firstOrNull { it.id == st.selectedAgentId }
             ?: agents.firstOrNull { it.isDefault }
             ?: agents.firstOrNull()

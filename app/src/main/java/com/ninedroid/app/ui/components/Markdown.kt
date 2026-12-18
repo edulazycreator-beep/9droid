@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -465,7 +466,12 @@ fun MarkdownText(
     modifier: Modifier = Modifier,
     color: Color = NineColors.PrimaryText
 ) {
-    val blocks = remember(markdown) { MarkdownParser.parse(com.ninedroid.app.system.VoiceTags.strip(markdown)) }
+    // Teks sangat panjang (log, dump file) dirender sebagian saja: satu Text yang terlalu tinggi bisa membuat
+    // Compose crash ("Can't represent a size … in Constraints") dan regex pewarnaan bisa kehabisan stack.
+    val (shownMd, hiddenChars) = remember(markdown) { LongText.head(markdown, LongText.MAX_CHARS) }
+    var showAll by remember { mutableStateOf(false) }
+    if (showAll) LongTextDialog(markdown, onDismiss = { showAll = false })
+    val blocks = remember(shownMd) { MarkdownParser.parse(com.ninedroid.app.system.VoiceTags.strip(shownMd)) }
     val inlineStyles = InlineStyles(
         codeBg = NineColors.Elevated,
         codeFg = NineColors.SecondaryText,
@@ -501,6 +507,7 @@ fun MarkdownText(
                 MdBlock.Rule -> Divider(Modifier.padding(vertical = 6.dp))
             }
         }
+        if (hiddenChars > 0) LongTextMore("Teks panjang · ${"%,d".format(hiddenChars).replace(',', '.')} karakter lagi disembunyikan") { showAll = true }
     }
 }
 
@@ -615,7 +622,14 @@ fun CodeBlock(lang: String, code: String, modifier: Modifier = Modifier) {
             copied = false
         }
     }
-    val highlighted = remember(code, lang) { SyntaxHighlighter.highlight(code, lang) }
+    // Kode sangat panjang: tampilkan awalnya saja (tombol salin tetap menyalin semuanya).
+    val (shownCode, hiddenLines) = remember(code) { LongText.headLines(code, LongText.MAX_CODE_LINES) }
+    var showAll by remember { mutableStateOf(false) }
+    if (showAll) LongTextDialog(code, onDismiss = { showAll = false })
+    val highlighted = remember(shownCode, lang) {
+        if (shownCode.length > 30_000) AnnotatedString(shownCode)
+        else runCatching { SyntaxHighlighter.highlight(shownCode, lang) }.getOrElse { AnnotatedString(shownCode) }
+    }
     val react = remember(code, lang) { ArtifactHtml.isReact(lang, code) }
     val previewable = remember(code, lang) { react || isPreviewableHtml(lang, code) }
     var preview by remember { mutableStateOf(false) }
@@ -658,6 +672,72 @@ fun CodeBlock(lang: String, code: String, modifier: Modifier = Modifier) {
                 .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 2.dp)
         ) {
             Text(highlighted, style = CodeStyle, softWrap = false)
+        }
+        if (hiddenLines > 0) Box(Modifier.padding(start = 8.dp, bottom = 8.dp)) {
+            LongTextMore("${"%,d".format(hiddenLines).replace(',', '.')} baris lagi · lihat semua") { showAll = true }
+        }
+    }
+}
+
+/** Batas aman render teks panjang di chat. */
+object LongText {
+    const val MAX_CHARS = 24_000
+    const val MAX_CODE_LINES = 400
+
+    /** Potong di akhir baris sebelum [max]; kembalikan (teks tampil, jumlah karakter disembunyikan). */
+    fun head(text: String, max: Int): Pair<String, Int> {
+        if (text.length <= max) return text to 0
+        var cut = text.lastIndexOf('\n', max).takeIf { it > max / 2 } ?: max
+        // Jangan memotong di tengah blok kode yang terbuka: tutup sementara.
+        var head = text.substring(0, cut)
+        if (Regex("```").findAll(head).count() % 2 == 1) head += "\n```"
+        return head to (text.length - cut)
+    }
+
+    fun headLines(text: String, maxLines: Int): Pair<String, Int> {
+        var idx = -1
+        var n = 0
+        while (n < maxLines) {
+            idx = text.indexOf('\n', idx + 1)
+            if (idx < 0) return text to 0
+            n++
+        }
+        val head = text.substring(0, idx)
+        return head to text.count { it == '\n' } - n
+    }
+}
+
+@Composable
+fun LongTextMore(label: String, onClick: () -> Unit) {
+    GhostButton(text = label, onClick = onClick, icon = NineIcons.ChevronDown, color = NineColors.TertiaryText)
+}
+
+/** Teks penuh dalam potongan-potongan (LazyColumn) — aman untuk ratusan ribu karakter. */
+@Composable
+fun LongTextDialog(text: String, onDismiss: () -> Unit) {
+    val clipboard = LocalClipboardManager.current
+    val chunks = remember(text) { text.lines().chunked(60).map { it.joinToString("\n") } }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(Modifier.fillMaxSize().background(NineColors.PageGround).padding(top = 12.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${text.length} karakter · ${text.count { it == '\n' } + 1} baris",
+                    style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText, modifier = Modifier.weight(1f))
+                IconCircleButton(icon = NineIcons.Copy, contentDescription = "Salin semua", onClick = { clipboard.setText(AnnotatedString(text)) }, size = 36.dp, iconSize = 15.dp)
+                IconCircleButton(icon = NineIcons.Close, contentDescription = "Tutup", onClick = onDismiss, size = 36.dp, iconSize = 15.dp)
+            }
+            androidx.compose.foundation.lazy.LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                items(chunks.size) { i ->
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(chunks[i], style = CodeStyle, color = NineColors.SecondaryText)
+                    }
+                }
+            }
         }
     }
 }

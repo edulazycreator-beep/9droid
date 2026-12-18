@@ -331,8 +331,11 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
     PlaygroundHost { text -> if (state.streaming.active) viewModel.steer(text) else viewModel.send(text) }
     val latestState by androidx.compose.runtime.rememberUpdatedState(state)
     var wasActive by remember { mutableStateOf(false) }
-    LaunchedEffect(state.streaming.active) {
-        if (wasActive && !state.streaming.active && settingsNow.autoCanvas) {
+    var activeSession by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.streaming.active, state.currentSession?.id) {
+        // Hanya bila tugas di chat INI yang baru selesai (bukan karena pindah ke chat lama saat tugas lain jalan).
+        val sameChat = activeSession == state.currentSession?.id
+        if (wasActive && !state.streaming.active && sameChat && settingsNow.autoCanvas) {
             kotlinx.coroutines.delay(700)
             val last = latestState.messages.lastOrNull { it.role != com.ninedroid.app.data.model.MessageRole.USER && !it.isError }
             last?.let { m ->
@@ -352,6 +355,7 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
             }
         }
         wasActive = state.streaming.active
+        activeSession = state.currentSession?.id
     }
     val systemUri = androidx.compose.ui.platform.LocalUriHandler.current
     val canvasUri = remember(systemUri) { FileCanvas.uriHandler(systemUri) }
@@ -1532,7 +1536,11 @@ private fun UserBubble(message: MessageEntity, busy: Boolean, actions: ChatActio
                     .pressable(scaleTo = 0.98f, onClick = { showActions = !showActions })
                     .padding(horizontal = 16.dp, vertical = 11.dp)
             ) {
-                Text(message.content, style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
+                val (head, hidden) = remember(message.content) { com.ninedroid.app.ui.components.LongText.head(message.content, com.ninedroid.app.ui.components.LongText.MAX_CHARS) }
+                var full by remember { mutableStateOf(false) }
+                if (full) com.ninedroid.app.ui.components.LongTextDialog(message.content, onDismiss = { full = false })
+                Text(head, style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
+                if (hidden > 0) com.ninedroid.app.ui.components.LongTextMore("Pesan panjang · lihat semua") { full = true }
             }
         }
         AnimatedVisibility(visible = showActions) {

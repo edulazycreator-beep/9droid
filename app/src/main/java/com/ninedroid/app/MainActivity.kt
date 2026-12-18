@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                         NineDroidNavHost()
                         com.ninedroid.app.ui.mascot.MascotIntro()
+                        com.ninedroid.app.ui.components.CrashReportDialog()
                     }
                 }
             }
