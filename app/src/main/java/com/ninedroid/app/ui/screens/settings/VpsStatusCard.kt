@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
 /** Versi runner minimal yang dibutuhkan APK ini. */
-const val RUNNER_WANTED = "1.16.0"
+const val RUNNER_WANTED = "1.17.0"
 
 private fun older(v: String?, want: String): Boolean {
     val a = v?.split('.')?.mapNotNull { it.toIntOrNull() } ?: return true
@@ -68,7 +68,7 @@ fun VpsStatusCard(embedded: Boolean = false) {
     }
     if (connected != true) return
     val version = info?.str("version")
-    val needsAction = (version != null && older(version, RUNNER_WANTED)) || ai?.bool("installed") == false || msg != null
+    val needsAction = (version != null && older(version, RUNNER_WANTED)) || (ai?.bool("installed") == false && info?.bool("lite") != true) || msg != null
     if (!needsAction) return
     Column(
         if (embedded) Modifier.fillMaxWidth()

@@ -32,7 +32,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.16.0"
+VERSION = "1.17.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -50,6 +50,13 @@ KEY_PASS = os.environ.get("RUNNER_KEY_PASS", "")
 NO_DOCKER = os.environ.get("RUNNER_NO_DOCKER") == "1"  # hanya untuk uji lokal
 APP_DIR = Path(os.environ.get("RUNNER_APP", "/opt/9runner"))
 RUNNER_TZ = os.environ.get("RUNNER_TZ", "Asia/Jakarta")
+# Mode ringan untuk VPS kecil (RAM ≤ 1–2 GB, 1 core): tanpa Android SDK/LibreOffice/Chromium/AI lokal,
+# satu tugas agent sekaligus. Build APK dialihkan ke GitHub Actions.
+LITE = os.environ.get("RUNNER_LITE") == "1"
+LITE_OFF = {"build_android", "browse", "transcribe", "semantic_search", "image_tools", "clean_audio", "local_image", "ocr"}
+LITE_MSG = ("Fitur ini tidak tersedia di mode ringan VPS (RAM kecil). Untuk APK: push ke GitHub dan biarkan GitHub Actions "
+            "yang build. Untuk mengaktifkan semua fitur, pakai VPS ≥ 4 GB RAM lalu jalankan: 9runner penuh")
+_lite_slot = threading.BoundedSemaphore(1)
 NETWORK = "9runner-net"
 # Naikkan bila mount/konfigurasi container berubah: container lama dibuat ulang otomatis (file /work tetap).
 CONTAINER_REV = "5"
@@ -1311,6 +1318,8 @@ done
 
 
 def tool_build_android(a):
+    if LITE:
+        raise RuntimeError(LITE_MSG)
     ws = ws_name(a.get("workspace"))
     variant = "debug" if str(a.get("variant") or "release").lower() == "debug" else "release"
     prep = ""
@@ -1433,6 +1442,7 @@ def tool_runner_info(a):
         f"CPU: {os.cpu_count()} core · RAM tersedia: {mem.get('MemAvailable', 0) // 1048576} / {mem.get('MemTotal', 0) // 1048576} GB",
         f"Disk: {disk.free // 2**30} GB kosong dari {disk.total // 2**30} GB",
         f"Batas per container: {CPUS} CPU, RAM {MEMORY}",
+        "Mode: ringan (tanpa build APK/browser/AI lokal; satu tugas sekaligus)" if LITE else "Mode: penuh",
         "Workspace: " + (", ".join(workspaces) or "-"),
         "Job berjalan: " + ("; ".join(running) or "-"),
         "Preview: " + (", ".join(f"{public_url()}/p/{p}/" for p in previews) or "-"),
@@ -1512,6 +1522,9 @@ def doc_pdf(ws: str, target: Path) -> Path:
                 if base not in target.resolve().parents:
                     raise ValueError("File harus berada di workspace")
                 src, outdir = "/work/" + str(target.resolve().relative_to(base)), f"/work/{tmp_rel}"
+            if LITE:
+                raise RuntimeError("Pratinjau/konversi PDF dokumen Office butuh LibreOffice, yang tidak dipasang di mode ringan VPS. "
+                                   "File aslinya tetap bisa diunduh.")
             r = exec_raw(ws, ["soffice", f"-env:UserInstallation=file:///tmp/lo-{secrets.token_hex(3)}", "--headless",
                               "--convert-to", "pdf", "--outdir", outdir, src], timeout=180)
             made = list(tmp_host.glob("*.pdf"))
@@ -3081,6 +3094,8 @@ def run_eval(data: dict):
 
 
 def tool_browse(a):
+    if LITE:
+        raise RuntimeError(LITE_MSG)
     ws = ws_name(a.get("workspace"))
     url = str(a.get("url") or "").strip()
     local = None
@@ -5283,6 +5298,8 @@ def tools_for(agent, depth, run):
         names -= {"semantic_search", "image_tools", "clean_audio", "local_image"}
     if not shutil.which("tesseract"):
         names.discard("ocr")
+    if LITE:
+        names -= LITE_OFF
     if run.get("_el_key"):
         names.add("elevenlabs")
     if depth == 0:
@@ -5416,6 +5433,10 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
         ctx = workspace_context(run)
         if ctx:
             messages_tail[-1] = dict(messages_tail[-1], content=messages_tail[-1]["content"] + "\n\n[Konteks workspace — otomatis]" + ctx)
+    if LITE and depth == 0:
+        system += ("\n\n[VPS mode ringan] RAM VPS kecil: tidak ada JDK/Android SDK/Gradle, browser, LibreOffice, atau AI lokal. "
+                   "Jangan jalankan build Gradle di VPS — untuk APK, commit & push ke GitHub supaya GitHub Actions yang build. "
+                   "Hindari perintah berat (npm install besar, kompilasi lama); kerjakan bertahap.")
     messages = [{"role": "system", "content": system}] + messages_tail
     if not fast and not agent.get("_tools"):
         last_user = next((m.get("content") for m in reversed(messages_tail) if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
@@ -5710,6 +5731,23 @@ def _drop_unused_snapshot(run):
 
 
 def chat_run_thread(run):
+    if not LITE:
+        return _chat_run_thread(run)
+    # Mode ringan: satu tugas agent sekaligus supaya RAM 1 GB tidak habis dan VPS tidak macet.
+    if not _lite_slot.acquire(blocking=False):
+        new_step(run, "ROUTING", "⏳ Menunggu tugas lain selesai", output="Mode ringan VPS: tugas dikerjakan bergiliran.")
+        while not _lite_slot.acquire(timeout=2):
+            if run.get("_cancel"):
+                run["status"] = "cancelled"
+                run["error"] = "Dihentikan pengguna"
+                return
+    try:
+        return _chat_run_thread(run)
+    finally:
+        _lite_slot.release()
+
+
+def _chat_run_thread(run):
     _start_snapshot(run)
     try:
         resume = run.pop("_resume", None)
@@ -6716,7 +6754,7 @@ def api_info() -> dict:
         r = docker("ps", "-q", "--filter", "name=^9")
         running = len([l for l in r.stdout.split() if l])
     return {
-        "version": VERSION, "public_url": public_url(), "tz": tz_name(), "sites_domain": SITES_DOMAIN,
+        "version": VERSION, "public_url": public_url(), "tz": tz_name(), "sites_domain": SITES_DOMAIN, "lite": LITE,
         "cpu": {"cores": os.cpu_count(), "load": [round(x, 2) for x in load]},
         "mem": {"total": mem.get("MemTotal", 0), "available": mem.get("MemAvailable", 0)},
         "disk": {"total": disk.total, "free": disk.free},

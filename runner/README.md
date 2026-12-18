@@ -47,6 +47,16 @@ Tanpa domain, kamu bisa memakai `DOMAIN=<ip-dengan-tanda-hubung>.sslip.io` (misa
 | `9runner update` | Ambil versi terbaru (token dan kunci APK tetap) |
 | `9runner token-baru` | Ganti token. 9droid perlu disambungkan ulang |
 | `9runner bersihkan` | Hapus semua container. File di `/srv/9runner/ws` tetap ada |
+| `9runner mode` | Lihat mode sekarang (ringan/penuh) |
+| `9runner ringan` / `9runner penuh` | Ganti mode |
+
+## Mode ringan (VPS kecil, mis. 1 core · RAM 1 GB · disk 30 GB)
+
+Dipakai otomatis bila RAM VPS di bawah ±2,4 GB. Bisa juga dipaksa saat memasang: `curl -fsSL …/install.sh | sudo LITE=1 bash`.
+
+- Yang tetap jalan: chat agent di VPS (lanjut saat aplikasi ditutup), shell, file, edit kode, git/GitHub, Node/Python, preview website, layanan & database kecil, jadwal, dokumen Word/Excel/PowerPoint/PDF (dibuat dengan Python), pencarian web, suara agent (edge-tts).
+- Yang dimatikan: build APK di VPS (pakai GitHub Actions), browser Chromium, LibreOffice, AI lokal (OCR, hapus latar, gambar lokal), Whisper.
+- Pengaman: swap file 2 GB, container dibatasi 1 CPU / 640 MB, tugas agent bergiliran satu per satu, log dibatasi 200 MB, runner & tunnel dilindungi dari OOM supaya VPS tetap bisa dihubungi.
 
 ## Keamanan
 

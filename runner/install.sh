@@ -32,6 +32,12 @@ CF_TOKEN="$(printf '%s' "$CF_TOKEN" | grep -oE 'eyJ[A-Za-z0-9_=-]+' | tail -1 ||
 if [ -n "$CF_TOKEN" ] && [ -z "$CF_HOST" ]; then echo "CF_HOST wajib diisi (mis. runner.domainmu.com)"; exit 1; fi
 if [ -n "$CF_TOKEN" ]; then DOMAIN=""; NGROK_DOMAIN=""; fi
 
+# Mode ringan untuk VPS kecil (RAM ≤ ~2 GB): LITE=1 paksa ringan, LITE=0 paksa penuh, kosong = otomatis dari RAM.
+LITE="${LITE:-}"
+if [ -z "$LITE" ] && [ -f "$ETC/env" ]; then LITE="$(sed -n 's/^RUNNER_LITE=//p' "$ETC/env")"; fi
+MEM_KB=$(awk '/MemTotal/{print $2}' /proc/meminfo)
+if [ -z "$LITE" ]; then if [ "$MEM_KB" -lt 2500000 ]; then LITE=1; else LITE=0; fi; fi
+
 # Jangan biarkan apt/needrestart menampilkan dialog tersembunyi yang menunggu input.
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1
 
@@ -40,6 +46,22 @@ warn() { printf '\033[1;33m! %s\033[0m\n' "$*"; }
 
 [ "$(id -u)" = 0 ] || { echo "Jalankan sebagai root: sudo bash install.sh"; exit 1; }
 command -v apt-get >/dev/null || { echo "Butuh Ubuntu/Debian"; exit 1; }
+
+if [ "$LITE" = 1 ]; then
+  say "Mode RINGAN dipakai (RAM $((MEM_KB / 1024)) MB) — tanpa build APK, browser, dan AI lokal; build APK lewat GitHub Actions."
+  # Swap file 2 GB: cadangan saat RAM 1 GB penuh, supaya proses tidak dimatikan dan VPS tidak macet.
+  if ! swapon --show=NAME --noheadings 2>/dev/null | grep -q '^/swapfile$'; then
+    { [ -f /swapfile ] || fallocate -l 2G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none; } \
+      && chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile \
+      && { grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab; } \
+      || warn "Swap file tidak bisa dibuat (abaikan bila VPS tidak mendukung)"
+  fi
+  sysctl -qw vm.swappiness=60 >/dev/null 2>&1 || true
+fi
+# Log sistem dibatasi supaya disk tidak penuh pelan-pelan.
+mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nSystemMaxUse=200M\n' > /etc/systemd/journald.conf.d/9runner.conf
+systemctl restart systemd-journald >/dev/null 2>&1 || true
 
 say "Memasang paket dasar (Docker, Python)…"
 # Ubuntu kadang sedang memasang pembaruan otomatis (unattended-upgrades): tunggu sampai selesai, jangan langsung gagal.
@@ -53,7 +75,8 @@ pip3 install -q --break-system-packages --upgrade edge-tts >/dev/null 2>&1 || pi
 # Mode panggilan: pengenal suara Whisper & kloning suara (OpenVoice V2, ONNX di CPU).
 # Satu per satu + cadangan --ignore-installed (numpy bawaan Ubuntu sering menolak ditimpa); error dicatat di log.
 say "Memasang mesin suara (Whisper & kloning suara)…"
-for p in edge-tts soundfile soxr onnxruntime faster-whisper; do
+VOICE_PKGS="edge-tts soundfile soxr onnxruntime faster-whisper"; [ "$LITE" = 1 ] && VOICE_PKGS="edge-tts"
+for p in $VOICE_PKGS; do
   pip3 install -q --break-system-packages "$p" >>/var/log/9runner-voice.log 2>&1 \
     || pip3 install -q --break-system-packages --ignore-installed "$p" >>/var/log/9runner-voice.log 2>&1 \
     || echo "  ⚠️  Gagal memasang $p — lihat: tail -40 /var/log/9runner-voice.log"
@@ -63,7 +86,9 @@ say "Memasang AI lokal (OCR, hapus latar, pembersih rekaman, pencarian makna, ga
 apt-get -o DPkg::Lock::Timeout=900 install -y -qq python3-venv tesseract-ocr tesseract-ocr-ind tesseract-ocr-eng poppler-utils ffmpeg </dev/null >/dev/null 2>&1 \
   || echo "  ⚠️  Sebagian paket OCR/ffmpeg gagal dipasang"
 AI=/opt/9runner-ai; AI_REQ="6"
-if [ "$(cat $AI/.req 2>/dev/null)" != "$AI_REQ" ]; then
+if [ "$LITE" = 1 ]; then
+  echo "  ⏭  AI lokal dilewati (mode ringan)"
+elif [ "$(cat $AI/.req 2>/dev/null)" != "$AI_REQ" ]; then
   {
     # Python 3.11 (lewat uv) karena DeepFilterNet belum punya paket untuk Python 3.12 bawaan Ubuntu 24.04.
     rm -rf "$AI"
@@ -120,10 +145,18 @@ grep -q '^RUNNER_DOMAIN=' "$ETC/env" || echo 'RUNNER_DOMAIN=' >> "$ETC/env"
 sed -i "s|^RUNNER_DOMAIN=.*|RUNNER_DOMAIN=$DOMAIN|" "$ETC/env"
 grep -q '^RUNNER_NGROK_DOMAIN=' "$ETC/env" || echo 'RUNNER_NGROK_DOMAIN=' >> "$ETC/env"
 sed -i "s|^RUNNER_NGROK_DOMAIN=.*|RUNNER_NGROK_DOMAIN=$NGROK_DOMAIN|" "$ETC/env"
-for k in CF_TOKEN CF_HOST SITES_DOMAIN; do grep -q "^RUNNER_$k=" "$ETC/env" || echo "RUNNER_$k=" >> "$ETC/env"; done
+for k in CF_TOKEN CF_HOST SITES_DOMAIN LITE; do grep -q "^RUNNER_$k=" "$ETC/env" || echo "RUNNER_$k=" >> "$ETC/env"; done
 sed -i "s|^RUNNER_CF_TOKEN=.*|RUNNER_CF_TOKEN=$CF_TOKEN|" "$ETC/env"
 sed -i "s|^RUNNER_CF_HOST=.*|RUNNER_CF_HOST=$CF_HOST|" "$ETC/env"
 sed -i "s|^RUNNER_SITES_DOMAIN=.*|RUNNER_SITES_DOMAIN=$SITES_DOMAIN|" "$ETC/env"
+sed -i "s|^RUNNER_LITE=.*|RUNNER_LITE=$LITE|" "$ETC/env"
+if [ "$LITE" = 1 ]; then
+  # Container kerja dibatasi kecil; sisanya untuk sistem, Docker, runner, dan tunnel.
+  sed -i "s|^RUNNER_CPUS=.*|RUNNER_CPUS=1|; s|^RUNNER_MEMORY=.*|RUNNER_MEMORY=640m|; s|^RUNNER_IDLE_STOP_MIN=.*|RUNNER_IDLE_STOP_MIN=10|" "$ETC/env"
+elif grep -q '^RUNNER_MEMORY=[0-9]*m$' "$ETC/env"; then
+  # Pindah dari ringan ke penuh (VPS di-upgrade): kembalikan batas normal.
+  sed -i "s|^RUNNER_CPUS=.*|RUNNER_CPUS=$CPUS|; s|^RUNNER_MEMORY=.*|RUNNER_MEMORY=${MEM}g|; s|^RUNNER_IDLE_STOP_MIN=.*|RUNNER_IDLE_STOP_MIN=30|" "$ETC/env"
+fi
 set -a; . "$ETC/env"; set +a
 
 if [ ! -f "$DATA/cache/gradle/gradle.properties" ]; then
@@ -151,12 +184,14 @@ sed -i 's/^RUNNER_IDLE_STOP_MIN=120$/RUNNER_IDLE_STOP_MIN=30/' "$ETC/env"
 
 say "Membangun image kerja (JDK, Android SDK, Gradle, Node, Python) — sekitar 5–10 menit pertama kali…"
 # Gagal (mis. server paket sedang bermasalah)? Coba lagi sekali dengan log lengkap supaya penyebabnya terlihat.
-docker build -q -t 9runner-ws -f "$APP/Dockerfile" "$APP" >/dev/null \
-  || { warn "Build image gagal — mencoba lagi dengan log lengkap…"; sleep 10; docker build --progress=plain -t 9runner-ws -f "$APP/Dockerfile" "$APP"; }
+docker build -q --build-arg LITE="$LITE" -t 9runner-ws -f "$APP/Dockerfile" "$APP" >/dev/null \
+  || { warn "Build image gagal — mencoba lagi dengan log lengkap…"; sleep 10; docker build --progress=plain --build-arg LITE="$LITE" -t 9runner-ws -f "$APP/Dockerfile" "$APP"; }
+# Mode ringan: buang image lama/sisa build supaya disk 30 GB tetap lega.
+[ "$LITE" = 1 ] && { docker image prune -f >/dev/null 2>&1; docker builder prune -af >/dev/null 2>&1; } || true
 # Container lama memakai image lama; buat ulang saat dipakai lagi.
 docker ps -aq --filter "name=^9r-" | xargs -r docker rm -f >/dev/null
 
-if [ ! -f "$DATA/keys/release.jks" ]; then
+if [ ! -f "$DATA/keys/release.jks" ] && [ "$LITE" != 1 ]; then
   say "Membuat kunci tanda tangan APK (tetap, simpan baik-baik)…"
   docker run --rm -v "$DATA/keys:/keys" -e P="$RUNNER_KEY_PASS" 9runner-ws bash -c \
     'keytool -genkeypair -keystore /keys/release.jks -alias 9runner -keyalg RSA -keysize 4096 -validity 36500 \
@@ -173,6 +208,8 @@ Requires=docker.service
 [Service]
 EnvironmentFile=$ETC/env
 ExecStart=/usr/bin/python3 $APP/server.py
+# Saat RAM habis, sistem mematikan proses lain dulu — runner & tunnel tetap hidup supaya VPS tetap bisa dihubungi.
+OOMScoreAdjust=-500
 Restart=always
 RestartSec=3
 
@@ -200,6 +237,7 @@ After=network-online.target 9runner.service
 [Service]
 EnvironmentFile=$ETC/env
 ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --protocol http2 run --token \${RUNNER_CF_TOKEN}
+OOMScoreAdjust=-600
 Restart=always
 RestartSec=5
 
@@ -267,6 +305,7 @@ After=network-online.target 9runner.service
 ExecStartPre=/bin/sh -c ': > /var/log/9runner-tunnel.log'
 # http2 (TCP) lebih stabil daripada QUIC (UDP) di balik NAT: koneksi UDP sering diputus saat tidak ada lalu lintas.
 ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:8787 --logfile /var/log/9runner-tunnel.log
+OOMScoreAdjust=-600
 Restart=always
 RestartSec=5
 
@@ -319,8 +358,13 @@ case "${1:-info}" in
   token-baru)
     sed -i "s|^RUNNER_TOKEN=.*|RUNNER_TOKEN=$(openssl rand -hex 24)|" /etc/9runner/env
     systemctl restart 9runner; sleep 1; exec "$0" info ;;
+  ringan|penuh)
+    V=$([ "$1" = ringan ] && echo 1 || echo 0)
+    echo "Mengganti ke mode $1… (beberapa menit)"
+    curl -fsSL https://raw.githubusercontent.com/edulazycreator-beep/9droid/main/runner/install.sh | LITE=$V bash ;;
+  mode) [ "${RUNNER_LITE:-0}" = 1 ] && echo "Mode ringan (ganti: 9runner penuh)" || echo "Mode penuh (ganti: 9runner ringan)" ;;
   bersihkan) docker ps -aq --filter "name=^9r-" | xargs -r docker rm -f; docker image prune -f >/dev/null; echo "Container dihapus (file di /srv/9runner/ws tetap)." ;;
-  *) echo "Pakai: 9runner [info|qr|status|logs|restart|update|token-baru|bersihkan]" ;;
+  *) echo "Pakai: 9runner [info|qr|status|logs|restart|update|token-baru|bersihkan|mode|ringan|penuh]" ;;
 esac
 CLI
 chmod +x /usr/local/bin/9runner

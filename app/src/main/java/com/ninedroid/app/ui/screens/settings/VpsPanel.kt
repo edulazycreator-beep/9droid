@@ -206,6 +206,7 @@ private fun StatusTab() {
         Label("Disk · kosong ${bytes(df)} dari ${bytes(dt)}")
         Bar(if (dt > 0) (dt - df).toFloat() / dt else 0f)
         Label("${i.num("containers_running").toInt()} container berjalan · model agent VPS ${if (i.bool("agent_ready")) "siap" else "belum dikirim"}")
+        if (i.bool("lite")) Label("Mode ringan · build APK lewat GitHub Actions, tanpa browser & AI lokal, tugas bergiliran (ganti: 9runner penuh)")
     }
     val jobs = i.objs("jobs")
     if (jobs.isNotEmpty()) {
