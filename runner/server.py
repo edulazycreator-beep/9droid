@@ -6551,7 +6551,7 @@ def status_page() -> str:
 
     def uptime(key=None):
         vals = [(h["tunnel"] if key is None else h.get("services", {}).get(key) == "running") for h in hist[-288:]]
-        return f"{100 * sum(vals) / len(vals):.1f}%" if vals else "–"
+        return f"{100 * sum(vals) / len(vals):.1f}%" if vals else "\u2013"
 
     def badge(ok):
         return f'<span class="badge {"ok" if ok else "error"}"><i aria-hidden="true"></i>{"Normal" if ok else "Gangguan"}</span>'
@@ -6562,44 +6562,168 @@ def status_page() -> str:
 
     up = max(0, int(time.time() - _started_at))
     healthy = now["tunnel"] and all(v == "running" for v in now["services"].values())
-    metrics = [metric("Runner & tunnel", now["tunnel"], uptime(), "Uptime 24 jam · berdasarkan sampel monitoring"),
+    metrics = [metric("Runner & tunnel", now["tunnel"], uptime(), "Uptime 24 jam dari sampel monitoring"),
                metric("Waktu aktif runner", True, f"{up // 3600} jam {up % 3600 // 60} menit", "Sejak proses runner terakhir dinyalakan")]
     services = []
     for n, st in now["services"].items():
-        services.append(metric(n, st == "running", uptime(n), f"{st} · uptime 24 jam"))
+        services.append(metric(n, st == "running", uptime(n), f"{st} \u00b7 uptime 24 jam"))
     websites = []
     for n in sites:
         url = f"https://{n}.{SITES_DOMAIN}" if SITES_DOMAIN else f"{public_url()}/p/{n}/"
-        websites.append(f'<a class="website" href="{_html.escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">'
-                        f'<span class="site-icon" aria-hidden="true">↗</span><span class="site-body"><strong>{_html.escape(n)}</strong>'
-                        f'<span class="site-url">{_html.escape(url)}</span><span class="registered">Terpublikasi</span></span>'
-                        '<span class="arrow" aria-hidden="true">↗</span><span class="sr-only"> (buka tab baru)</span></a>')
-    stamp = time.strftime("%d %b %Y · %H:%M UTC", time.gmtime(now["t"]))
+        websites.append(f'<a class="website" data-key="site-{_html.escape(n, quote=True)}" href="{_html.escape(url, quote=True)}" target="_blank" rel="noopener noreferrer">'
+                        f'<span class="site-body"><strong>{_html.escape(n)}</strong><span class="site-url">{_html.escape(url)}</span></span>'
+                        '<span class="arrow" aria-hidden="true">\u2197</span><span class="sr-only"> (buka tab baru)</span></a>')
+    t = time.gmtime(now["t"])
+    months = ("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+    stamp = f"{t.tm_mday} {months[t.tm_mon - 1]} {t.tm_year} \u00b7 {t.tm_hour:02d}:{t.tm_min:02d} UTC"
     css = """
-    :root{color-scheme:dark;--bg:#09090b;--panel:#111114;--border:#27272c;--text:#f4f4f5;--muted:#a2a2ad;--red:#ff495c}
-    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
-    body:before{content:'';position:absolute;inset:0 0 auto;height:460px;pointer-events:none;background:radial-gradient(ellipse at 70% 0,rgba(222,32,55,.09),transparent 65%)}
-    a{color:inherit}main{position:relative;max-width:1120px;margin:auto;padding:0 32px 40px}header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:28px 0;border-bottom:1px solid var(--border)}
-    .brand{display:flex;gap:11px;align-items:center;font-size:20px;font-weight:750;letter-spacing:-.8px}.brand-mark{display:grid;place-items:center;width:32px;height:32px;border:1px solid #74303a;border-radius:9px;color:var(--red);background:#251216;font-size:19px;box-shadow:0 0 22px #ff334414}.brand small{font-size:12px;font-weight:500;letter-spacing:.02em;color:var(--muted);border-left:1px solid #3b3b42;padding-left:12px;margin-left:4px}
-    .refresh{font-size:12px;color:var(--muted)}.refresh span{color:var(--red);margin-right:5px}.intro{padding:40px 0 24px}.eyebrow{color:var(--red);font-size:11px;font-weight:750;letter-spacing:.17em;text-transform:uppercase;margin:0 0 10px}h1{font-size:clamp(30px,5vw,44px);line-height:1.15;letter-spacing:-1.6px;margin:0 0 12px;font-weight:650}.muted{color:var(--muted);margin:0;font-size:13px}
-    .overall{display:flex;align-items:center;gap:18px;border:1px solid #3b2a2e;border-radius:16px;padding:25px;background:linear-gradient(110deg,#1b1216,#111114 75%);box-shadow:0 0 38px #ff334405;margin-bottom:22px}.status-symbol{display:grid;place-items:center;flex-shrink:0;width:48px;height:48px;border-radius:50%;background:#242429;border:1px solid #424249;font-size:23px}.overall.error{border-color:#a53142}.overall.error .status-symbol{color:var(--red)}.overall h2{font-size:19px;line-height:1.4;letter-spacing:-.4px;margin:0 0 4px}.overall .live{margin-left:auto;color:var(--muted);font-size:11px;letter-spacing:.09em;white-space:nowrap}.live i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--red);box-shadow:0 0 12px #ff495c66;margin-right:7px}
-    .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.metric{padding:22px;border:1px solid var(--border);border-radius:14px;background:var(--panel);min-width:0}.card-top{display:flex;align-items:flex-start;gap:10px;justify-content:space-between}.card-top h3{font-size:13px;font-weight:550;color:#c7c7cf;margin:0;overflow-wrap:anywhere}.badge{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;font-size:10px;line-height:20px;border:1px solid #33333b;border-radius:20px;padding:0 8px;color:#d4d4db}.badge i{width:5px;height:5px;border-radius:50%;background:#d4d4db}.badge.error{color:#ff8290;border-color:#71303a}.badge.error i{background:var(--red)}.value{font-size:32px;font-weight:600;line-height:1.3;letter-spacing:-1px;margin:18px 0 6px}
-    section{margin-top:34px}.section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:15px}.section-heading h2{font-size:18px;font-weight:600;letter-spacing:-.4px;margin:0}.count{margin-left:9px;display:inline-block;vertical-align:middle;padding:1px 8px;font-size:11px;border:1px solid var(--border);border-radius:6px;color:var(--muted);letter-spacing:0}.section-heading p{font-size:12px;color:var(--muted);margin:0}.websites{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.website{display:flex;align-items:flex-start;gap:12px;padding:18px 16px;background:var(--panel);border:1px solid var(--border);border-radius:12px;text-decoration:none;min-width:0;transition:border-color .15s,background .15s}.website:hover{border-color:#8b3542;background:#191215}.website:focus-visible{outline:2px solid var(--red);outline-offset:4px}.site-icon{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;border:1px solid #313139;color:#bfbfc9;flex-shrink:0}.site-body{min-width:0;flex:1}.site-body strong{display:block;font-size:13px;font-weight:550;overflow-wrap:anywhere}.site-url{display:block;color:var(--muted);font-size:10px;margin-top:3px;overflow-wrap:anywhere}.registered{display:block;font-size:10px;color:#bebec8;margin-top:12px}.registered:before{content:'';display:inline-block;width:4px;height:4px;border-radius:50%;background:#bdbdc7;margin-right:6px}.arrow{color:#82828f;font-size:13px}.explanation{margin:13px 0 0;color:var(--muted);font-size:11px}footer{margin-top:36px;padding-top:20px;border-top:1px solid var(--border);display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:11px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-    @media(max-width:850px){.websites{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:560px){main{padding:0 20px 28px}header{padding:22px 0}.brand small{display:none}.refresh{font-size:10px}.intro{padding-top:30px}.overall{padding:20px 16px;gap:12px}.overall h2{font-size:16px}.overall .live{display:none}.status-symbol{width:38px;height:38px}.metrics{grid-template-columns:1fr}.metric{padding:20px}.value{font-size:30px;margin-top:14px}.websites{grid-template-columns:1fr}.section-heading{align-items:flex-start;flex-direction:column;gap:5px}.website{padding:18px}.site-url{font-size:11px}footer{flex-direction:column;gap:4px}}@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+    :root{color-scheme:dark;--bg:#09090b;--panel:#111114;--panel-2:#16161a;--border:#27272c;--border-2:#3a3a42;--text:#f4f4f5;--text-2:#c7c7cf;--muted:#a2a2ad;--red:#ff495c;--red-border:#7a3540;--red-panel:#1b1216}
+    html[data-theme="light"]{color-scheme:light;--bg:#fbfafb;--panel:#ffffff;--panel-2:#f5f4f6;--border:#e2e0e4;--border-2:#c9c6cd;--text:#17171a;--text-2:#3f3f46;--muted:#5d5d67;--red:#c4172b;--red-border:#e3a9b1;--red-panel:#fdf2f3}
+    *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+    body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 'Space Grotesk','Segoe UI',system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
+    a{color:inherit}:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+    .wrap{max-width:1120px;margin:0 auto;padding-inline:32px}
+    .topbar{border-bottom:1px solid var(--border)}
+    .topbar-in{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:6px 16px;padding-block:20px}
+    .brand{grid-area:1/1;display:flex;align-items:center;gap:10px;font-size:18px;font-weight:700;letter-spacing:-.5px;line-height:1}
+    .brand-mark{display:grid;place-items:center;flex:none;width:30px;height:30px;border:1px solid var(--border-2);border-radius:8px;background:var(--panel-2);color:var(--text);font-size:16px;font-weight:700}
+    .brand-sub{color:var(--muted);font-size:13px;font-weight:500;border-left:1px solid var(--border-2);padding-left:10px;margin-left:2px}
+    .updated{grid-area:1/2;justify-self:end;margin:0;color:var(--muted);font-size:12px}
+    .tbtn{grid-area:1/3;display:grid;place-items:center;width:44px;height:44px;border:1px solid var(--border);border-radius:10px;background:var(--panel);color:var(--muted);cursor:pointer}
+    .tbtn:hover{color:var(--text);border-color:var(--border-2);background:var(--panel-2)}
+    .tbtn svg{width:18px;height:18px}.tbtn .i-sun{display:none}
+    html[data-theme="light"] .tbtn .i-sun{display:block}
+    html[data-theme="light"] .tbtn .i-moon{display:none}
+    main{padding-bottom:48px}
+    .intro{padding:40px 0 22px}
+    .eyebrow{margin:0 0 8px;color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase}
+    h1{margin:0 0 10px;font-size:clamp(30px,5vw,44px);font-weight:700;line-height:1.12;letter-spacing:-1.4px}
+    .lead{margin:0;max-width:62ch;color:var(--muted);font-size:15px}
+    .muted{margin:0;color:var(--muted);font-size:13px}
+    .overall{display:flex;align-items:center;flex-wrap:wrap;gap:16px;margin-bottom:20px;padding:22px;border:1px solid var(--border);border-radius:14px;background:var(--panel)}
+    .overall.error{border-color:var(--red-border);background:var(--red-panel)}
+    .status-symbol{display:grid;place-items:center;flex:0 0 auto;width:44px;height:44px;border:1px solid var(--border-2);border-radius:50%;background:var(--panel-2);color:var(--text-2);font-size:20px;line-height:1}
+    .overall.error .status-symbol{border-color:var(--red-border);color:var(--red)}
+    .overall-body{flex:1 1 240px;min-width:0}
+    .overall h2{margin:0 0 2px;font-size:19px;font-weight:600;line-height:1.35;letter-spacing:-.3px}
+    .sample-note{margin:0;color:var(--muted);font-size:12px;white-space:nowrap}
+    section{margin-top:32px}
+    .section-heading{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:10px 12px;margin-bottom:14px}
+    .section-heading h2{margin:0;font-size:18px;font-weight:600;letter-spacing:-.3px}
+    .section-heading p{margin:0;color:var(--muted);font-size:13px}
+    .count{display:inline-block;margin-left:8px;padding:1px 8px;border:1px solid var(--border);border-radius:20px;color:var(--muted);font-size:12px;font-weight:500;line-height:1.5;vertical-align:middle}
+    .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+    .metric{min-width:0;padding:20px;border:1px solid var(--border);border-radius:14px;background:var(--panel)}
+    .card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+    .card-top h3{margin:0;color:var(--text-2);font-size:13px;font-weight:600;overflow-wrap:anywhere}
+    .badge{display:inline-flex;align-items:center;gap:6px;flex:0 0 auto;padding:0 9px;border:1px solid var(--border-2);border-radius:20px;color:var(--text-2);font-size:12px;line-height:22px}
+    .badge i{width:6px;height:6px;border-radius:50%;background:var(--muted)}
+    .badge.error{border-color:var(--red-border);color:var(--red)}
+    .badge.error i{background:var(--red)}
+    .value{margin:16px 0 6px;font-size:clamp(26px,4.4vw,32px);font-weight:700;line-height:1.2;letter-spacing:-1px;font-variant-numeric:tabular-nums}
+    .websites{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+    .website{display:flex;align-items:center;gap:14px;min-width:0;padding:16px 18px;border:1px solid var(--border);border-radius:12px;background:var(--panel);text-decoration:none;transition:border-color .15s,background .15s}
+    .website:hover{border-color:var(--border-2);background:var(--panel-2)}
+    .site-body{display:flex;flex:1;flex-direction:column;gap:2px;min-width:0}
+    .site-body strong{font-size:15px;font-weight:600;overflow-wrap:anywhere}
+    .site-url{overflow:hidden;color:var(--muted);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
+    .arrow{flex:0 0 auto;color:var(--muted);font-size:16px;line-height:1;transition:color .15s,transform .15s}
+    .website:hover .arrow{color:var(--text);transform:translate(1px,-1px)}
+    .explanation{margin:14px 0 0;color:var(--muted);font-size:12px}
+    .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+    footer{border-top:1px solid var(--border)}
+    .footer-in{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 16px;padding-block:22px 40px;color:var(--muted);font-size:12px}
+    @media (max-width:720px){.metrics,.websites{grid-template-columns:1fr}}
+    @media (max-width:640px){.wrap{padding-inline:18px}.topbar-in{grid-template-columns:1fr auto;gap:8px 12px;padding-block:16px}.brand{grid-area:1/1}.tbtn{grid-area:1/2}.updated{grid-area:2/1/3/3;justify-self:start}}
+    @media (max-width:560px){.intro{padding:28px 0 18px}.overall{padding:18px;gap:14px}.sample-note{white-space:normal}.metric{padding:18px}}
+    @media (prefers-reduced-motion:reduce){.website,.arrow{transition:none}}
     """
-    return ("<!DOCTYPE html><html lang='id'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            "<meta http-equiv='refresh' content='60'><meta name='description' content='Status infrastruktur 9droid, uptime runner dan tunnel, serta direktori website yang terpublikasi.'>"
-            "<meta name='theme-color' content='#09090b'><meta property='og:title' content='Status 9droid'><meta property='og:description' content='Pantau status runner, tunnel, dan layanan 9droid.'>"
-            f"<title>Status 9droid</title><style>{css}</style></head><body><main>"
-            '<header><div class="brand"><span class="brand-mark" aria-hidden="true">9</span>9droid<small>STATUS</small></div><div class="refresh"><span aria-hidden="true">↻</span> Diperbarui tiap menit</div></header>'
-            '<div class="intro"><p class="eyebrow">System overview</p><h1>Status 9droid</h1><p class="muted">Kondisi infrastruktur dan website, dalam satu tempat.</p></div>'
-            f'<div class="overall {"" if healthy else "error"}" role="status"><span class="status-symbol" aria-hidden="true">{"✓" if healthy else "!"}</span><div><h2>{"Semua berjalan normal" if healthy else "Ada gangguan"}</h2>'
-            f'<p class="muted">{"Runner, tunnel, dan layanan terpantau normal." if healthy else "Sebagian infrastruktur memerlukan perhatian."}</p></div><span class="live"><i></i>MONITOR AKTIF</span></div>'
-            f'<div class="metrics">{"".join(metrics)}</div>'
-            + (f'<section aria-labelledby="services-title"><div class="section-heading"><h2 id="services-title">Layanan<span class="count">{len(services)}</span></h2></div><div class="metrics">{"".join(services)}</div></section>' if services else '')
-            + f'<section aria-labelledby="websites-title"><div class="section-heading"><h2 id="websites-title">Website<span class="count">{len(sites)}</span></h2><p>Direktori website terpublikasi</p></div><div class="websites">{"".join(websites) if websites else "<p class=muted>Belum ada website terpublikasi.</p>"}</div>'
+    js = """
+    <script>
+    (function(){
+      var D=document, root=D.documentElement;
+      var tbtn=D.getElementById('theme-btn'), meta=D.querySelector('meta[name="theme-color"]');
+      function sync(){
+        var light=root.getAttribute('data-theme')==='light';
+        tbtn.setAttribute('aria-pressed', light?'true':'false');
+        tbtn.setAttribute('aria-label', light?'Ganti ke mode gelap':'Ganti ke mode terang');
+        if(meta) meta.setAttribute('content', light?'#FBFAFB':'#09090B');
+      }
+      sync();
+      tbtn.addEventListener('click', function(){
+        var next=root.getAttribute('data-theme')==='light'?'dark':'light';
+        root.setAttribute('data-theme', next);
+        try{ localStorage.setItem('9d-theme', next); }catch(e){}
+        sync();
+      });
+      var busy=false;
+      function refresh(){
+        if(busy || D.hidden) return;
+        busy=true;
+        fetch(location.href, {cache:'no-store'}).then(function(res){
+          if(!res.ok) throw new Error('http '+res.status);
+          return res.text();
+        }).then(function(txt){
+          var doc=new DOMParser().parseFromString(txt,'text/html');
+          var fresh=doc.getElementById('content'), cur=D.getElementById('content');
+          if(!fresh || !cur) return;
+          var a=D.activeElement, holder=a && a.closest ? a.closest('[data-key]') : null;
+          var key=holder ? holder.getAttribute('data-key') : null;
+          cur.replaceWith(fresh);
+          var t=doc.getElementById('updated'), live=D.getElementById('updated');
+          if(t && live) live.textContent=t.textContent;
+          if(key){
+            var el=D.querySelector('#content [data-key="'+key.replace(/"/g,'\\"')+'"]');
+            if(el) el.focus({preventScroll:true});
+          }
+        }).catch(function(){}).finally(function(){ busy=false; });
+      }
+      setInterval(refresh, 60000);
+      D.addEventListener('visibilitychange', function(){ if(!D.hidden) refresh(); });
+    })();
+    </script>
+    """
+    return ("<!DOCTYPE html><html lang=\"id\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            "<title>Status 9droid</title>"
+            "<meta name=\"description\" content=\"Status infrastruktur 9droid: uptime runner dan tunnel, layanan, serta direktori website yang terpublikasi.\">"
+            "<meta name=\"theme-color\" content=\"#09090B\">"
+            "<meta property=\"og:title\" content=\"Status 9droid\">"
+            "<meta property=\"og:description\" content=\"Pantau status runner, tunnel, dan layanan 9droid.\">"
+            "<meta property=\"og:type\" content=\"website\"><meta property=\"og:locale\" content=\"id_ID\">"
+            "<script>(function(){var d=document.documentElement,s=null;try{s=localStorage.getItem('9d-theme');}catch(e){}"
+            "if(s!=='light'&&s!=='dark'){s=(window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark';}"
+            "d.setAttribute('data-theme',s);var m=document.querySelector('meta[name=\"theme-color\"]');"
+            "if(m)m.setAttribute('content',s==='light'?'#FBFAFB':'#09090B');})();</script>"
+            "<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">"
+            "<link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>"
+            "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap\">"
+            "<noscript><meta http-equiv=\"refresh\" content=\"60\"></noscript>"
+            f"<style>{css}</style></head><body>"
+            '<header class="topbar"><div class="wrap topbar-in">'
+            '<div class="brand"><span class="brand-mark" aria-hidden="true">9</span><span>9droid</span><span class="brand-sub">Status</span></div>'
+            f'<p class="updated" id="updated">Diperbarui {_html.escape(stamp)}</p>'
+            '<button class="tbtn" id="theme-btn" type="button" aria-label="Ganti ke mode terang" aria-pressed="false" title="Mode terang / gelap">'
+            '<svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9"/></svg>'
+            '<svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>'
+            '</button></div></header>'
+            '<main id="content" class="wrap">'
+            '<div class="intro"><p class="eyebrow">Ringkasan</p><h1>Status 9droid</h1>'
+            '<p class="lead">Kondisi runner, layanan, dan website yang terdaftar, diperiksa dari sampel monitoring.</p></div>'
+            f'<div class="overall {"" if healthy else "error"}" role="status"><span class="status-symbol" aria-hidden="true">{"\u2713" if healthy else "!"}</span>'
+            f'<div class="overall-body"><h2>{"Semua berjalan normal" if healthy else "Ada gangguan"}</h2>'
+            f'<p class="muted">{"Runner, tunnel, dan layanan terpantau normal." if healthy else "Sebagian infrastruktur memerlukan perhatian."}</p></div>'
+            '<p class="sample-note">Sampel tiap 5 menit</p></div>'
+            f'<section aria-labelledby="infra-title"><div class="section-heading"><h2 id="infra-title">Infrastruktur<span class="count">{len(metrics)}</span></h2></div>'
+            f'<div class="metrics">{"".join(metrics)}</div></section>'
+            + (f'<section aria-labelledby="services-title"><div class="section-heading"><h2 id="services-title">Layanan<span class="count">{len(services)}</span></h2></div>'
+               f'<div class="metrics">{"".join(services)}</div></section>' if services else '')
+            + f'<section aria-labelledby="websites-title"><div class="section-heading"><h2 id="websites-title">Website<span class="count">{len(sites)}</span></h2><p>Direktori website terpublikasi</p></div>'
+            f'<div class="websites">{"".join(websites) if websites else "<p class=muted>Belum ada website terpublikasi.</p>"}</div>'
             '<p class="explanation">Terpublikasi berarti terdaftar di runner, bukan hasil pemeriksaan HTTP setiap website.</p></section>'
-            f'<footer><span>9droid · Status infrastruktur</span><span>Terakhir diperbarui: {_html.escape(stamp)}</span></footer></main></body></html>')
+            '</main>'
+            '<footer><div class="wrap footer-in"><span>9droid \u00b7 Status infrastruktur</span><span>Sumber: sampel monitoring runner tiap 5 menit</span></div></footer>'
+            + js + '</body></html>')
 
 
 
