@@ -56,3 +56,11 @@ Empat unit test lulus (normal, gangguan/riwayat kosong, escaping/fallback URL, j
 - `privacy.html`: 45 em dash dihapus (R-02) → titik dua untuk label daftar, "·" di judul; 0 em dash tersisa.
 - Pelajaran: teks mono panjang di `.term-top` bikin baris header sesi patah di 375px → `flex-direction:column` di mobile, `row` mulai 600px.
 - Pelajaran: setelah edit fragmen, `docs/index.html` TIDAK ikut berubah otomatis → selalu rangkai ulang sebelum verifikasi.
+
+## Perbaikan menu ponsel terpotong (20 Des 2026, commit 1b37946)
+- Gejala (dari screenshot kak Munawar): panel dropdown menu turun ke kiri luar layar, teks "Fitur"/"FAQ" terpotong di tepi kiri.
+- Penyebab: `.menu{position:relative}` membuat `.menu-body{right:-10px}` dihitung dari tombol menu (44px) yang berada di kanan-tengah bar, bukan dari tepi layar → panel meluber ke kiri.
+- Solusi: `.menu{position:static}` (acuan jadi `.nav-in` yang `position:relative`), `.menu-body{right:var(--gut);top:calc(100% + 1px);width:min(260px,calc(100vw - var(--gut)*2))}`. Tambah `@media (max-width:380px){.nav-act .btn-sm{display:none}}` karena tombol Unduh + 2 tombol lain meluber 326px di layar 320px.
+- Verifikasi: `/work/_ref/check_menu.py` (buka menu di 320/360/375/414/768 → `left>=0`, `right<=vw`, `scrollWidth==clientWidth`) semuanya OK, juga dijalankan ke URL live; `_ref/check_index.py` → "TIDAK ADA masalah". Screenshot: `/work/_shots/menu-*.png`.
+- Pelajaran: panel dropdown `position:absolute` yang digantung pada tombol (`.menu{position:relative}`) mudah meleset saat tombol tidak di tepi → jadikan acuannya kontainer bar navigasi dan batasi lebar dengan `100vw - 2*gutter`.
+- Catatan: `https://9droid.my.id/` sudah memuat perbaikan (file live 41.334 byte = lokal, Pages build success).
