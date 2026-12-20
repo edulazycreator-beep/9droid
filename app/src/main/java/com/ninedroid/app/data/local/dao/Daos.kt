@@ -176,12 +176,23 @@ interface AgentProfileDao {
     suspend fun setDefault(id: String)
 }
 
+/**
+ * Kolom pesan yang aman dibaca: satu baris SQLite > 2 MB membuat CursorWindow Android crash
+ * (SQLiteBlobTooBigException) saat chat lama dibuka. Isi raksasa dipotong saat DIBACA; datanya tetap utuh di disk.
+ */
+const val SAFE_MESSAGE_COLS =
+    "id, sessionId, role, " +
+    "CASE WHEN length(CAST(content AS BLOB)) > 900000 THEN substr(content, 1, 200000) || '\n\n[… pesan sangat panjang dipotong saat ditampilkan]' ELSE content END AS content, " +
+    "CASE WHEN length(CAST(stepsJson AS BLOB)) > 600000 THEN '[]' ELSE stepsJson END AS stepsJson, " +
+    "providerName, keyAlias, model, promptTokens, completionTokens, isError, createdAt, " +
+    "CASE WHEN length(CAST(attachmentsJson AS BLOB)) > 200000 THEN '[]' ELSE attachmentsJson END AS attachmentsJson, costMicros"
+
 @Dao
 interface ChatDao {
     @Query("SELECT * FROM chat_sessions ORDER BY pinned DESC, updatedAt DESC")
     fun observeSessions(): Flow<List<ChatSessionEntity>>
 
-    @Query("SELECT * FROM messages WHERE role = 'ASSISTANT' AND attachmentsJson != '[]' ORDER BY createdAt DESC LIMIT 300")
+    @Query("SELECT " + SAFE_MESSAGE_COLS + " FROM messages WHERE role = 'ASSISTANT' AND attachmentsJson != '[]' ORDER BY createdAt DESC LIMIT 300")
     suspend fun messagesWithAttachments(): List<MessageEntity>
 
     @Query("SELECT DISTINCT sessionId FROM messages WHERE content LIKE '%' || :q || '%'")
@@ -194,7 +205,7 @@ interface ChatDao {
     @RawQuery(observedEntities = [MessageEntity::class])
     suspend fun rawMessages(q: androidx.sqlite.db.SupportSQLiteQuery): List<MessageEntity>
 
-    @Query("SELECT * FROM messages WHERE isError = 0 AND content LIKE '%' || :q || '%' ORDER BY createdAt DESC LIMIT :limit")
+    @Query("SELECT " + SAFE_MESSAGE_COLS + " FROM messages WHERE isError = 0 AND content LIKE '%' || :q || '%' ORDER BY createdAt DESC LIMIT :limit")
     suspend fun searchMessages(q: String, limit: Int): List<MessageEntity>
 
     @Query("UPDATE chat_sessions SET pinned = :pinned WHERE id = :id")
@@ -232,10 +243,10 @@ interface ChatDao {
     @Query("DELETE FROM chat_sessions")
     suspend fun deleteAllSessions()
 
-    @Query("SELECT * FROM messages WHERE sessionId = :sessionId ORDER BY createdAt ASC")
+    @Query("SELECT " + SAFE_MESSAGE_COLS + " FROM messages WHERE sessionId = :sessionId ORDER BY createdAt ASC")
     fun observeMessages(sessionId: String): Flow<List<MessageEntity>>
 
-    @Query("SELECT * FROM messages WHERE sessionId = :sessionId ORDER BY createdAt ASC")
+    @Query("SELECT " + SAFE_MESSAGE_COLS + " FROM messages WHERE sessionId = :sessionId ORDER BY createdAt ASC")
     suspend fun getMessages(sessionId: String): List<MessageEntity>
 
     @Upsert
