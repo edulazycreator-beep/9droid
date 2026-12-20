@@ -32,7 +32,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.17.0"
+VERSION = "1.18.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -6739,6 +6739,44 @@ def meminfo() -> dict:
         return {}
 
 
+def install_skill_files(data: dict) -> dict:
+    """Salin file pendukung skill (scripts/, references/, template…) dari GitHub ke /uploads/_skills/<nama>/.
+    Hanya diunduh & disimpan — tidak dijalankan. Agent memakainya bila instruksi skill memintanya."""
+    name = re.sub(r"[^a-z0-9-]+", "-", str(data.get("name") or "").lower()).strip("-")[:30]
+    owner, repo = str(data.get("owner") or ""), str(data.get("repo") or "")
+    ref, base = str(data.get("ref") or "main"), str(data.get("dir") or "").strip("/")
+    files = [str(f) for f in (data.get("files") or []) if isinstance(f, str)][:200]
+    if not name or not re.fullmatch(r"[\w.-]+", owner) or not re.fullmatch(r"[\w.-]+", repo):
+        return {"error": "data skill tidak lengkap"}
+    token = str(data.get("token") or "") or GITHUB_TOKEN
+    dest = UPLOAD_DIR / "_skills" / name
+    if dest.exists():
+        shutil.rmtree(dest, ignore_errors=True)
+    saved, total, skipped = 0, 0, []
+    for rel in files:
+        if ".." in rel.split("/") or rel.startswith("/"):
+            skipped.append(rel)
+            continue
+        src = f"{base}/{rel}" if base else rel
+        url = "https://raw.githubusercontent.com/" + "/".join(urllib.parse.quote(x) for x in [owner, repo, ref] + src.split("/"))
+        req = urllib.request.Request(url, headers={"User-Agent": "9droid-runner", **({"Authorization": f"Bearer {token}"} if token else {})})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                body = r.read(5 * 2**20 + 1)
+        except Exception:
+            skipped.append(rel)
+            continue
+        if len(body) > 5 * 2**20 or total + len(body) > 40 * 2**20:
+            skipped.append(rel)
+            continue
+        out = dest / rel
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(body)
+        total += len(body)
+        saved += 1
+    return {"path": f"/uploads/_skills/{name}", "saved": saved, "bytes": total, "skipped": skipped[:30]}
+
+
 def api_info() -> dict:
     disk = shutil.disk_usage(DATA)
     mem = meminfo()
@@ -6971,6 +7009,8 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
         elif target.exists():
             target.unlink()
         return 200, {"ok": True}
+    if path == "/api/skills/install" and method == "POST":
+        return 200, install_skill_files(data)
     if path == "/api/exec" and method == "POST":
         ws = ws_name(data.get("ws"))
         cmd = str(data.get("command") or "").strip()

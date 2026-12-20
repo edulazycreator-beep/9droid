@@ -598,6 +598,7 @@ private val SETTINGS_INDEX = listOf(
     SettingHit("Tugas bersamaan", "agent", true),
     SettingHit("Pencarian web (provider)", "agent", true),
     SettingHit("Skills & perintah /", "agent", true),
+    SettingHit("Impor skill dari GitHub", "agent", true),
     SettingHit("Tanya dulu sampai paham", "agent", true),
     SettingHit("Mode rencana untuk tugas besar", "agent", true),
     SettingHit("Buka kanvas file otomatis", "agent", true),

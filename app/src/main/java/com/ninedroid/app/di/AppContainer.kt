@@ -166,6 +166,7 @@ class AppContainer(context: Context) {
     val knowledgeStore: KnowledgeStore by lazy { KnowledgeStore(appContext) }
     val memoryStore: MemoryStore by lazy { MemoryStore(appContext) }
     val skillStore: SkillStore by lazy { SkillStore(appContext) }
+    val skillImporter by lazy { com.ninedroid.app.domain.skills.SkillImporter(okHttpClient, gitHubApi, skillStore, runnerApi) }
     val canvasStore: CanvasStore by lazy { CanvasStore(appContext) }
     val folderStore: com.ninedroid.app.data.repository.FolderStore by lazy { com.ninedroid.app.data.repository.FolderStore(appContext) }
     val answerVariants: com.ninedroid.app.domain.agent.AnswerVariants by lazy { com.ninedroid.app.domain.agent.AnswerVariants(appContext) }

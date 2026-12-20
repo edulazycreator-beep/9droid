@@ -296,15 +296,20 @@ private fun SkillsSheet(onDismiss: () -> Unit) {
     val skills by container.skillStore.skills.collectAsState()
     var editing by remember { mutableStateOf<SkillStore.Skill?>(null) }
     var isNew by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
+    if (importing) SkillImportSheet(onDismiss = { importing = false })
     Sheet(
         title = "Skills",
         subtitle = "Paket instruksi siap pakai. Ketik /nama di chat (mis. /apk aplikasi kasir), atau agent memuatnya sendiri saat tugasnya cocok.",
         onDismiss = onDismiss,
         footer = {
-            SecondaryButton("Skill baru", icon = NineIcons.Plus, modifier = Modifier.fillMaxWidth(), onClick = {
-                isNew = true
-                editing = SkillStore.Skill("", "", "")
-            })
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton("Skill baru", icon = NineIcons.Plus, modifier = Modifier.weight(1f), onClick = {
+                    isNew = true
+                    editing = SkillStore.Skill("", "", "")
+                })
+                SecondaryButton("Dari GitHub", icon = NineIcons.Download, modifier = Modifier.weight(1f), onClick = { importing = true })
+            }
         }
     ) {
         var previewOf by remember { mutableStateOf<String?>(null) }
