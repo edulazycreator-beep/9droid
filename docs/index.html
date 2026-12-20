@@ -103,15 +103,18 @@ p{margin:0}
 .t-sun{display:none}
 html[data-theme="dark"] .t-sun{display:block}
 html[data-theme="dark"] .t-moon{display:none}
-.menu{position:relative}
+.menu{position:static}
 .menu summary{width:44px;height:44px;display:grid;place-items:center;border:1px solid var(--line);border-radius:10px;cursor:pointer;list-style:none}
 .menu summary::-webkit-details-marker{display:none}
 .menu summary svg{width:19px;height:19px}
 .menu[open] summary{background:var(--surface-2)}
-.menu-body{position:absolute;right:-10px;top:calc(100% + 10px);width:min(260px,calc(100vw - 36px));background:var(--bg);border:1px solid var(--line);border-radius:var(--r);padding:6px 16px;box-shadow:0 12px 28px -18px rgba(0,0,0,.6)}
+.menu-body{position:absolute;right:var(--gut);top:calc(100% + 1px);width:min(260px,calc(100vw - var(--gut) * 2));background:var(--bg);border:1px solid var(--line);border-radius:var(--r);padding:6px 16px;box-shadow:0 12px 28px -18px rgba(0,0,0,.6)}
 .menu-body a{display:flex;align-items:center;min-height:48px;padding:8px 0;border-top:1px solid var(--line-2);font-size:16px}
 .menu-body a:first-child{border-top:0}
 .menu-body a:hover{color:var(--accent)}
+@media (max-width:380px){
+  .nav-act .btn-sm{display:none}
+}
 @media (min-width:920px){
   .links{display:flex}
   .menu{display:none}
