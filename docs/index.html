@@ -24,15 +24,20 @@
 <meta property="og:title" content="9droid: Agen AI + Router Multi-API-Key">
 <meta property="og:description" content="Agen AI dengan tool-calling langsung di HP kamu, plus router yang menjaga banyak API key tetap jalan: bagi beban, jeda otomatis, pindah key saat perlu.">
 <meta property="og:url" content="https://9droid.my.id/">
-<meta property="og:image" content="https://9droid.my.id/assets/icon.png">
+<meta property="og:image" content="https://9droid.my.id/assets/og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="9droid: agen AI yang bisa bekerja di HP kamu sendiri">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://9droid.my.id/assets/og.png">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="assets/icon.png">
 <link rel="preload" href="assets/fonts/SpaceGrotesk-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/fonts/SpaceGrotesk-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/fonts/IBMPlexMono-400.woff2" as="font" type="font/woff2" crossorigin>
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"9droid","url":"https://9droid.my.id/","operatingSystem":"Android 8.0+","applicationCategory":"ProductivityApplication","softwareVersion":"1.0.128","fileSize":"44.98MB","offers":{"@type":"Offer","price":"0","priceCurrency":"IDR"},"downloadUrl":"https://github.com/edulazycreator-beep/9droid/releases/latest/download/9droid.apk"}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"9droid","url":"https://9droid.my.id/","operatingSystem":"Android 8.0+","applicationCategory":"ProductivityApplication","softwareVersion":"1.0.148","fileSize":"19,46 MB","offers":{"@type":"Offer","price":"0","priceCurrency":"IDR"},"downloadUrl":"https://github.com/edulazycreator-beep/9droid/releases/latest/download/9droid.apk"}
 </script>
 <style>
 
@@ -267,6 +272,7 @@ main{display:block}
 .faq details[open] summary:hover::after{color:var(--accent)}
 .faq .ans{padding:0 0 22px;font-size:15.5px;line-height:1.65;color:var(--muted);max-width:68ch}
 .faq .ans b{color:var(--text);font-weight:500}
+.faq .ans a{display:inline-block;padding-block:12px;margin-block:-12px;color:var(--text);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line)}
 .faq .ans + .ans{padding-top:0}
 @media (min-width:1000px){
   #faq .wrap{display:grid;grid-template-columns:minmax(0,.72fr) minmax(0,1.28fr);column-gap:56px;align-items:start}
@@ -348,12 +354,12 @@ main{display:block}
 <section class="hero" id="top" aria-labelledby="hero-h">
   <div class="wrap hero-grid">
     <div class="hero-copy">
-      <p class="meta">v1.0.128 · 9 Desember 2026 · 44,98 MB</p>
+      <p class="meta" data-rel="line">v1.0.148 · 20 Desember 2026 · 19,46 MB</p>
       <h1 class="h1" id="hero-h">Agen AI yang benar-benar bisa bekerja.<em>Di HP kamu sendiri.</em></h1>
       <p class="lead">9droid menyatukan agen tool-calling dengan router multi-API-key: 7 provider, 30 tool bawaan, dan delegasi antar agen. Key tetap di HP, percakapan berjalan langsung ke provider pilihanmu.</p>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://github.com/edulazycreator-beep/9droid/releases/latest/download/9droid.apk">
-          <svg aria-hidden="true"><use href="#i-dl"/></svg>Unduh APK · 45 MB
+          <svg aria-hidden="true"><use href="#i-dl"/></svg>Unduh APK · <span data-rel="mb">19 MB</span>
         </a>
         <a class="btn btn-ghost" href="https://github.com/edulazycreator-beep/9droid">Lihat kode sumber</a>
       </div>
@@ -609,7 +615,7 @@ main{display:block}
       </details>
       <details>
         <summary>Seberapa besar APK-nya dan butuh Android apa?</summary>
-        <div class="ans"><p>APK versi 1.0.128 berukuran 44,98 MB (sekitar 45 MB). Minimal Android 8.0 (API 26), target SDK 35. Rilis terbaru selalu ada di halaman Releases.</p></div>
+        <div class="ans"><p>APK versi <span data-rel="ver">1.0.148</span> berukuran <span data-rel="size">19,46 MB</span> (sekitar <span data-rel="mb">19 MB</span>). Minimal Android 8.0 (API 26), target SDK 35. Rilis terbaru selalu ada di halaman <a href="releases.html">riwayat rilis</a>.</p></div>
       </details>
       <details>
         <summary>Apakah data chat saya diunggah?</summary>
@@ -621,7 +627,7 @@ main{display:block}
       </details>
       <details>
         <summary>Bagaimana cara update-nya?</summary>
-        <div class="ans"><p>Aplikasi mengecek rilis baru di GitHub, lalu mengunduh dan memasang APK-nya (izin REQUEST_INSTALL_PACKAGES). Karena ditandatangani kunci tetap, update menimpa versi lama tanpa menghapus data. Nomor versi naik otomatis di setiap build CI, sekarang di 1.0.128.</p></div>
+        <div class="ans"><p>Aplikasi mengecek rilis baru di GitHub, lalu mengunduh dan memasang APK-nya (izin REQUEST_INSTALL_PACKAGES). Karena ditandatangani kunci tetap, update menimpa versi lama tanpa menghapus data. Nomor versi naik otomatis di setiap build CI, sekarang di <span data-rel="ver">1.0.148</span>.</p></div>
       </details>
       <details>
         <summary>Gratis?</summary>
@@ -634,14 +640,14 @@ main{display:block}
 <section class="final" id="mulai" aria-labelledby="mulai-h">
   <div class="wrap">
     <div class="panel">
-      <p class="meta">Versi 1.0.128 · 9 Desember 2026 · Android 8.0+</p>
+      <p class="meta" data-rel="line-2">Versi 1.0.148 · 20 Desember 2026 · Android 8.0+</p>
       <div>
         <h2 class="h2" id="mulai-h">Pasang, tempel key, beri tugas.</h2>
         <p class="sub">Tanpa pendaftaran dan tanpa masa uji coba. Unduh APK-nya, lalu biarkan agen mengambil alih pekerjaan yang membosankan.</p>
       </div>
       <div class="cta-row">
         <a class="btn btn-primary" href="https://github.com/edulazycreator-beep/9droid/releases/latest/download/9droid.apk">
-          <svg aria-hidden="true"><use href="#i-dl"/></svg>Unduh APK · 45 MB
+          <svg aria-hidden="true"><use href="#i-dl"/></svg>Unduh APK · <span data-rel="mb">19 MB</span>
         </a>
         <a class="btn btn-ghost" href="https://github.com/edulazycreator-beep/9droid">Buka repo</a>
       </div>
@@ -658,7 +664,7 @@ main{display:block}
       </a>
       <nav class="f-links" aria-label="Tautan kaki">
         <a href="https://github.com/edulazycreator-beep/9droid">GitHub</a>
-        <a href="https://github.com/edulazycreator-beep/9droid/releases">Rilis</a>
+        <a href="releases.html">Rilis</a>
         <a href="https://status.9droid.my.id/">Status</a>
         <a href="privacy.html">Privasi</a>
       </nav>
@@ -703,6 +709,7 @@ main{display:block}
   }
 })();
 </script>
+<script src="assets/release.js" defer></script>
 </body>
 </html>
 

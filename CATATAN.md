@@ -64,3 +64,12 @@ Empat unit test lulus (normal, gangguan/riwayat kosong, escaping/fallback URL, j
 - Verifikasi: `/work/_ref/check_menu.py` (buka menu di 320/360/375/414/768 → `left>=0`, `right<=vw`, `scrollWidth==clientWidth`) semuanya OK, juga dijalankan ke URL live; `_ref/check_index.py` → "TIDAK ADA masalah". Screenshot: `/work/_shots/menu-*.png`.
 - Pelajaran: panel dropdown `position:absolute` yang digantung pada tombol (`.menu{position:relative}`) mudah meleset saat tombol tidak di tepi → jadikan acuannya kontainer bar navigasi dan batasi lebar dengan `100vw - 2*gutter`.
 - Catatan: `https://9droid.my.id/` sudah memuat perbaikan (file live 41.334 byte = lokal, Pages build success).
+
+## 20 Des 2026, 12:05: halaman riwayat rilis + data live + kerapian aksesibilitas
+- Halaman baru `docs/releases.html`: daftar rilis APK (versi, tanggal, ukuran, catatan, checksum SHA-256) diisi dari GitHub Releases (`docs/assets/release.js`, `[data-releases]`), jadi nomor versi/ukuran/tanggal tidak perlu diedit manual tiap build.
+- `docs/index.html`: `data-rel="ver|size|mb|line|line-2"` diisi otomatis dari rilis terbaru; JSON-LD `softwareVersion`/`fileSize`/`datePublished` ikut diperbarui. `fileSize` kini sama dengan tampilan ("19,46 MB").
+- `docs/assets/og.png` 1200x630 untuk `og:image`/`twitter:image`; `robots.txt` + `sitemap.xml` (3 URL).
+- `docs/privacy.html`: target sentuh naik ke 44 px (brand, tombol bahasa, tombol tema, tautan isi, tautan footer) tanpa mengubah tata letak.
+- Verifikasi: Playwright 320/375/1440, gelap+terang, ketiga halaman -> scrollWidth==clientWidth, 0 target <44 px, 0 img rusak, console kosong; `_ref/check_index.py` -> TIDAK ADA MASALAH; tiap kata "—" di docs = 0.
+- Pelajaran: target sentuh bisa dibesarkan tanpa menggeser layout pakai `padding` + `margin negatif` sebesar padding (mis. `padding-block:12px;margin-block:-12px`) dan `min-height:44px` pada elemen flex.
+- Pelajaran: `https_enforced` belum bisa diaktifkan via API (404 "certificate does not exist yet") -> aktifkan lewat Settings > Pages setelah sertifikat terbit.
