@@ -24,6 +24,14 @@ Jalankan update di host jika belum dilakukan; buka domain live pada mobile dan d
 - Domain status ternyata endpoint dinamis runner, bukan situs Pages/preview → identifikasi routing sebelum mengedit repo atau mengganti backend.
 - Kartu website yang diberi status hijau berpotensi dianggap hasil health-check → beri label "Terpublikasi" dan keterangan sumber datanya.
 - Path runner selalu relatif ke `/work`, jadi proyek di `/work/situs` harus ditulis `situs/docs/...` → edit dengan path salah gagal tanpa error jelas; cek `list_files` dulu.
+- Shorthand `padding` di `.wrap` menimpa `padding-inline` mobile → tampak dari screenshot (teks menempel tepi); pakai `padding-block`/`padding-inline` terpisah agar media query tidak saling menimpa.
+- `test_escaping_and_fallback` gagal setelah ada `<script>` inline tema (hitungan `<`/tag berubah) → tes disesuaikan ke perilaku baru: 1 meta refresh di `<noscript>` dan `setInterval(refresh, 60000)`.
+
+## Redesain halaman status anti-slop (20 Des 2026, commit a4c6323)
+- `status_page()` ditulis ulang: label `RINGKASAN`, banner "Semua berjalan normal", kartu metrik angka besar, panel datar tanpa glow, toggle terang/gelap (`localStorage['9d-theme']`, `theme-color` `#09090B`/`#FBFAFB`), auto-refresh `setInterval(refresh, 60000)` + `<noscript>` meta refresh.
+- Audit tersimpan di `anti-slop/audit-001-2026-12-20.md` (temuan, aturan, laporan gate).
+- Verifikasi: `python3 -B runner/tests/test_status_page.py` 9 tes OK; Playwright 375 & 1440, dark & light, `index.html` + `outage.html`: 6 kartu, 4 metrik, toggle mengganti `theme-color` ke `#FBFAFB`, 7 kontrol ≥44 px, tanpa elemen terpotong, tanpa error console/meta. Preview lokal ada di `/work/preview` (port 8765, bukan komit).
+- Deploy pending: live masih versi lama (`grep theme-btn` = 0), karena container tidak punya akses host; perlu `sudo 9runner update` di host VPS.
 
 ## Situs marketing 9droid (`docs/`, GitHub Pages + CNAME 9droid.my.id)
 - Gaya bahasa: santai-tapi-rapi, sapaan "kamu", kalimat pendek; istilah teknis (429, Retry-After, tool-calling) dibiarkan.
