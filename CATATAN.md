@@ -48,3 +48,11 @@ Empat unit test lulus (normal, gangguan/riwayat kosong, escaping/fallback URL, j
 - Verifikasi live (bukan lokal) 375 & 1280, dark & light: `scrollWidth==clientWidth`, console & pageerror kosong, `backdrop-filter blur(22px) saturate(1.8)` di `.phone` dan `blur(16px)` di `.card-f`, transform matrix3d aktif, Space Grotesk termuat, toggle tema OK.
 - Pelajaran: agent Web Builder bisa berhenti sebelum `git push` → selalu cek `git status`/`git log` di workspace-nya, commit+push sendiri, lalu verifikasi live via `curl` ukuran file + Playwright ke URL asli.
 - Pages API `.../pages/builds/latest` mengembalikan 404 untuk repo ini, jadi status build bukan sumber bukti — pakai ukuran byte file live yang berubah.
+
+## Redesain anti-slop situs utama `docs/index.html` (20 Des 2026)
+- Ditulis ulang total (41.1 kB): 8 seksi (hero, fitur, kemampuan, agen-tool, cara-kerja, keamanan, faq, mulai) + nav/tema/footer; font lokal Space Grotesk + IBM Plex Mono (`docs/assets/fonts`), ikon `lucide-static v1.88.0` (`docs/assets/icons`), tanpa CDN.
+- Fragmen sumber di `/work/_ref/build/{p1..p4,b1..b5}.html`; rangkai: `for f in p1 p2 p3 p4 b1 b2 b3 b4 b5; do cat $f.html >> docs/index.html; done`.
+- Verifikasi: `/work/_ref/check_index.py` (overflow 375/1440, 221 cek kontras dark+light, toggle tema, menu, FAQ, target ≥44px) → "TIDAK ADA"; screenshot `/work/_shots/idx/{d,m}0..9-*.png`.
+- `privacy.html`: 45 em dash dihapus (R-02) → titik dua untuk label daftar, "·" di judul; 0 em dash tersisa.
+- Pelajaran: teks mono panjang di `.term-top` bikin baris header sesi patah di 375px → `flex-direction:column` di mobile, `row` mulai 600px.
+- Pelajaran: setelah edit fragmen, `docs/index.html` TIDAK ikut berubah otomatis → selalu rangkai ulang sebelum verifikasi.
