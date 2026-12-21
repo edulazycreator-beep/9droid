@@ -563,6 +563,8 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             if (!isBudget && request.toolName in sessionAllowedTools) return true
             val s = container.settingsRepository.current
             if (isBudget) return askUser(request)
+            // Perubahan skill oleh agent selalu ditanyakan, apa pun mode izinnya.
+            if (request.toolName == com.ninedroid.app.domain.agent.tools.SkillManageTool.NAME) return awaitApproval(request) != ApprovalChoice.DENY
             val sid = kotlin.coroutines.coroutineContext[RunSlot]?.sessionId ?: local.value.sessionId
             if (sid?.let { it in s.autoApproveSessions } == true) return true
             when (s.approvalMode) {
@@ -761,7 +763,9 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     // -----------------------------------------------------------------
 
     private fun isDestructive(r: ApprovalRequest): Boolean =
-        Regex("(?i)hapus|delete|remove|drop |destroy|force|rm -rf|truncate").containsMatchIn(r.toolName + " " + r.summary + " " + r.detail.take(2000))
+        // Tindakan berisiko selalu minta izin walau mode Langsung: hapus, paksa, rilis/terbit/merge/deploy, git push.
+        Regex("(?i)hapus|delete|remove|drop |destroy|force|rm -rf|truncate|git push|merge|release|publish|deploy|terbitkan")
+            .containsMatchIn(r.toolName + " " + r.summary + " " + r.detail.take(2000))
 
     private suspend fun runRemote(
         session: ChatSessionEntity,

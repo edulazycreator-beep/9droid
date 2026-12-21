@@ -604,6 +604,7 @@ private val SETTINGS_INDEX = listOf(
     SettingHit("Buka kanvas file otomatis", "agent", true),
     SettingHit("Pilih agent otomatis", "agent", true),
     SettingHit("Lanjut otomatis", "agent", true),
+    SettingHit("Tanpa batas langkah", "agent", true),
     SettingHit("Uji kualitas agent", "agent", true),
     SettingHit("Iterasi maksimum, batas hasil tool & timeout", "agent", true),
     SettingHit("VPS Runner (kode sambung, status, perbarui)", "connect"),

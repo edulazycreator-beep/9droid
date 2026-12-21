@@ -86,6 +86,13 @@ class SkillStore(context: Context) {
     fun forAgent(agentName: String): Skill? = find(AgentPlaybooks.skillName(agentName))
 
     /** Blok instruksi standar kerja untuk ditempel ke system prompt agent (kosong bila tidak ada). */
+    /** Ala Hermes: standar kerja agent tidak ditempel penuh — cukup penunjuk, isinya dimuat lewat load_skill saat tugas besar. */
+    fun playbookPointer(agentName: String): String =
+        forAgent(agentName)?.let {
+            "\n\n[STANDAR KERJA] Agent ini punya standar kerja di skill '${it.name}' (${it.description.take(100)}). " +
+                "Untuk tugas besar, muat dengan load_skill('${it.name}') di awal lalu ikuti urutannya."
+        }.orEmpty()
+
     fun playbookBlock(agentName: String): String =
         forAgent(agentName)?.let { "\n\n[STANDAR KERJA — skill /${it.name}; ikuti urutannya]\n" + it.instructions.trim() }.orEmpty()
 

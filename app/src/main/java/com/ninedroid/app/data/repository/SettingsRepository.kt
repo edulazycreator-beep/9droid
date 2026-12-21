@@ -79,7 +79,7 @@ data class AppSettings(
     /** Selalu pakai model offline di HP (bila sudah diunduh). */
     val offlineOnly: Boolean = false,
     /** Agent wajib bertanya sampai paham & minta konfirmasi sebelum mengerjakan tugas besar. */
-    val clarifyFirst: Boolean = true,
+    val clarifyFirst: Boolean = false,
     /** Grup cadangan saat grup agent gagal (diisi oleh "Atur 3 grup otomatis"). */
     val fallbackGroupId: String? = null,
     /** Tidak dipakai lagi (maskot kini selalu 2D); disimpan agar data lama tetap terbaca. */
@@ -113,14 +113,30 @@ data class AppSettings(
     /** Nama suara ElevenLabs terpilih (untuk tampilan). */
     val elevenVoiceLabel: String = "",
     /** Tugas besar: agent menyusun rencana & minta persetujuan dulu. */
-    val planFirst: Boolean = true,
-    /** Mode kerja: auto (menyesuaikan tugas), fast (cepat & singkat), thorough (teliti: berpikir dalam, rencana, verifikasi). */
-    val workMode: String = "auto"
+    val planFirst: Boolean = false,
+    /** Mode kerja: direct (Langsung — ala Hermes, bawaan), fast (Cepat), thorough (Hati-hati: tanya, rencana, verifikasi penuh). */
+    val workMode: String = "direct",
+    /** Tanpa batas langkah (ala Hermes); pengaman: deteksi putaran, batas biaya, tombol Stop. */
+    val unlimitedSteps: Boolean = true
 )
 
 class SettingsRepository(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("ninedroid_settings", Context.MODE_PRIVATE)
+    init {
+        // Sekali saja (rombakan ala Hermes): pindahkan pengguna lama ke mode Langsung — tanpa tanya/rencana wajib,
+        // izin hanya untuk tindakan berisiko (hapus, push/terbit) — kecuali yang sengaja memilih mode Teliti.
+        if (!prefs.getBoolean(K_HERMES_V1, false)) {
+            val e = prefs.edit().putBoolean(K_HERMES_V1, true)
+            if (prefs.getString(K_WORK_MODE, "auto") != "thorough") {
+                e.putString(K_WORK_MODE, "direct").putBoolean(K_CLARIFY, false).putBoolean(K_PLAN_FIRST, false)
+                    .putBoolean(K_UNLIMITED, true)
+                if (prefs.getString(K_APPROVAL, "ask") == "ask") e.putString(K_APPROVAL, "auto")
+            }
+            e.apply()
+        }
+    }
+
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
@@ -173,7 +189,7 @@ class SettingsRepository(context: Context) {
         guestMode = prefs.getBoolean(K_GUEST, false),
         guestPin = prefs.getString(K_GUEST_PIN, "") ?: "",
         offlineOnly = prefs.getBoolean(K_OFFLINE, false),
-        clarifyFirst = prefs.getBoolean(K_CLARIFY, true),
+        clarifyFirst = prefs.getBoolean(K_CLARIFY, false),
         fallbackGroupId = prefs.getString(K_FALLBACK_GROUP, null),
         mascot3d = prefs.getBoolean(K_MASCOT3D, true),
         mascotGyro = prefs.getBoolean(K_MASCOT_GYRO, true),
@@ -190,8 +206,9 @@ class SettingsRepository(context: Context) {
         elevenModel = prefs.getString(K_EL_MODEL, "eleven_v4_turbo") ?: "eleven_v4_turbo",
         elevenStt = prefs.getBoolean(K_EL_STT, false),
         elevenVoiceLabel = prefs.getString(K_EL_VOICE_LABEL, "") ?: "",
-        planFirst = prefs.getBoolean(K_PLAN_FIRST, true),
-        workMode = prefs.getString(K_WORK_MODE, "auto") ?: "auto"
+        planFirst = prefs.getBoolean(K_PLAN_FIRST, false),
+        workMode = (prefs.getString(K_WORK_MODE, "direct") ?: "direct").let { if (it == "auto") "direct" else it },
+        unlimitedSteps = prefs.getBoolean(K_UNLIMITED, true)
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -261,6 +278,7 @@ class SettingsRepository(context: Context) {
             .putString(K_EL_VOICE_LABEL, next.elevenVoiceLabel)
             .putBoolean(K_PLAN_FIRST, next.planFirst)
             .putString(K_WORK_MODE, next.workMode)
+            .putBoolean(K_UNLIMITED, next.unlimitedSteps)
             .apply()
         _settings.value = next
     }
@@ -330,5 +348,7 @@ class SettingsRepository(context: Context) {
         private const val K_EL_VOICE_LABEL = "eleven_voice_label"
         private const val K_PLAN_FIRST = "plan_first"
         private const val K_WORK_MODE = "work_mode"
+        private const val K_UNLIMITED = "unlimited_steps"
+        private const val K_HERMES_V1 = "hermes_mode_v1"
     }
 }

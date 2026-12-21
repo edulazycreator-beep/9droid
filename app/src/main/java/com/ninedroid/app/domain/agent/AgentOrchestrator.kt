@@ -170,6 +170,7 @@ class AgentOrchestrator(
                 if (sessionId != null) add(SearchPastChatsTool.NAME)
                 if (ctx[UserAskScope] != null) add(AskUserTool.NAME)
                 if (!skills?.all().isNullOrEmpty()) add(LoadSkillTool.NAME)
+                if (skills != null && profile.toolList().isNotEmpty()) add(com.ninedroid.app.domain.agent.tools.SkillManageTool.NAME)
             }
             // Kanvas juga untuk sub-agent (mis. laporan Peneliti), tampil di jawaban agent induk.
             if (canvases != null && sessionId != null && profile.toolList().isNotEmpty()) add(CanvasTool.NAME)
@@ -205,7 +206,7 @@ class AgentOrchestrator(
             if (fast) buildSystemPrompt(profile, emptyList(), summary) + claudeLikeNotes(emptySet(), false, sessionId, false) + timeNote()
             else buildSystemPrompt(profile, resolved.tools.keys.toList(), summary) + knowledgeNote +
                 claudeLikeNotes(resolved.tools.keys, useMemory, sessionId, effectiveDeep) +
-                (if (topLevel) com.ninedroid.app.data.repository.ClaudeSkills.autoSkillBlock(userInput, skills) else "") + timeNote()
+                timeNote()
         )
         val recent = history
             .filter { !it.isError && (it.content.isNotBlank() || it.attachmentsJson != "[]") }
@@ -257,9 +258,12 @@ class AgentOrchestrator(
         var costMicros = 0L
         var finalText = ""
         val globalCap = settings.current.maxAgentIterations.coerceIn(1, 50)
-        val perRound = profile.maxIterations.coerceIn(1, globalCap)
+        // Ala Hermes: tanpa batas langkah (pengaman: deteksi putaran, batas biaya, tombol Stop, batas keras 250).
+        val unlimited = topLevel && settings.current.unlimitedSteps && settings.current.workMode != "thorough"
+        val perRound = if (unlimited) HARD_STEP_CAP else profile.maxIterations.coerceIn(1, globalCap)
         var maxIter = perRound
-        val autoRounds = settings.current.autoContinueRounds.coerceIn(0, 10)
+        val autoRounds = if (unlimited) 0 else settings.current.autoContinueRounds.coerceIn(0, 10)
+        val timeline = mutableListOf<IterTiming>()
         var autoRoundsUsed = 0
         var iteration = 0
         var emptyRetries = 0
@@ -289,11 +293,12 @@ class AgentOrchestrator(
             var calls: List<ToolCall> = emptyList()
             var finishReason: String? = null
 
+            // Ala Hermes: konteks baru dirapikan setelah >50% jendela model — agent tidak "lupa" lalu membaca ulang.
             val compactAt = compactThreshold(lastRoute?.model)
-            compactOldToolResults(messages, (compactAt * 0.6).toInt())
+            if (estimateChars(messages) > compactAt) compactOldToolResults(messages, compactAt / 2)
             if (iteration > 1) {
                 val before = estimateChars(messages)
-                if (before > compactAt) {
+                if (before > compactAt * 0.85) {
                     val summaryCost = compactConversation(messages, baseCount, utilityGroups, todos)
                     if (summaryCost != null) {
                         costMicros += summaryCost
@@ -307,6 +312,7 @@ class AgentOrchestrator(
                     }
                 }
             }
+            val llmStart = System.currentTimeMillis()
             // Mode offline: dipaksa di Pengaturan, atau otomatis bila semua penyedia gagal (mis. tanpa internet).
             val offlineReady = topLevel && offline?.ready == true
             val routed = if (offlineReady && settings.current.offlineOnly) null else try { router.stream(
@@ -374,6 +380,8 @@ class AgentOrchestrator(
                 break
             }
             lastRoute = routed.route
+            if (topLevel) timeline += IterTiming(iteration, routed.route.model.orEmpty(), System.currentTimeMillis() - llmStart,
+                routed.promptTokens, routed.completionTokens, calls.map { it.name })
             promptTokens += routed.promptTokens
             completionTokens += routed.completionTokens
             costMicros += routed.costMicros
@@ -567,13 +575,18 @@ class AgentOrchestrator(
                 return result
             }
 
-            // Sub-agent & tool baca-saja yang dipanggil bersamaan dijalankan paralel.
-            val parallel = calls.size > 1 && calls.all { it.name in PARALLEL_SAFE }
+            // Ala Hermes: semua tool dalam satu langkah jalan bersamaan, kecuali yang interaktif (ask_user) atau menulis ke GitHub
+            // (commit bersamaan ke branch yang sama bisa bentrok). Izin tetap muncul satu per satu (SerialApprover).
+            val parallel = calls.size > 1 && calls.none { c ->
+                c.name == AskUserTool.NAME || (c.name.startsWith("github_") && c.name !in PARALLEL_SAFE)
+            }
+            val toolStart = System.currentTimeMillis()
             val results: List<ToolExecResult> = if (parallel) {
                 coroutineScope { calls.indices.map { i -> async { runOne(i) } }.awaitAll() }
             } else {
                 calls.indices.map { runOne(it) }
             }
+            timeline.lastOrNull()?.takeIf { it.iteration == iteration }?.toolMs = System.currentTimeMillis() - toolStart
             calls.forEachIndexed { i, call ->
                 // Hasil panjang (log build, file besar) dipangkas ke bagian penting agar model cepat & fokus.
                 messages += LlmMessage.ToolResult(call.id, call.name, smartTrim(results[i].output))
@@ -602,6 +615,7 @@ class AgentOrchestrator(
             }
         }
 
+        if (timeline.size >= 2) steps += timelineStep(timeline)
         return AgentResult(
             text = finalText.trim(),
             steps = steps.toList(),
@@ -706,7 +720,7 @@ class AgentOrchestrator(
         return buildString {
             append(profile.systemPrompt.trim())
             // Skill standar kerja agent ini (agen-<nama>) + aturan tanya dulu sampai paham.
-            skills?.playbookBlock(profile.name)?.let { append(it) }
+            skills?.playbookPointer(profile.name)?.let { append(it) }
             append(com.ninedroid.app.data.repository.ClaudeSkills.rules(
                 ask = AskUserTool.NAME in enabled && settings.current.clarifyFirst,
                 plan = settings.current.planFirst,
@@ -827,15 +841,12 @@ private val GUEST_TOOLS = setOf("web_search", "web_fetch", "calculator", "ask_us
 /** Aturan kerja efisien (anti mutar-mutar) untuk semua agent yang memakai tool. */
 private const val EFFICIENT_WORK = """
 
-CARA KERJA EFISIEN:
-- Pahami dulu: bila permintaan besar ambigu, tanyakan SATU hal terpenting (ask_user) sebelum mulai; jangan menebak lalu mengulang.
-- Panggil beberapa tool baca (baca file, cari, fetch) SEKALIGUS dalam satu langkah bila tidak saling bergantung.
-- Jangan membaca ulang file/hasil yang sudah ada di percakapan; ingat apa yang sudah kamu ketahui.
-- Ubah seperlunya: edit bagian file yang perlu (edit kecil), jangan menulis ulang seluruh file kecuali file baru/kecil.
-- Satu error yang sama maksimal 3 kali percobaan. Setelah itu BERHENTI dan laporkan: yang sudah dicoba, dugaan penyebab, pilihan berikutnya.
-- Bila suatu langkah gagal, ganti pendekatan — jangan mengulang perintah yang sama.
-- Berhenti begitu tugas selesai; jawaban akhir singkat: apa yang dikerjakan, hasilnya, dan yang perlu dicek pengguna.
-- Catatan proyek: saat mulai bekerja di sebuah repo, baca .9droid/notes.md bila ada (struktur, cara build, error yang pernah terjadi & solusinya). Setelah menemukan hal penting (cara build, perbaikan error, keputusan), perbarui file itu secara singkat (maks ±60 baris) agar pekerjaan berikutnya tidak menjelajah ulang."""
+CARA KERJA:
+- Tool yang tidak saling bergantung panggil SEKALIGUS dalam satu langkah (dijalankan bersamaan).
+- Jangan membaca ulang yang sudah ada di percakapan; ubah file dengan edit kecil, bukan menulis ulang.
+- Error yang sama maks 3 percobaan, lalu ganti pendekatan atau laporkan: yang dicoba, dugaan penyebab, pilihan berikutnya.
+- Berhenti begitu selesai; laporan singkat (hasil, yang perlu dicek pengguna).
+- Di repo: baca .9droid/notes.md bila ada; perbarui singkat (maks ±60 baris) setelah menemukan cara build/perbaikan penting."""
 
 /** Aturan build cepat bila agent punya komputer VPS. */
 private const val VPS_BUILD_RULES = """
@@ -961,7 +972,29 @@ private fun compactOldToolResults(messages: MutableList<LlmMessage>, budget: Int
     }
 }
 
-private const val CONTEXT_COMPACT_CHARS = 100_000
+private const val CONTEXT_COMPACT_CHARS = 220_000 // model tak dikenal: anggap 128 rb token → ringkas di ±50%
+private const val HARD_STEP_CAP = 250
+
+private class IterTiming(val iteration: Int, val model: String, val llmMs: Long, val pt: Int, val ct: Int, val tools: List<String>) {
+    var toolMs = 0L
+}
+
+/** Rincian waktu & token per langkah (panel "⏱"): terlihat langkah mana yang lambat dan model mana yang dipakai. */
+private fun timelineStep(tl: List<IterTiming>): AgentStep {
+    val totalMs = tl.sumOf { it.llmMs + it.toolMs }
+    val tokens = tl.sumOf { it.pt + it.ct }
+    val slow = tl.maxBy { it.llmMs + it.toolMs }
+    fun sec(ms: Long) = String.format(Locale.US, "%.1f", ms / 1000.0)
+    val rows = tl.takeLast(60).joinToString("\n") {
+        "| ${it.iteration} | ${it.model.take(28)} | ${sec(it.llmMs)} | ${sec(it.toolMs)} | ${it.pt} | ${it.ct} | ${it.tools.joinToString().take(60)} |"
+    }
+    return AgentStep(
+        type = StepType.ROUTING,
+        title = "⏱ ${tl.size} langkah · ${totalMs / 1000} dtk · $tokens token",
+        output = "Langkah terlama: #${slow.iteration} (${sec(slow.llmMs + slow.toolMs)} dtk)\n\n" +
+            "| # | Model | Model (dtk) | Tool (dtk) | Token masuk | Token keluar | Tool |\n|---|---|---|---|---|---|---|\n" + rows
+    )
+}
 private const val MAX_CONTINUATIONS = 3
 const val BUDGET_TOOL = "batas_biaya"
 

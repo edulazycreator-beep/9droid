@@ -50,20 +50,19 @@ tanpa fungsi). Keduanya tampil sebagai diagram/grafik di chat. Jangan dipakai un
     fun rules(ask: Boolean, plan: Boolean, tools: Boolean, web: Boolean): String = buildString {
         append("\n\n[ATURAN KERJA]")
         if (ask) {
-            append("\n• Tugas yang menghasilkan sesuatu (aplikasi, website, kode, dokumen, desain, riset): pahami dulu. Tanya lewat ask_user ")
-            append("(maks 3 pertanyaan per ronde, pilihan konkret + \"Terserah kamu\"); jangan tanyakan yang sudah jelas. Tutup dengan ringkasan ")
-            append("\"Yang saya pahami\" lalu minta konfirmasi lewat ask_user. Lewati untuk obrolan, perubahan kecil yang jelas, atau bila pengguna ")
-            append("bilang \"langsung saja\". Dipanggil agent lain: jangan bertanya, tulis asumsi.")
-            if (plan) append("\n• Tugas besar (banyak file, aplikasi/website baru, build/deploy): masukkan RENCANA bernomor 3–8 langkah ke ringkasan itu; " +
-                "jangan mengubah apa pun sebelum disetujui; lalu ikuti rencana & catat di update_todos.")
-            append("\n• Bertanya/minta persetujuan SELALU lewat ask_user, bukan teks biasa.")
+            append("\n• Tugas besar yang ambigu (aplikasi, website, dokumen, riset): tanya dulu lewat ask_user (maks 3 pertanyaan, pilihan konkret), ")
+            append("lalu konfirmasi ringkasan \"Yang saya pahami\". Lewati untuk hal jelas atau bila pengguna bilang \"langsung saja\".")
+            if (plan) append(" Tugas besar: sertakan RENCANA bernomor 3–8 langkah dan jangan mengubah apa pun sebelum disetujui.")
+        } else {
+            append("\n• Langsung kerjakan. Ambil asumsi wajar untuk detail kecil dan sebutkan di laporan; tanya (ask_user) hanya bila salah tebak mahal.")
         }
-        if (tools) append("\n• Jangan bilang selesai tanpa bukti: jalankan/build/tes; lihat dokumen/PDF/gambar dengan read_file; buka website dengan browse path lokal " +
-            "(/work/…/index.html) — jangan menerbitkan website/subdomain hanya untuk mengecek; dokumen dikirim lewat file_link. Laporan: hasil, " +
-            "bukti singkat, yang belum diverifikasi; sebut file/link sekali saja.")
-        if (web) append("\n• Info terkini: cari dengan web_search/web_fetch, jangan dari ingatan. Beri sitasi [n](URL) tepat setelah klaim + daftar " +
-            "\"Sumber\" di akhir; jangan mengarang URL.")
-        append("\n• Visual bila membantu: alur/struktur → blok ```mermaid; data angka → blok ```chart (JSON Chart.js valid). Hal sederhana cukup teks.")
+        if (tools) {
+            append("\n• Selesai = ada bukti: kode diubah → compile/tes cepat; website → browse path lokal; dokumen → read_file. Laporan: hasil, ")
+            append("bukti singkat, yang belum dicek; link sekali saja.")
+            append("\n• Setelah alur kerja rumit (≥5 langkah) berhasil atau setelah dikoreksi pengguna, simpan caranya dengan skill_manage bila tersedia.")
+        }
+        if (web) append("\n• Info terkini: web_search/web_fetch, jangan dari ingatan. Sitasi [n](URL) + daftar \"Sumber\"; jangan mengarang URL.")
+        append("\n• Visual bila membantu: ```mermaid untuk alur, ```chart (JSON Chart.js) untuk angka.")
     }
 
     private val STOP = setOf("yang", "dan", "untuk", "dengan", "dari", "ini", "itu", "atau", "akan", "bisa", "dalam", "pada", "saya", "kamu",
@@ -90,15 +89,20 @@ tanpa fungsi). Keduanya tampil sebagai diagram/grafik di chat. Jangan dipakai un
         return pick?.let { "\n\n[Skill '${it.name}' — dimuat otomatis karena cocok dengan permintaan, ikuti]\n" + it.instructions }.orEmpty()
     }
 
-    /** Daftar skill di prompt: hanya yang relevan (bukan semua ±34) + petunjuk untuk sisanya. */
+    /**
+     * Indeks skill ala Hermes: SEMUA skill (nama + deskripsi pendek) ada di instruksi; isi lengkap dimuat agent lewat load_skill
+     * hanya saat dibutuhkan. Skill yang paling cocok dengan permintaan ditaruh di atas.
+     */
     fun skillList(input: String?, store: SkillStore?): String {
         if (store == null) return ""
         val all = store.all().filterNot { it.name.startsWith("agen-") }
-        val rel = input?.let { relevant(it, store, 5).map { p -> p.first } }.orEmpty()
-        val shown = rel.ifEmpty { all.filter { it.name in setOf("dokumen", "riset", "apk", "landing", "debugging", "analisis-data") } }
-        if (shown.isEmpty()) return ""
-        return shown.joinToString("\n") { "- ${it.name}: ${it.description}" } +
-            "\n(${all.size} skill lain tersedia — muat dengan load_skill bila namanya kamu ketahui cocok.)"
+        if (all.isEmpty()) return ""
+        val rel = input?.let { relevant(it, store, 8).map { p -> p.first.name } }.orEmpty()
+        val ordered = all.sortedBy { sk -> rel.indexOf(sk.name).let { if (it < 0) Int.MAX_VALUE else it } }
+        val shown = ordered.take(60)
+        return shown.joinToString("\n") { "- ${it.name}: ${it.description.replace(Regex("\\s+"), " ").take(90)}" } +
+            (if (all.size > shown.size) "\n(+${all.size - shown.size} skill lain)" else "") +
+            "\nDokumen Word/Excel/PowerPoint/PDF: muat skill 'dokumen' dulu."
     }
 
     val skills = listOf(

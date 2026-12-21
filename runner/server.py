@@ -32,7 +32,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.18.0"
+VERSION = "1.19.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -4403,50 +4403,94 @@ ASK_DEF = {"name": "ask_user", "description": ("Tanyakan SATU hal penting ke pen
 DELEGATE_DEF = {"name": "delegate_to_agent", "description": "Serahkan sub-tugas ke agent spesialis lain lalu terima hasilnya. Panggil beberapa sekaligus agar paralel.",
                 "inputSchema": {"type": "object", "properties": {"agent": {"type": "string"}, "task": {"type": "string"}},
                                 "required": ["agent", "task"]}}
+RUN_SCRIPT_DEF = {"name": "run_script", "description": (
+    "Jalankan skrip Python yang memanggil tool 9droid langsung — pakai untuk ≥3 panggilan tool berantai, filter, atau perulangan "
+    "(mis. baca 10 file lalu rangkum, cek banyak URL). Hanya print() yang kembali ke kamu, jadi konteks tetap ringan. Di skrip tersedia "
+    "tool(name, **args) dan pintasan web_search(query), web_fetch(url), read_file(path, offset=None, limit=None), write_file(path, content), "
+    "edit_file(path, old_text, new_text), grep(pattern, **k), glob(pattern), list_files(path='.'), shell(command). Batas 5 menit & 50 panggilan."),
+    "inputSchema": {"type": "object", "properties": {"code": {"type": "string", "description": "Kode Python 3"}}, "required": ["code"]}}
+SKILL_MANAGE_DEF = {"name": "skill_manage", "description": (
+    "Simpan cara kerja sebagai skill agar dipakai lagi: action=create (name, description, instructions) setelah menyelesaikan alur kerja "
+    "rumit (≥5 langkah) yang berhasil atau setelah dikoreksi pengguna; action=patch (name, old_text, new_text) untuk memperbaiki skill. "
+    "Pengguna menyetujui dulu."),
+    "inputSchema": {"type": "object", "properties": {
+        "action": {"type": "string", "enum": ["create", "patch"]}, "name": {"type": "string"}, "description": {"type": "string"},
+        "instructions": {"type": "string"}, "old_text": {"type": "string"}, "new_text": {"type": "string"}}, "required": ["action", "name"]}}
+SCRIPT_TOOLS = {"web_search", "web_fetch", "read_file", "write_files", "edit_file", "grep", "glob", "list_files", "shell", "http_request",
+                "file_link", "calculator"}
+SCRIPT_PRELUDE = r"""
+import json as _json, socket as _socket
+_SOCK = %r
+def tool(name, **args):
+    s = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+    s.connect(_SOCK)
+    s.sendall((_json.dumps({"tool": name, "args": args}) + "\n").encode())
+    buf = b""
+    while True:
+        ch = s.recv(65536)
+        if not ch:
+            break
+        buf += ch
+    s.close()
+    r = _json.loads(buf.decode() or "{}")
+    if r.get("error"):
+        raise RuntimeError(r["error"])
+    return r.get("result", "")
+def web_search(query, **k): return tool("web_search", query=query, **k)
+def web_fetch(url, **k): return tool("web_fetch", url=url, **k)
+def read_file(path, offset=None, limit=None): return tool("read_file", path=path, **({"offset": offset} if offset else {}), **({"limit": limit} if limit else {}))
+def write_file(path, content): return tool("write_files", files=[{"path": path, "content": content}])
+def edit_file(path, old_text, new_text, replace_all=False): return tool("edit_file", path=path, old_text=old_text, new_text=new_text, replace_all=replace_all)
+def grep(pattern, **k): return tool("grep", pattern=pattern, **k)
+def glob(pattern, **k): return tool("glob", pattern=pattern, **k)
+def list_files(path=".", depth=2): return tool("list_files", path=path, depth=depth)
+def shell(command, **k): return tool("shell", command=command, **k)
+# ---- skrip agent ----
+"""
+
 CORE_RUNNER = ["shell", "job_status", "write_files", "read_file", "list_files", "file_link", "build_android",
                "publish_preview", "browse", "transcribe", "service", "database", "schedule", "workspace",
                "semantic_search", "ocr", "image_tools", "clean_audio", "local_image", "huggingface",
                "make_app_icon", "ui_icon", "vectorize", "brand_kit", "fonts", "ui_kit", "i18n", "icon_audit",
                "edit_file", "grep", "glob"]
 
-VERIFY_NUDGE = ("[Pemeriksaan otomatis 9droid] Sebelum melapor selesai, VERIFIKASI hasilmu dengan bukti nyata: jalankan/build/tes "
-                "kode yang diubah, lihat dokumen/PDF/gambar dengan read_file (tampil sebagai gambar), buka website dengan browse "
-                "memakai path lokal (/work/…/index.html), pastikan link yang kamu berikan hidup. Jangan publish_preview hanya untuk mengecek. "
-                "Perbaiki bila ada masalah. Bila sudah terverifikasi dengan bukti sebelumnya, jangan ulangi — langsung tulis laporan akhir. "
-                "Laporan akhir: apa yang dibuat/diubah, bukti verifikasi singkat (mis. 'build sukses', 'halaman tampil'), lalu link/hasil.")
+VERIFY_NUDGE = ("[Pemeriksaan 9droid] Kamu mengubah kode tapi belum membuktikannya. Jalankan cek tercepat yang relevan (compile/tes/"
+                "buka halaman dengan browse path lokal), perbaiki bila gagal, lalu tulis laporan akhir: yang diubah, bukti singkat, link/hasil. "
+                "Bila sudah terbukti sebelumnya, langsung laporan akhir.")
+CODE_EXT = {".kt", ".kts", ".java", ".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".vue", ".svelte", ".go", ".rs", ".php", ".dart",
+            ".swift", ".c", ".cc", ".cpp", ".h", ".cs", ".rb", ".html", ".css", ".scss", ".xml", ".gradle", ".sh"}
+VERIFY_RX = re.compile(r"(?i)gradlew|gradle\s|npm\s+(run\s+)?(build|test|lint)|npx\s+(tsc|vitest|jest|eslint)|pnpm\s|yarn\s+(build|test)|"
+                       r"pytest|python3?\s+-m\s+(pytest|py_compile|unittest)|python3?\s+\S+\.py|node\s+\S+|tsc\b|cargo\s+(build|test|check)|"
+                       r"go\s+(build|test|vet)|make\b|flutter\s+(build|test|analyze)|php\s+-l|curl\s")
+
 
 VPS_CHAT_NOTE = """
 
-[Lingkungan: kamu berjalan di VPS milik pengguna (mode VPS 9droid)]
-- Pekerjaan tetap berjalan walau aplikasi ditutup; pengguna melihat progresmu saat membuka aplikasi.
-- Komputer: container Linux per workspace (/work permanen; lampiran pengguna di /uploads) dengan git, gh (GitHub CLI, sudah login lewat GH_TOKEN bila tersedia), Node 22, Python, JDK 17 + Android SDK, ffmpeg.
-- GitHub di mode ini lewat shell: `git clone https://github.com/OWNER/REPO`, edit dengan write_files, lalu `git add -A && git commit -m ... && git push`; repo baru: `gh repo create NAMA --public --clone`; status Actions: `gh run list -R OWNER/REPO`; GitHub Pages: `gh api -X POST repos/OWNER/REPO/pages -f source[branch]=main -f source[path]=/`. Tool github_* versi HP tidak ada di sini — pakai git/gh.
-- Aplikasi Android: android_scaffold → kode → build_android (APK ditandatangani kunci tetap) → kirim link APK.
-- Playground (alat interaktif: desain UI, palet, regex, peta konsep, review dokumen/diff, peta kode, grafik CSV, alur, wireframe,
-  uji responsif, formulir, format pesan, ikon, kurva animasi, jadwal): canvas type=playground + template + data. Pengguna mengatur,
-  lalu menekan "Kirim ke agent" — hasilnya datang sebagai pesan berikutnya.
-- Aset visual: ikon aplikasi → make_app_icon (tulis SVG → lihat pratinjau → perbaiki → pasang); ragu arah desain → action=concepts
-  supaya pengguna memilih. Ikon tombol/menu → ui_icon (jangan menggambar sendiri). Logo/sketsa bitmap → vectorize. Ilustrasi/foto/latar
-  → generate_image (BUKAN untuk ikon). Bila /work/brand/brand.json ada, semua warna/font/sudut/ikon WAJIB mengikutinya; minta gaya → brand_kit.
-- Font: fonts (unduh font Google apa pun, pasangan font → pengguna memilih di playground, subset sebelum rilis). Aplikasi Android baru:
-  brand_kit → ui_kit components (+ screens) → build_android. Rilis dua bahasa → i18n. Ganti emoji-sebagai-ikon → icon_audit + ui_icon.
-- Cara kerja cepat & tepat (ala Claude): ubah file yang sudah ada dengan edit_file (potongan persis), BUKAN menulis ulang lewat
-  write_files; cari dengan grep/glob, bukan grep/find di shell; pencarian luas di proyek besar → explore (beberapa sekaligus bila
-  terpisah); baca hanya bagian yang perlu (offset/limit); panggil tool yang tidak saling bergantung sekaligus dalam satu langkah.
-- Melihat hasil sendiri: read_file langsung menampilkan gambar, PDF, dan docx/xlsx/pptx sebagai gambar halaman; browse menerima path
-  lokal (/work/situs/index.html). Tidak perlu menerbitkan website/subdomain untuk mengecek — publish_preview hanya bila pengguna
-  butuh link. Dokumen dikirim dengan file_link (pengguna membukanya di kanvas aplikasi).
-- Website: tulis file → publish_preview (atau GitHub Pages) → PERIKSA dengan browse (mobile & desktop) sebelum melapor.
-- Memberi file ke pengguna (PDF, Excel, APK, gambar…): SELALU pakai URL https dari file_link, contoh [Unduh laporan.pdf](https://…/dl/…). Jangan menulis path /work/… atau sandbox:/… sebagai link — pengguna tidak bisa membukanya."""
+[Lingkungan: VPS milik pengguna (mode VPS 9droid) — kerja tetap jalan walau aplikasi ditutup]
+- Container Linux per workspace: /work permanen, lampiran di /uploads; git, gh (login via GH_TOKEN), Node 22, Python, JDK 17 + Android SDK, ffmpeg.
+- GitHub lewat shell (git/gh). Android: android_scaffold → kode → build_android → kirim link APK.
+- Ubah file yang ada dengan edit_file (bukan tulis ulang); cari dengan grep/glob; pencarian luas → explore; tool yang tidak saling
+  bergantung panggil sekaligus; ≥3 panggilan berantai/perulangan → run_script (hanya print yang kembali).
+- Lihat hasil sendiri: read_file menampilkan gambar/PDF/Office sebagai gambar; website dicek dengan browse path lokal (/work/…/index.html).
+- File untuk pengguna: SELALU link https dari file_link, bukan path /work/….
+- Aset visual, font, brand, playground, gambar: muat tool-nya lewat find_tools (make_app_icon, ui_icon, brand_kit, ui_kit, fonts, canvas…).
+  Bila /work/brand/brand.json ada, warna/font/ikon WAJIB mengikutinya."""
+
+
+PUBLISH_RX = re.compile(r"(?i)\bgit\s+push\b|\bgh\s+release\s+create\b|\bnpm\s+publish\b|\bgh\s+pr\s+merge\b|\bfirebase\s+deploy\b|\bvercel\b.*--prod")
 
 
 def risk_of(name: str, args: dict) -> str:
-    """'none' | 'write' | 'destructive'."""
+    """'none' | 'write' | 'publish' (terbit/push — tetap minta izin di mode Langsung) | 'destructive'."""
     cmd = str(args.get("command") or "")
     if name == "database" and args.get("action") == "delete":
         return "destructive"
     if name == "service" and args.get("action") in ("stop",):
         return "destructive"
+    if name == "shell" and PUBLISH_RX.search(cmd) and not re.search(r"git\s+push\s+.*(--force|-f\b)", cmd):
+        return "publish"
+    if name == "publish_preview":
+        return "publish"
     if name == "shell":
         if re.search(r"rm\s+-[a-z]*r[a-z]*f?\s+(/|~|\*|\.\s|\.\.)|git\s+push\s+.*(--force|-f\b)|gh\s+repo\s+delete|drop\s+(database|table)|mkfs|dd\s+if=|truncate\s+table|:\(\)\s*\{",
                      cmd, re.I):
@@ -4684,33 +4728,200 @@ def msgs_size(messages) -> int:
     return total
 
 
-def summarize_middle(run, messages, agent=None):
-    """Pemadatan ala Claude: langkah lama diringkas terstruktur (pakai model cepat) bila konteks membengkak."""
+CTX_DEFAULT = 128_000  # token, bila jendela konteks model tidak diketahui
+SUMMARY_MARK = "[Ringkasan progres]"
+
+
+def ctx_window(run, agent=None) -> int:
+    v = int((agent or {}).get("context_window") or run.get("context_window") or 0)
+    return v if v >= 8_000 else CTX_DEFAULT
+
+
+def _tail_start(messages, budget_tokens: int) -> int:
+    """Awal ekor yang dilindungi (±budget token terakhir), tidak memotong pasangan tool_call/hasil, min. 1 pesan pengguna."""
+    size, i = 0, len(messages)
+    while i > 2 and size / 3.5 < budget_tokens:
+        i -= 1
+        size += msgs_size([messages[i]])
+    while i > 2 and messages[i].get("role") == "tool":
+        i -= 1
+    if not any(m.get("role") == "user" for m in messages[i:]):
+        k = max((n for n, m in enumerate(messages) if m.get("role") == "user" and n >= 2), default=i)
+        i = min(i, k)
+    return max(i, 2)
+
+
+def compact_context(run, messages, agent, scope, it, last_prompt_tokens=0) -> bool:
+    """Pemadatan ala Hermes: hanya saat konteks >50% jendela model.
+    1) hasil tool lama (di luar ekor) diganti catatan singkat; 2) bila masih besar, bagian tengah diringkas terstruktur."""
+    win = ctx_window(run, agent)
+    trigger = int(win * 0.5)
+    cur = max(int(last_prompt_tokens or 0), int(msgs_size(messages) / 3.5))
+    if cur <= trigger:
+        return False
+    tail_budget = min(max(int(win * 0.025), 10_000), 25_000, int(trigger * 0.4))
+    ts = _tail_start(messages, tail_budget)
+    pruned = 0
+    for m in messages[1:ts]:
+        c = m.get("content") if m.get("role") == "tool" else None
+        if isinstance(c, str) and len(c) > 200 and not c.startswith("[Hasil tool lama"):
+            errs = [l[:200] for l in c.splitlines() if re.search(r"(?i)error|gagal|exception|failed|traceback", l)][:5]
+            m["content"] = "[Hasil tool lama dihapus untuk menghemat konteks — baca/jalankan ulang bila perlu]" + \
+                           ("\nBaris penting: " + " | ".join(errs) if errs else "")
+            pruned += 1
+    if pruned:
+        run.setdefault("_pruned_at", {})[scope] = it
+        new_step(run, "ROUTING", "🗜️ Konteks dirapikan", output=f"{pruned} hasil tool lama dikosongkan (konteks >50% jendela model).")
+    last = run.setdefault("_sum_at", {}).get(scope, -99)
+    if msgs_size(messages) / 3.5 > trigger * 0.85 and it - last >= 3:
+        run["_sum_at"][scope] = it
+        summarize_middle(run, messages, agent, _tail_start(messages, tail_budget))
+        run.setdefault("_pruned_at", {})[scope] = it
+    return True
+
+
+def summarize_middle(run, messages, agent=None, tail_start=None):
+    """Bagian tengah diringkas dengan template tetap; ringkasan sebelumnya diperbarui, bukan diulang dari nol."""
     if len(messages) < 8:
         return
-    head, middle, tail = messages[:2], messages[2:-4], messages[-4:]
-    while tail and tail[0].get("role") == "tool":  # jangan memotong pasangan tool_call/tool
-        middle.append(tail.pop(0))
-    transcript = "\n".join(f"{m.get('role')}: {str(m.get('content') or '')[:1200]}"
+    ts = tail_start if tail_start is not None else _tail_start(messages, 15_000)
+    head, middle, tail = messages[:2], messages[2:ts], messages[ts:]
+    if len(middle) < 3:
+        return
+    prev = next((str(m.get("content")) for m in middle if str(m.get("content") or "").startswith(SUMMARY_MARK)), "")
+    transcript = "\n".join(f"{m.get('role')}: {str(m.get('content') or '')[:1500]}"
                            + (" " + json.dumps([c['function']['name'] for c in m.get('tool_calls', [])]) if m.get('tool_calls') else "")
-                           for m in middle)[:60000]
+                           for m in middle if not str(m.get("content") or "").startswith(SUMMARY_MARK))[:80_000]
+    words = min(1500, max(400, int(msgs_size(middle) / 3.5 * 0.2 / 1.4)))
     try:
         data = engine_call(run, [{"role": "system", "content": (
-            "Padatkan riwayat kerja agent berikut supaya ia bisa melanjutkan tanpa kehilangan apa pun yang penting (maks ±400 kata), "
-            "dengan bagian: 1) Permintaan & batasan pengguna (kutip kalimat penting apa adanya); 2) Keputusan yang sudah diambil; "
-            "3) File yang dibuat/diubah (path + perubahan singkat) dan file penting yang sudah dibaca; 4) Hasil verifikasi & link yang "
-            "sudah diberikan; 5) Error yang sudah dicoba & penyebabnya; 6) Langkah berikutnya. Jangan menambah info yang tidak ada.")},
-                                 {"role": "user", "content": transcript}], [], 0.2,
-                           endpoints=run.get("explore_endpoints") or order_fastest(run["endpoints"]), deep=False)
+            f"Padatkan riwayat kerja agent supaya ia bisa melanjutkan tanpa kehilangan hal penting (maks ±{words} kata). Pakai PERSIS "
+            "bagian ini: ## Tujuan (permintaan & batasan pengguna, kutip kalimat penting) ## Progres (yang sudah selesai) "
+            "## Keputusan Penting ## File Relevan (path + perubahan/isi penting) ## Langkah Berikutnya ## Konteks Kritis "
+            "(error yang sudah dicoba & penyebabnya, link yang sudah diberikan, nilai/ID penting). Jangan menambah info yang tidak ada."
+            + (" Ada ringkasan sebelumnya: PERBARUI ringkasan itu dengan riwayat baru, jangan mulai dari nol." if prev else ""))},
+                                 {"role": "user", "content": (("Ringkasan sebelumnya:\n" + prev + "\n\nRiwayat baru:\n") if prev else "") + transcript}],
+                           [], 0.2, endpoints=run.get("explore_endpoints") or order_fastest(run["endpoints"]), deep=False)
         summary = data["choices"][0]["message"].get("content") or ""
     except Exception:
         return
+    if not summary.strip():
+        return
     todo = run.get("todos_text") or ""
-    messages[:] = head + [{"role": "assistant", "content": "[Ringkasan progres]\n" + summary + (f"\n\n[Daftar tugas]\n{todo}" if todo else "")},
+    messages[:] = head + [{"role": "assistant", "content": SUMMARY_MARK + "\n" + summary + (f"\n\n[Daftar tugas]\n{todo}" if todo else "")},
                           {"role": "user", "content": "[Sistem] Riwayat lama sudah dipadatkan (isi file yang dibaca sebelumnya tidak lagi di "
                                                       "konteks — baca ulang bagian yang perlu sebelum mengedit). Lanjutkan dari langkah terakhir."}] + tail
-    new_step(run, "ROUTING", "🗜️ Konteks dipadatkan", output="Langkah lama diringkas (permintaan, keputusan, file, error, langkah berikutnya) "
-             "agar setiap langkah tetap cepat.")
+    new_step(run, "ROUTING", "🗜️ Konteks dipadatkan", output="Bagian tengah diringkas (Tujuan, Progres, Keputusan, File, Langkah berikutnya, "
+             "Konteks kritis); pesan awal & langkah terbaru tetap utuh.")
+
+
+def tool_run_script(run, agent, args, depth, step) -> str:
+    """Ala execute_code Hermes: skrip Python di container memanggil tool lewat soket Unix; hanya stdout yang kembali."""
+    import socketserver
+    code = str(args.get("code") or "")
+    if not code.strip():
+        return "Error: code kosong."
+    ws = run["workspace"]
+    base = ws_path(ws)
+    tok = secrets.token_hex(5)
+    d = base / ".9droid"
+    d.mkdir(parents=True, exist_ok=True)
+    sock_host, script_host = d / f"rpc-{tok}.sock", d / f"script-{tok}.py"
+    inner = (lambda p: str(p)) if NO_DOCKER else (lambda p: "/work/" + str(p.relative_to(base)))
+    calls = {"n": 0}
+    scope_mode = run.get("approval_mode", "auto")
+
+    class H(socketserver.StreamRequestHandler):
+        def handle(self):
+            res = {}
+            try:
+                req = json.loads(self.rfile.readline().decode() or "{}")
+                name, a = str(req.get("tool") or ""), req.get("args") or {}
+                calls["n"] += 1
+                lvl = risk_of(name, a) if isinstance(a, dict) else "none"
+                if calls["n"] > 50:
+                    res = {"error": "batas 50 panggilan tool per skrip tercapai"}
+                elif name not in SCRIPT_TOOLS or not isinstance(a, dict):
+                    res = {"error": f"tool '{name}' tidak bisa dipanggil dari skrip. Tersedia: {', '.join(sorted(SCRIPT_TOOLS))}"}
+                elif lvl in ("destructive", "publish") and scope_mode != "full":
+                    res = {"error": "tindakan ini butuh izin pengguna — jalankan lewat tool biasa, bukan dari skrip"}
+                else:
+                    t0 = time.time()
+                    st = new_step(run, "TOOL_CALL", name, input_=json.dumps(a, ensure_ascii=False)[:1500], status="RUNNING", parent=step)
+                    try:
+                        out = str(exec_tool(run, agent, name, a, depth, st))
+                        st.update(output=out[:2000], status="DONE")
+                        res = {"result": out}
+                    except Exception as e:
+                        st.update(output=str(e)[:2000], status="ERROR")
+                        res = {"error": str(e)}
+                    st["durationMs"] = int((time.time() - t0) * 1000)
+            except Exception as e:
+                res = {"error": f"permintaan tidak valid: {e}"}
+            self.wfile.write(json.dumps(res, ensure_ascii=False).encode())
+
+    srv = socketserver.ThreadingUnixStreamServer(str(sock_host), H)
+    srv.daemon_threads = True
+    os.chmod(sock_host, 0o777)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        script_host.write_text(SCRIPT_PRELUDE % inner(sock_host) + code)
+        try:
+            r = exec_raw(ws, ["timeout", "-k", "5", "300", "python3", inner(script_host)], timeout=320)
+            out, err, rc = r.stdout or "", r.stderr or "", r.returncode
+        except subprocess.TimeoutExpired:
+            out, err, rc = "", "Skrip dihentikan: melewati 5 menit.", 124
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        for f in (sock_host, script_host):
+            try:
+                f.unlink()
+            except OSError:
+                pass
+    if len(out) > 50_000:
+        out = out[:40_000] + f"\n…[stdout dipangkas: {len(out)} karakter]…\n" + out[-10_000:]
+    res = out.strip() or "(skrip tidak mencetak apa pun — gunakan print() untuk hasil)"
+    res += f"\n[{calls['n']} panggilan tool · exit {rc}]"
+    if rc != 0 and err.strip():
+        res += "\nstderr:\n" + err[-10_000:]
+    return res
+
+
+def tool_skill_manage(run, args) -> str:
+    action = str(args.get("action") or "")
+    name = re.sub(r"[^a-z0-9-]+", "-", str(args.get("name") or "").lower().lstrip("/")).strip("-")[:30]
+    if not name:
+        return "Error: name wajib."
+    skills = run.setdefault("skills", [])
+    cur = next((x for x in skills if x.get("name") == name), None)
+    if action == "create":
+        instr = str(args.get("instructions") or "").strip()
+        desc = str(args.get("description") or "").strip()[:300]
+        if not instr or not desc:
+            return "Error: description & instructions wajib untuk create."
+        summary, detail = f"Simpan skill baru /{name}: {desc}", instr[:3000]
+        op = {"action": "create", "name": name, "description": desc, "instructions": instr[:60_000]}
+    elif action == "patch":
+        if not cur:
+            return f"Skill /{name} tidak ada. Pakai action=create."
+        old, new = str(args.get("old_text") or ""), str(args.get("new_text") or "")
+        if not old or old not in (cur.get("instructions") or ""):
+            return "Error: old_text tidak ditemukan persis di instruksi skill."
+        summary, detail = f"Perbarui skill /{name}", f"- {old[:1400]}\n+ {new[:1400]}"
+        op = {"action": "patch", "name": name, "old_text": old, "new_text": new}
+    else:
+        return "Error: action harus create atau patch."
+    ans = wait_user(run, "approval", {"tool": "skill_manage", "summary": summary, "detail": detail, "destructive": False})
+    if ans not in ("allow", "allow_tool", "allow_all"):
+        return "Pengguna tidak menyetujui perubahan skill. Lanjutkan tanpa menyimpannya."
+    run.setdefault("skill_ops", []).append(op)
+    if action == "create":
+        skills[:] = [x for x in skills if x.get("name") != name] + [{"name": name, "instructions": op["instructions"]}]
+        return f"Skill /{name} disimpan — bisa dipanggil lagi lewat load_skill atau /{name}."
+    cur["instructions"] = cur["instructions"].replace(op["old_text"], op["new_text"], 1)
+    return f"Skill /{name} diperbarui."
 
 
 def exec_tool(run, agent, name, args, depth, parent_step):
@@ -4827,6 +5038,10 @@ def exec_tool(run, agent, name, args, depth, parent_step):
         return "Ingatan diperbarui." if op["action"] != "save" else f"Tersimpan di ingatan: {op['text']}"
     if name == "canvas":
         return canvas_op(run, args)
+    if name == "run_script":
+        return tool_run_script(run, agent, args, depth, parent_step)
+    if name == "skill_manage":
+        return tool_skill_manage(run, args)
     if name == "load_skill":
         sk = next((s for s in run.get("skills", []) if s.get("name") == str(args.get("name", "")).strip("/")), None)
         return f"Instruksi skill /{sk['name']}:\n{sk['instructions']}" if sk else "Skill tidak ditemukan."
@@ -5238,15 +5453,31 @@ def explore(run, agent, a, depth, parent_step):
 # Tool dimuat sesuai kebutuhan (ala Claude Code): hanya tool inti yang selalu dikirim; sisanya dicari lewat find_tools
 # atau dimuat otomatis bila pesan pengguna menyebut topiknya (pramuat).
 CORE_ALWAYS = ["read_file", "edit_file", "write_files", "grep", "glob", "list_files", "shell", "job_status", "file_link",
-               "web_search", "web_fetch", "update_todos", "browse", "memory", "load_skill",
+               "web_search", "web_fetch", "update_todos", "memory", "load_skill", "run_script", "skill_manage",
                "ask_user", "explore", "delegate_to_agent", "search_knowledge"]
+# Deskripsi ringkas untuk tool inti (dikirim tiap langkah — makin pendek makin cepat & murah). Definisi lengkap tetap untuk MCP.
+COMPACT_DESC = {
+    "shell": "Jalankan bash di container Linux (/work permanen, internet ada). Perintah lama otomatis jadi job → job_status.",
+    "write_files": "Tulis file baru / penulisan ulang total (folder dibuat otomatis; biner: base64=true).",
+    "read_file": "Baca file bernomor baris (offset/limit). Gambar, PDF & dokumen Office tampil sebagai gambar halaman untukmu.",
+    "edit_file": ("Ubah file: ganti potongan PERSIS old_text→new_text (unik, indentasi sama; replace_all=true untuk semua). "
+                  "Banyak ubahan satu file: edits=[…]. Pakai ini untuk semua perubahan file yang sudah ada."),
+    "grep": "Cari isi file dengan regex (lewati node_modules/build/.git). output files|content|count; filter path, glob, type.",
+    "glob": "Cari file menurut pola nama ('**/*.kt'), terbaru dulu.",
+    "list_files": "Lihat isi folder workspace.",
+    "file_link": "Link unduhan https untuk file di workspace (untuk diberikan ke pengguna).",
+    "job_status": "Cek/tunggu/hentikan job yang masih berjalan.",
+    "explore": ("Sub-agent baca-saja (model cepat) untuk pencarian LUAS di workspace; kembali dengan kesimpulan + file:baris. "
+                "Tulis task lengkap; boleh beberapa sekaligus."),
+}
 PRELOAD = [
     (r"ikon|icon|logo|launcher", ["make_app_icon", "ui_icon", "vectorize"]),
     (r"font|tipografi|huruf", ["fonts"]),
     (r"brand|tema|warna|palet|gaya desain|design system", ["brand_kit", "ui_kit"]),
     (r"apk|android|aplikasi hp|aplikasi android|compose|play ?store", ["build_android", "android_scaffold", "ui_kit"]),
     (r"layar|screen|komponen|template|login|onboarding", ["ui_kit"]),
-    (r"website|situs|landing|halaman web|web ?app|terbitkan|publish|domain|link", ["publish_preview"]),
+    (r"website|situs|landing|halaman web|web ?app|terbitkan|publish|domain|link|html|css|tampilan", ["publish_preview", "browse"]),
+    (r"cek (tampilan|halaman)|screenshot|buka (halaman|situs|web)|klik|isi form", ["browse"]),
     (r"gambar|foto|image|ilustrasi|poster|banner|hapus latar|background", ["generate_image", "image_tools", "local_image"]),
     (r"database|db|tabel|sql", ["database"]),
     (r"jadwal|schedule|tiap hari|setiap (hari|jam|minggu)|pengingat|cron", ["schedule"]),
@@ -5266,9 +5497,9 @@ PRELOAD = [
 ]
 
 
-def _short(desc: str) -> str:
-    d = re.split(r"(?<=[.!?])\s", str(desc or "").strip(), maxsplit=1)[0]
-    return d[:110] + ("…" if len(d) > 110 else "")
+def _short(desc: str, n: int = 110) -> str:
+    d = re.split(r"(?<=[.!?:(—])\s", str(desc or "").strip(), maxsplit=1)[0].rstrip(":(— ")
+    return d[:n] + ("…" if len(d) > n else "")
 
 
 def _loaded(run, scope) -> list:
@@ -5311,8 +5542,10 @@ def tools_for(agent, depth, run):
         defs.append(PAST_DEF)
     if depth == 0:
         defs.append(ASK_DEF)
+        defs.append(SKILL_MANAGE_DEF)
         if run.get("_knowledge"):
             defs.append(KNOWLEDGE_DEF)
+    defs.append(RUN_SCRIPT_DEF)
     for exposed, m in (run.get("_mcp_map") or {}).items():
         defs.append({"name": exposed, "description": m["description"] or f"Tool {m['tool']} dari {m['server']['name']}",
                      "inputSchema": m["schema"] if isinstance(m.get("schema"), dict) else {"type": "object", "properties": {}}})
@@ -5329,7 +5562,7 @@ def tools_for(agent, depth, run):
     core = [d for d in defs if d["name"] in CORE_ALWAYS or d["name"] in mcp_names]
     extra = [d for d in defs if d not in core]
     if extra:
-        listing = "; ".join(f"{d['name']}: {_short(d['description'])}" for d in extra)
+        listing = "; ".join(f"{d['name']} ({_short(d['description'], 48)})" for d in extra)
         core.append({"name": "find_tools", "description": (
             "Muat tool tambahan sebelum memakainya (tool di bawah belum aktif sampai dimuat). Isi names dengan nama tool yang "
             "dibutuhkan (boleh beberapa sekaligus), atau query untuk mencari. Tool tambahan: " + listing),
@@ -5337,8 +5570,20 @@ def tools_for(agent, depth, run):
                 "names": {"type": "array", "items": {"type": "string"}}, "query": {"type": "string"}}}})
         core += [by[n] for n in loaded if n in by and by[n] not in core]
     run.setdefault("_deferred", {})[scope] = [d["name"] for d in extra]
-    return [{"type": "function", "function": {"name": d["name"], "description": d["description"], "parameters": d["inputSchema"]}}
+    return [{"type": "function", "function": {"name": d["name"], "description": COMPACT_DESC.get(d["name"], d["description"]),
+                                              "parameters": _lean_schema(d["inputSchema"])}}
             for d in core]
+
+
+def _lean_schema(schema):
+    """Parameter workspace tidak dikirim ke model (selalu dikunci ke workspace chat) — hemat token tiap langkah."""
+    if not isinstance(schema, dict) or "workspace" not in (schema.get("properties") or {}):
+        return schema
+    props = {k: v for k, v in schema["properties"].items() if k != "workspace"}
+    out = dict(schema, properties=props)
+    if "required" in out:
+        out["required"] = [r for r in out["required"] if r != "workspace"]
+    return out
 
 
 def find_tools(run, scope, a) -> str:
@@ -5421,13 +5666,200 @@ class LoopGuard:
                 "(baca bagian lain, cek asumsi, cara lain), atau tanyakan pengguna dengan ask_user bila butuh keputusan.")
 
 
+HARD_CAP = 250  # pengaman mode tanpa batas
+PROJECT_FILES = ["9DROID.md", ".9droid.md", "AGENTS.md", "CLAUDE.md", ".cursorrules"]
+
+
+def project_context(run) -> str:
+    """Lapisan konteks proyek (ala Hermes): 9DROID.md / AGENTS.md / CLAUDE.md pertama yang ditemukan di /work atau repo di dalamnya."""
+    try:
+        base = ws_path(run["workspace"])
+        dirs = [base] + sorted((d for d in base.iterdir() if d.is_dir() and (d / ".git").exists()),
+                               key=lambda d: d.stat().st_mtime, reverse=True)[:4]
+        for d in dirs:
+            for name in PROJECT_FILES:
+                f = d / name
+                if f.is_file():
+                    t = f.read_text(errors="replace")
+                    if len(t) > 20_000:
+                        t = t[:14_000] + "\n…[dipotong]…\n" + t[-4_000:]
+                    rel = "/work/" + str(f.relative_to(base))
+                    return f"\n\n[Konteks proyek — {rel} (otomatis; ikuti aturannya)]\n{t.strip()}"
+    except Exception:
+        pass
+    return ""
+
+
+def _is_code_path(p) -> bool:
+    return Path(str(p or "")).suffix.lower() in CODE_EXT
+
+
+def _track_verify(run, name, args, out, is_err):
+    """Verifikasi pintar: catat perubahan kode & apakah sudah dibuktikan (build/tes/buka halaman) sesudahnya."""
+    if name in ("write_files", "edit_file", "android_scaffold"):
+        fl = args.get("files") or []
+        paths = [args.get("path")] + [f.get("path") for f in ([fl] if isinstance(fl, dict) else fl) if isinstance(f, dict)]
+        if name == "android_scaffold" or any(_is_code_path(x) for x in paths):
+            run["_code_changed"] = True
+            run["_verified"] = False
+    elif not is_err and (name in ("build_android", "browse") or (name == "shell" and VERIFY_RX.search(str(args.get("command") or "")))):
+        if run.get("_code_changed"):
+            run["_verified"] = True
+
+
+def _need_approval(run, name, args):
+    level = risk_of(name, args)
+    mm = (run.get("_mcp_map") or {}).get(name)
+    if mm and not mm.get("read_only") and level == "none":
+        level = "write"
+    mode = run.get("approval_mode", "auto")
+    allowed = run.setdefault("allowed_tools", [])
+    if level == "destructive":
+        return mode != "full", level
+    if level == "publish":
+        return mode != "full" and "__publish" not in allowed, level
+    return level == "write" and mode == "ask" and name not in allowed, level
+
+
+def _run_call(run, agent, name, args, depth, it, parent_step):
+    """Satu panggilan tool lengkap: langkah UI, izin bila perlu, eksekusi, pemangkasan. → (keluaran, error?)"""
+    if name in ("delegate_to_agent", "explore"):
+        try:
+            fn_ = delegate if name == "delegate_to_agent" else explore
+            return smart_trim(str(fn_(run, agent, args, depth, parent_step)), 12_000), False
+        except BudgetStop:
+            raise
+        except Exception as e:
+            return f"Error: {e}", True
+    step = new_step(run, "TOOL_CALL", name, input_=json.dumps(args, ensure_ascii=False, indent=1), status="RUNNING",
+                    iteration=it, parent=parent_step)
+    persist_run(run)
+    started = time.time()
+    out, is_err = "", False
+    need, level = _need_approval(run, name, args)
+    if need:
+        summary = (args.get("command") or args.get("action") or args.get("path") or "")
+        ans = wait_user(run, "approval", {"tool": name, "summary": f"{name}: {str(summary)[:300]}".strip(": "),
+                                          "detail": json.dumps(args, ensure_ascii=False, indent=1)[:3000],
+                                          "destructive": level == "destructive"})
+        allowed = run.setdefault("allowed_tools", [])
+        if ans == "allow_tool":
+            allowed.append("__publish" if level == "publish" else name)
+        elif ans == "allow_all":
+            run["approval_mode"] = "full"
+        elif ans != "allow":
+            out, is_err = "Pengguna menolak tindakan ini. Jangan ulangi tanpa izin; cari alternatif.", True
+    if not is_err:
+        try:
+            out = str(exec_tool(run, agent, name, args, depth, step))
+        except BudgetStop:
+            raise
+        except Exception as e:
+            out, is_err = f"Error: {e}", True
+    out = smart_trim(out)
+    step.update(output=out[:4000], status="ERROR" if is_err else "DONE", durationMs=int((time.time() - started) * 1000))
+    _track_verify(run, name, args, out, is_err)
+    return out, is_err
+
+
+def _ensure_snapshot(run, prepared, it, parent_step):
+    if run.get("_snapped"):
+        return
+    for _c, name, args, _bad in prepared:
+        if name in ("write_files", "edit_file", "shell", "android_scaffold", "run_script") and risk_of(name, args) != "none" \
+                and not (name == "shell" and READONLY_SHELL.match(str(args.get("command") or ""))):
+            run["_snapped"] = True
+            th = run.get("_snap_thread")
+            if th is not None:
+                th.join(timeout=60)
+            sid_ = run.get("_snap_id")
+            if sid_:
+                new_step(run, "ROUTING", "📸 Snapshot workspace", output=f"Snapshot {sid_} — bisa dikembalikan dengan "
+                         "\"kembalikan ke sebelum tadi\".", iteration=it, parent=parent_step)
+            elif run.get("_snap_skipped"):
+                new_step(run, "ROUTING", "📸 Snapshot dilewati", output="Workspace >150 MB — snapshot tidak dibuat untuk tugas ini.",
+                         iteration=it, parent=parent_step)
+            return
+
+
+def execute_calls(run, agent, calls, choice, depth, it, parent_step, guard, messages):
+    """Ala Hermes: semua tool dalam satu langkah dijalankan BERSAMAAN, kecuali yang interaktif (ask_user) atau butuh izin;
+    hasil dimasukkan kembali sesuai urutan panggilan."""
+    prepared = []
+    for c in calls:
+        fn = c.get("function", {})
+        name = fn.get("name", "")
+        bad = None
+        try:
+            args = json.loads(fn.get("arguments") or "{}")
+        except ValueError:
+            args = {}
+            if choice.get("finish_reason") == "length":
+                bad = "Argumen terpotong batas output — TIDAK dijalankan. Pecah jadi panggilan lebih kecil (satu file per panggilan)."
+        if not isinstance(args, dict):
+            args = {}
+        prepared.append((c, name, args, bad))
+    _ensure_snapshot(run, prepared, it, parent_step)
+    results = {}
+    for c, name, args, bad in prepared:
+        if bad:
+            results[c.get("id")] = (bad, True)
+    conc = [(c, name, args) for c, name, args, bad in prepared
+            if not bad and name not in ("ask_user", "skill_manage") and not _need_approval(run, name, args)[0]]
+    if len(conc) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def work(item):
+            c, name, args = item
+            try:
+                return c.get("id"), _run_call(run, agent, name, args, depth, it, parent_step)
+            except BaseException as e:  # BudgetStop dll. — dilaporkan sebagai hasil, dicek lagi di langkah berikutnya
+                return c.get("id"), (f"Error: {e}", True)
+        with ThreadPoolExecutor(max_workers=min(8, len(conc))) as ex:
+            for cid, res in ex.map(work, conc):
+                results[cid] = res
+        persist_run(run)
+    for c, name, args, bad in prepared:
+        if c.get("id") not in results:
+            results[c.get("id")] = _run_call(run, agent, name, args, depth, it, parent_step)
+            persist_run(run)
+    for c, name, args, bad in prepared:
+        out, is_err = results[c.get("id")]
+        messages.append({"role": "tool", "tool_call_id": c.get("id", ""), "content": out})
+        if name in ("delegate_to_agent", "explore"):
+            continue
+        reason = guard.record(name, args, out, is_err)
+        if reason:
+            new_step(run, "ROUTING", "🌀 Pengaman putaran", output=reason, iteration=it, parent=parent_step)
+            messages.append({"role": "user", "content": guard.nudge(reason)})
+            new_step(run, "ROUTING", "⚠️ Agent tersendat — diminta ganti pendekatan", output=reason, status="ERROR",
+                     iteration=it, parent=parent_step)
+    persist_run(run)
+
+
+def _timeline_step(run, parent_step):
+    tl = run.get("timeline") or []
+    if len(tl) < 2:
+        return
+    tot = sum(t["sec"] for t in tl)
+    toks = sum(t["pt"] + t["ct"] for t in tl)
+    rows = "\n".join(f"| {t['it']} | {t['model'][:28]} | {t['llm']:.1f} | {t['tools']:.1f} | {t['pt']:,} | {t['ct']:,} | {', '.join(t['names'])[:60]} |"
+                     for t in tl[-60:])
+    slow = max(tl, key=lambda t: t["sec"])
+    new_step(run, "ROUTING", f"⏱ {len(tl)} langkah · {tot:.0f} dtk · {toks:,} token".replace(",", "."), output=(
+        f"Langkah terlama: #{slow['it']} ({slow['sec']:.1f} dtk)\n\n| # | Model | Model (dtk) | Tool (dtk) | Token masuk | Token keluar | Tool |\n"
+        "|---|---|---|---|---|---|---|\n" + rows), parent=parent_step)
+
+
 def agent_loop(run, agent, messages_tail, depth, parent_step):
-    # Instruksi sistem dibuat STABIL supaya cache prompt penyedia kena; konteks workspace (berubah tiap pesan)
-    # ditempel di pesan pengguna terakhir. Jalur cepat (pertanyaan ringan): tanpa tool & konteks.
+    # Lapisan instruksi ala Hermes: (1) identitas & aturan agent — stabil, (2) konteks proyek (AGENTS.md/9DROID.md),
+    # (3) skill & ingatan dari aplikasi. Konteks workspace yang berubah tiap pesan ditempel di pesan pengguna terakhir.
     fast = depth == 0 and run.get("fast")
     system = agent["system"] if fast or agent.get("_lean") else agent["system"] + VPS_CHAT_NOTE
     scope = f"{depth}:{agent.get('name', '')}"
     messages_tail = list(messages_tail)
+    if not fast and depth == 0:
+        system += project_context(run)
     if not fast and messages_tail and messages_tail[-1].get("role") == "user" and isinstance(messages_tail[-1].get("content"), str) \
             and "[Konteks workspace" not in messages_tail[-1]["content"]:
         ctx = workspace_context(run)
@@ -5442,11 +5874,14 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
         last_user = next((m.get("content") for m in reversed(messages_tail) if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
         preload_tools(run, f"{depth}:{agent.get('name', '')}", last_user.split("[Konteks workspace")[0])
     tools = [] if fast else tools_for(agent, depth, run)
-    max_iter = int(agent.get("max_iterations") or 20) * (1 + int(run.get("auto_rounds") or 0))
+    if depth == 0 and run.get("unlimited"):
+        max_iter = HARD_CAP  # tanpa batas langkah; pengaman: LoopGuard, batas biaya, tombol Stop
+    else:
+        max_iter = int(agent.get("max_iterations") or 20) * (1 + int(run.get("auto_rounds") or 0))
     final = ""
     carry = ""
     continuations = 0
-    last_summary = -99
+    last_pt = 0
     guard = LoopGuard()
     for it in range(1, max_iter + 1):
         run.setdefault("_iter", {})[scope] = it
@@ -5464,22 +5899,12 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
         img_msgs = [m for m in messages if isinstance(m.get("content"), list)]
         for m in img_msgs[:-1]:
             m["content"] = "[Screenshot lama dihapus dari konteks]"
-        if msgs_size(messages) > 40_000:
-            for m in messages[1:-6]:
-                c = m.get("content") if m.get("role") == "tool" else None
-                if isinstance(c, str) and len(c) > 3000 and "[hasil lama dipangkas" not in c:
-                    run.setdefault("_pruned_at", {})[scope] = it
-                    errs = [l for l in c.splitlines() if re.search(r"(?i)error|gagal|exception|failed|traceback|warning:", l)][:15]
-                    m["content"] = (c[:1200] + "\n…[hasil lama dipangkas — baca/jalankan ulang bila perlu detailnya]\n"
-                                    + ("Baris penting:\n" + "\n".join(errs) + "\n" if errs else "") + c[-600:])
-            # Ringkas paling sering tiap 6 langkah agar tidak berulang terus.
-            # Pemadatan ala Claude: konteks dijaga ramping supaya tiap langkah tetap cepat.
-            if msgs_size(messages) > 150_000 and it - last_summary >= 6:
-                last_summary = it
-                summarize_middle(run, messages, agent)
-                run.setdefault("_pruned_at", {})[scope] = it
+        if not fast:
+            compact_context(run, messages, agent, scope, it, last_pt)
         if it == max_iter:
-            messages.append({"role": "user", "content": "[Sistem] Ini langkah terakhir. Berikan jawaban akhir sekarang tanpa memanggil tool."})
+            messages.append({"role": "user", "content": (
+                "[Sistem] Ini langkah terakhir yang diizinkan. Jangan memanggil tool. Tulis ringkasan: apa yang sudah selesai, "
+                "apa yang belum, dan langkah berikutnya.")})
         stream_cb = None
         if depth == 0:
             def stream_cb(partial, think=None, tool=None, _carry=carry):
@@ -5500,6 +5925,7 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
         if depth == 0:
             run.pop("_think_t0", None)
             run.pop("_think_t1", None)
+        t_llm = time.time()
         try:
             data = engine_call(run, messages, tools if it < max_iter else [], float(agent.get("temperature") or 0.5), stream_cb,
                                endpoints=agent.get("_endpoints"), deep=False if agent.get("_no_think") else None)
@@ -5507,12 +5933,20 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
             if depth == 0 and run.get("_live"):
                 run["_live"] = {}
                 live_push(run)
+        t_llm = time.time() - t_llm
+        usage = data.get("usage") or {}
+        last_pt = int(usage.get("prompt_tokens") or 0)
         choice = data["choices"][0]
         msg = choice.get("message") or {}
         content = msg.get("content") or ""
         if isinstance(content, list):
             content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
         calls = msg.get("tool_calls") or []
+        tl_entry = {"it": it, "model": str(data.get("model") or run.get("model") or ""), "llm": t_llm, "tools": 0.0, "sec": t_llm,
+                    "pt": last_pt, "ct": int(usage.get("completion_tokens") or 0),
+                    "names": [c.get("function", {}).get("name", "") for c in calls]}
+        if depth == 0:
+            run.setdefault("timeline", []).append(tl_entry)
         reasoning = msg.get("reasoning_content") or msg.get("reasoning") or ""
         if reasoning and depth == 0:
             rs = new_step(run, "REASONING", f"Reasoning model (iterasi {it})", output=str(reasoning)[:4000], iteration=it, parent=parent_step)
@@ -5529,12 +5963,13 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                     run["text"] = carry
                     persist_run(run)
                 continue
-            if (depth == 0 and run.get("_wrote") and run.get("verify", True) and not run.get("_verify_nudged")
-                    and not run.get("fast") and it < max_iter - 1):
+            vmode = run.get("verify", "smart")
+            need_verify = (vmode == "full" and run.get("_wrote")) or (vmode == "smart" and run.get("_code_changed") and not run.get("_verified"))
+            if (depth == 0 and need_verify and not run.get("_verify_nudged") and not run.get("fast") and it < max_iter - 1):
                 run["_verify_nudged"] = True
                 messages.append({"role": "assistant", "content": content or "(selesai)"})
                 messages.append({"role": "user", "content": VERIFY_NUDGE})
-                new_step(run, "ROUTING", "🔎 Verifikasi sebelum lapor", output="Agent diminta membuktikan hasilnya (build/tes/buka halaman) sebelum melapor.",
+                new_step(run, "ROUTING", "🔎 Verifikasi sebelum lapor", output="Kode diubah tapi belum dibuktikan — agent diminta cek cepat (compile/tes/buka halaman).",
                          iteration=it, parent=parent_step)
                 carry = ""
                 run["text"] = ""
@@ -5551,127 +5986,10 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
         if depth == 0:
             run["text"] = carry  # teks tadi menjadi langkah "Pemikiran"
         messages.append({"role": "assistant", "content": content, "tool_calls": calls})
-        # Delegasi & tool baca-saja paralel; tool lain berurutan.
-        results = {}
-        safe = [c for c in calls if c.get("function", {}).get("name") in PARALLEL_SAFE and not (run.get("_mcp_map") or {}).get(c["function"]["name"])]
-        if len(safe) > 1 and len(safe) == len([c for c in calls if c.get("function", {}).get("name") not in ("delegate_to_agent", "explore")]):
-            pre = {}
-
-            def read_work(c):
-                try:
-                    a = json.loads(c["function"].get("arguments") or "{}")
-                except ValueError:
-                    a = {}
-                st = new_step(run, "TOOL_CALL", c["function"]["name"], input_=json.dumps(a, ensure_ascii=False, indent=1),
-                              status="RUNNING", iteration=it, parent=parent_step)
-                t0 = time.time()
-                try:
-                    o, err = str(exec_tool(run, agent, c["function"]["name"], a, depth, st)), False
-                except Exception as e:
-                    o, err = f"Error: {e}", True
-                st.update(output=o[:4000], status="ERROR" if err else "DONE", durationMs=int((time.time() - t0) * 1000))
-                pre[c["id"]] = (o, err, a)
-            ths = [threading.Thread(target=read_work, args=(c,), daemon=True) for c in safe]
-            for th in ths:
-                th.start()
-            persist_run(run)
-            for th in ths:
-                th.join()
-            for c in safe:
-                o, err, a = pre[c["id"]]
-                messages.append({"role": "tool", "tool_call_id": c["id"], "content": smart_trim(o)})
-                reason = guard.record(c["function"]["name"], a, o, err)
-                if reason:
-                    new_step(run, "ROUTING", "🌀 Pengaman putaran", output=reason, iteration=it, parent=parent_step)
-                    messages.append({"role": "user", "content": guard.nudge(reason)})
-                    new_step(run, "ROUTING", "⚠️ Agent tersendat — diminta ganti pendekatan", output=reason, status="ERROR",
-                             iteration=it, parent=parent_step)
-                results[c["id"]] = None
-        dels = [c for c in calls if c.get("function", {}).get("name") in ("delegate_to_agent", "explore")]
-        if len(dels) > 1:
-            threads = []
-            for c in dels:
-                def work(c=c):
-                    try:
-                        fn_ = delegate if c["function"]["name"] == "delegate_to_agent" else explore
-                        results[c["id"]] = fn_(run, agent, json.loads(c["function"].get("arguments") or "{}"), depth, parent_step)
-                    except BaseException as e:  # termasuk BudgetStop
-                        results[c["id"]] = f"Error: {e}"
-                th = threading.Thread(target=work, daemon=True)
-                th.start()
-                threads.append(th)
-            persist_run(run)
-            for th in threads:
-                th.join()
-        for c in calls:
-            fn = c.get("function", {})
-            name = fn.get("name", "")
-            if c.get("id") in results:
-                if results[c["id"]] is not None:
-                    messages.append({"role": "tool", "tool_call_id": c.get("id", ""), "content": smart_trim(str(results[c["id"]]))})
-                continue
-            try:
-                args = json.loads(fn.get("arguments") or "{}")
-            except ValueError:
-                args = {}
-                if choice.get("finish_reason") == "length":
-                    messages.append({"role": "tool", "tool_call_id": c.get("id", ""),
-                                     "content": "Argumen terpotong batas output — TIDAK dijalankan. Pecah jadi panggilan lebih kecil (satu file per panggilan)."})
-                    continue
-            # Snapshot workspace (dibuat di latar sejak awal run) dipastikan selesai sebelum perubahan pertama.
-            if name in ("write_files", "edit_file", "shell", "android_scaffold") and risk_of(name, args) != "none" and not run.get("_snapped") \
-                    and not (name == "shell" and READONLY_SHELL.match(str(args.get("command") or ""))):
-                run["_snapped"] = True
-                th = run.get("_snap_thread")
-                if th is not None:
-                    th.join(timeout=60)
-                sid_ = run.get("_snap_id")
-                if sid_:
-                    new_step(run, "ROUTING", "📸 Snapshot workspace", output=f"Snapshot {sid_} — bisa dikembalikan dengan "
-                             "\"kembalikan ke sebelum tadi\".", iteration=it, parent=parent_step)
-                elif run.get("_snap_skipped"):
-                    new_step(run, "ROUTING", "📸 Snapshot dilewati", output="Workspace >150 MB — snapshot tidak dibuat untuk tugas ini.",
-                             iteration=it, parent=parent_step)
-            step = new_step(run, "TOOL_CALL", name, input_=json.dumps(args, ensure_ascii=False, indent=1), status="RUNNING",
-                            iteration=it, parent=parent_step) if name not in ("delegate_to_agent", "explore") else None
-            if step is not None:
-                persist_run(run)
-            started = time.time()
-            out, is_err = "", False
-            level = risk_of(name, args)
-            mm = (run.get("_mcp_map") or {}).get(name)
-            if mm and not mm.get("read_only"):
-                level = "write"
-            mode = run.get("approval_mode", "auto")
-            allowed = run.setdefault("allowed_tools", [])
-            need = (level == "destructive" and mode != "full") or (level == "write" and mode == "ask" and name not in allowed)
-            if need:
-                summary = (args.get("command") or args.get("action") or "")[:300]
-                ans = wait_user(run, "approval", {"tool": name, "summary": f"{name}: {summary}".strip(": "),
-                                                  "detail": json.dumps(args, ensure_ascii=False, indent=1)[:3000],
-                                                  "destructive": level == "destructive"})
-                if ans == "allow_tool":
-                    allowed.append(name)
-                elif ans == "allow_all":
-                    run["approval_mode"] = "full"
-                elif ans != "allow":
-                    out, is_err = "Pengguna menolak tindakan ini. Jangan ulangi tanpa izin; cari alternatif.", True
-            if not is_err:
-                try:
-                    out = str(exec_tool(run, agent, name, args, depth, step))
-                except Exception as e:
-                    out, is_err = f"Error: {e}", True
-            out = smart_trim(out)
-            if step is not None:
-                step.update(output=out[:4000], status="ERROR" if is_err else "DONE", durationMs=int((time.time() - started) * 1000))
-            messages.append({"role": "tool", "tool_call_id": c.get("id", ""), "content": out})
-            reason = guard.record(name, args, out, is_err)
-            if reason:
-                new_step(run, "ROUTING", "🌀 Pengaman putaran", output=reason, iteration=it, parent=parent_step)
-                messages.append({"role": "user", "content": guard.nudge(reason)})
-                new_step(run, "ROUTING", "⚠️ Agent tersendat — diminta ganti pendekatan", output=reason, status="ERROR",
-                         iteration=it, parent=parent_step)
-            persist_run(run)
+        t_tools = time.time()
+        execute_calls(run, agent, calls, choice, depth, it, parent_step, guard, messages)
+        tl_entry["tools"] = time.time() - t_tools
+        tl_entry["sec"] = tl_entry["llm"] + tl_entry["tools"]
         if depth == 0:
             save_checkpoint(run, messages)
         vision = run.pop("_vision", [])
@@ -5680,6 +5998,8 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
                              [{"type": "image_url", "image_url": {"url": f"data:{im['mime']};base64,{im['data']}"}} for im in vision[:2]]})
     else:
         final = carry + "\n\n_Batas langkah tercapai._"
+    if depth == 0:
+        _timeline_step(run, parent_step)
     return final
 
 
@@ -5841,7 +6161,10 @@ def start_chat_run(data: dict) -> dict:
         "workspace": ws_name(data.get("workspace") or "chat"), "approval_mode": data.get("approval_mode") or "auto",
         "auto_rounds": int(data.get("auto_rounds") or 0), "deep_think": bool(data.get("deep_think")),
         "fast": bool(data.get("fast")), "prefer_fast": bool(data.get("prefer_fast")),
-        "verify": data.get("verify", True) is not False,
+        "verify": ("off" if data.get("verify", True) is False else "full" if data.get("verify", True) is True
+                   else str(data.get("verify"))),
+        "unlimited": bool(data.get("unlimited")), "context_window": int(data.get("context_window") or 0),
+        "skill_ops": [], "timeline": [],
         "image_prefer": str(data.get("image_prefer") or "auto"),
         "_el_key": str(data.get("elevenlabs_key") or "") or None, "el_voice": data.get("elevenlabs_voice"),
         "budget_usd": float(data.get("budget_usd") or 0), "cost_usd": 0.0,

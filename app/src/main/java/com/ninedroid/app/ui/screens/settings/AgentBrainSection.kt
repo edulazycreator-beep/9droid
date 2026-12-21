@@ -81,6 +81,15 @@ fun AgentBrainRows(part: String = "all") {
         horizontalPadding = 18.dp
     )
     Divider(inset = 18.dp)
+    com.ninedroid.app.ui.components.SwitchRow(
+        "Tanpa batas langkah (ala Hermes)",
+        "Agent bekerja sampai tugas selesai. Pengaman: deteksi agent berputar, batas biaya, dan tombol Stop. Mode Hati-hati tetap memakai batas iterasi.",
+        settings.unlimitedSteps,
+        { v -> container.settingsRepository.update { it.copy(unlimitedSteps = v) } },
+        horizontalPadding = 18.dp
+    )
+    if (!settings.unlimitedSteps) {
+    Divider(inset = 18.dp)
     StepperRow(
         "Lanjut otomatis",
         "Saat batas langkah tercapai, agent meneruskan sendiri sebanyak ini sebelum bertanya ke kamu",
@@ -90,6 +99,7 @@ fun AgentBrainRows(part: String = "all") {
         format = { if (it.toInt() == 0) "Mati" else "${it.toInt()}×" },
         horizontalPadding = 18.dp
     )
+    }
     }
     if (part == "all" || part == "model") {
     if (part == "all") Divider(inset = 18.dp)

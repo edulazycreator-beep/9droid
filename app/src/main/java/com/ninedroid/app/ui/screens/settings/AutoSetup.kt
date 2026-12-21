@@ -45,15 +45,15 @@ object AutoSetup {
         return when (priority) {
             "hemat" -> base.copy(
                 budgetPerReplyUsd = 0.25f, autoContinueRounds = 0, maxParallelRuns = 2, toolOutputK = 16,
-                responseStyle = "ringkas", clarifyFirst = false, planFirst = false
+                responseStyle = "ringkas", clarifyFirst = false, planFirst = false, workMode = "direct", unlimitedSteps = true
             )
             "kualitas" -> base.copy(
                 budgetPerReplyUsd = 0f, autoContinueRounds = 2, maxParallelRuns = 4, toolOutputK = 64,
-                responseStyle = "default", clarifyFirst = true, planFirst = true
+                responseStyle = "default", clarifyFirst = true, planFirst = true, workMode = "thorough", approvalMode = "ask"
             )
             else -> base.copy(
                 budgetPerReplyUsd = 1f, autoContinueRounds = 1, maxParallelRuns = 3, toolOutputK = 32,
-                responseStyle = "default", clarifyFirst = false, planFirst = false
+                responseStyle = "default", clarifyFirst = false, planFirst = false, workMode = "direct", unlimitedSteps = true
             )
         }
     }

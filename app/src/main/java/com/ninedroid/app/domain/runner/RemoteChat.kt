@@ -88,14 +88,14 @@ class RemoteChat(
             "legacy_workspace" to Workspaces.legacy(session.id),
             "agent" to mapOf(
                 "name" to agent.name, "emoji" to agent.emoji,
-                "system" to orchestrator.remoteSystemPrompt(agent, session.summary, session.id, deepThink, input) +
-                    com.ninedroid.app.data.repository.ClaudeSkills.autoSkillBlock(input, skills),
+                // Skill tidak lagi ditempel penuh: hanya daftar di instruksi, isi dimuat agent lewat load_skill (ala Hermes).
+                "system" to orchestrator.remoteSystemPrompt(agent, session.summary, session.id, deepThink, input),
                 "max_iterations" to agent.maxIterations.coerceIn(1, s.maxAgentIterations.coerceIn(1, 50)),
                 "temperature" to agent.temperature
             ),
             "agents" to visible.map {
                 mapOf(
-                    "name" to it.name, "emoji" to it.emoji, "system" to it.systemPrompt + skills.playbookBlock(it.name),
+                    "name" to it.name, "emoji" to it.emoji, "system" to it.systemPrompt + skills.playbookPointer(it.name),
                     "role" to it.systemPrompt.substringBefore('\n').take(140),
                     "max_iterations" to it.maxIterations, "temperature" to it.temperature
                 )
@@ -119,7 +119,10 @@ class RemoteChat(
                 input, false, history.lastOrNull { it.role == MessageRole.ASSISTANT && !it.isError }?.content
             )),
             "prefer_fast" to s.preferFast,
-            "verify" to (s.workMode != "fast"),
+            // Verifikasi: Langsung = pintar (hanya bila kode diubah & belum dibuktikan), Hati-hati = penuh, Cepat = mati.
+            "verify" to when (s.workMode) { "fast" -> "off"; "thorough" -> "full"; else -> "smart" },
+            "unlimited" to (s.unlimitedSteps && s.workMode != "thorough"),
+            "context_window" to contextWindowFor(eps),
             // Gambar: tanpa model gambar di router → SD lokal gratis di VPS (otomatis).
             "image_prefer" to if (s.workMode == "fast") "local" else "auto",
             // Tool ElevenLabs di VPS (key hanya disimpan di memori run, tidak ditulis ke disk).
@@ -141,6 +144,13 @@ class RemoteChat(
     }
 
     /** Server MCP milik agent (selain VPS Runner) beserta header login & daftar tool-nya. */
+    /** Jendela konteks terkecil dari model yang mungkin dipakai (0 = tidak diketahui → runner memakai 128 rb token). */
+    private fun contextWindowFor(eps: List<Map<String, Any?>>): Int =
+        eps.mapNotNull { ep ->
+            (ep["model"] as? String)?.takeIf { com.ninedroid.app.domain.pricing.PricingCatalog.isKnown(it) }
+                ?.let { com.ninedroid.app.domain.pricing.PricingCatalog.contextWindow(it) }
+        }.minOrNull() ?: 0
+
     private suspend fun mcpServersFor(agent: AgentProfileEntity): List<Map<String, Any?>> {
         val wanted = agent.toolList().filter { it.startsWith("mcp:") }.map { it.removePrefix("mcp:") }.toSet()
         return tools.getMcpServers().filter { it.enabled && it.id in wanted && it.id != RunnerConnector.SERVER_ID }.map { s ->
@@ -246,6 +256,19 @@ class RemoteChat(
             )
         }
         // Ingatan.
+        // Skill yang dibuat/diperbarui agent (sudah disetujui pengguna di VPS).
+        for (op in run.objs("skill_ops")) {
+            runCatching {
+                val name = op.str("name").orEmpty()
+                when (op.str("action")) {
+                    "create" -> skills.upsert(null, com.ninedroid.app.data.repository.SkillStore.Skill(
+                        name, op.str("description").orEmpty(), op.str("instructions").orEmpty()))
+                    "patch" -> skills.find(name)?.let { cur ->
+                        skills.upsert(cur.name, cur.copy(instructions = cur.instructions.replaceFirst(op.str("old_text").orEmpty(), op.str("new_text").orEmpty())))
+                    }
+                }
+            }
+        }
         for (m in run.objs("memory_ops")) {
             runCatching {
                 when (m.str("action")) {

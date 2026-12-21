@@ -43,6 +43,7 @@ import com.ninedroid.app.domain.agent.tools.MemoryTool
 import com.ninedroid.app.domain.agent.tools.SearchPastChatsTool
 import com.ninedroid.app.domain.agent.tools.CanvasTool
 import com.ninedroid.app.domain.agent.tools.LoadSkillTool
+import com.ninedroid.app.domain.agent.tools.SkillManageTool
 import com.ninedroid.app.data.repository.MemoryStore
 import com.ninedroid.app.data.repository.SkillStore
 import com.ninedroid.app.data.repository.CanvasStore
@@ -226,6 +227,7 @@ class AppContainer(context: Context) {
                 SearchPastChatsTool(chatRepository),
                 CanvasTool(canvasStore),
                 LoadSkillTool(skillStore),
+                SkillManageTool(skillStore),
                 LocalNotesTool(notesRepository),
                 GitHubPagesTool(okHttpClient, toolsRepository, projectsRepository),
                 DelegateAgentTool(agentRepository, { agentOrchestrator }),

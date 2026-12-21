@@ -2150,18 +2150,23 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                         // Tiga mode kerja (preset) menggantikan banyak saklar terpisah.
                         fun setMode(m: String) {
                             modeRepo.update {
+                                // Langsung & Cepat: izin hanya untuk tindakan berisiko (hapus, push/terbit). Hati-hati: tanya tiap perubahan.
+                                val risky = if (it.approvalMode == "full") "full" else "auto"
                                 when (m) {
-                                    "fast" -> it.copy(workMode = m, fastPath = true, preferFast = true, planFirst = false, clarifyFirst = false)
-                                    "thorough" -> it.copy(workMode = m, fastPath = false, preferFast = false, planFirst = true, clarifyFirst = true)
-                                    else -> it.copy(workMode = "auto", fastPath = true, preferFast = false, planFirst = true, clarifyFirst = true)
+                                    "fast" -> it.copy(workMode = m, fastPath = true, preferFast = true, planFirst = false, clarifyFirst = false,
+                                        approvalMode = risky)
+                                    "thorough" -> it.copy(workMode = m, fastPath = false, preferFast = false, planFirst = true, clarifyFirst = true,
+                                        approvalMode = "ask")
+                                    else -> it.copy(workMode = "direct", fastPath = true, preferFast = false, planFirst = false, clarifyFirst = false,
+                                        approvalMode = risky)
                                 }
                             }
                             if (state.deepThink != (m == "thorough")) actions.onToggleThink()
                             modeMenu = false
                         }
-                        toggle("Otomatis", ms.workMode == "auto", "Menyesuaikan tugas — disarankan") { setMode("auto") }
-                        toggle("Cepat", ms.workMode == "fast", "Jawaban singkat, model tercepat, tanpa banyak tanya") { setMode("fast") }
-                        toggle("Teliti", ms.workMode == "thorough", "Berpikir dalam, rencana & verifikasi") { setMode("thorough") }
+                        toggle("Langsung", ms.workMode == "direct" || ms.workMode == "auto", "Ala Hermes: langsung kerja, cek kode bila perlu — disarankan") { setMode("direct") }
+                        toggle("Cepat", ms.workMode == "fast", "Model tercepat, tanpa verifikasi") { setMode("fast") }
+                        toggle("Hati-hati", ms.workMode == "thorough", "Tanya dulu, rencana, verifikasi penuh, izin tiap perubahan") { setMode("thorough") }
                         state.routerGroupName?.let {
                             Text("Grup model: $it", style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -2192,7 +2197,7 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
                             com.ninedroid.app.domain.runner.RunnerApi.Health.DOWN -> "VPS putus — dikerjakan di HP"
                             com.ninedroid.app.domain.runner.RunnerApi.Health.OK -> "VPS"
                             else -> "VPS"
-                        }) + when (ms.workMode) { "fast" -> " · Cepat"; "thorough" -> " · Teliti"; else -> "" },
+                        }) + when (ms.workMode) { "fast" -> " · Cepat"; "thorough" -> " · Hati-hati"; else -> "" },
                         style = MaterialTheme.typography.labelSmall,
                         color = NineColors.FaintText
                     )
