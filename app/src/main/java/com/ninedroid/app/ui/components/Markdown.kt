@@ -22,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -666,12 +667,13 @@ fun CodeBlock(lang: String, code: String, modifier: Modifier = Modifier) {
                 tint = if (copied) NineColors.PrimaryText else NineColors.TertiaryText
             )
         }
+        // Perintah satu baris (mis. curl … | sudo bash) dilipat agar terbaca utuh di layar sempit; kode multi-baris tetap digeser.
+        val wrap = '\n' !in shownCode.trimEnd() && shownCode.length <= 400
         Box(
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
+            modifier = (if (wrap) Modifier else Modifier.horizontalScroll(rememberScrollState()))
                 .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 2.dp)
         ) {
-            Text(highlighted, style = CodeStyle, softWrap = false)
+            Text(highlighted, style = CodeStyle, softWrap = wrap)
         }
         if (hiddenLines > 0) Box(Modifier.padding(start = 8.dp, bottom = 8.dp)) {
             LongTextMore("${"%,d".format(hiddenLines).replace(',', '.')} baris lagi · lihat semua") { showAll = true }
@@ -719,9 +721,9 @@ fun LongTextDialog(text: String, onDismiss: () -> Unit) {
     val chunks = remember(text) { text.lines().chunked(60).map { it.joinToString("\n") } }
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        Column(Modifier.fillMaxSize().background(NineColors.PageGround).padding(top = 12.dp)) {
+        Column(Modifier.fillMaxSize().background(NineColors.PageGround).systemBarsPadding().padding(top = 12.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${text.length} karakter · ${text.count { it == '\n' } + 1} baris",
                     style = MaterialTheme.typography.labelMedium, color = NineColors.TertiaryText, modifier = Modifier.weight(1f))

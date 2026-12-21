@@ -4,6 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -162,13 +167,15 @@ fun Sheet(
 ) {
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
+        // decorFitsSystemWindows=false: jendela dialog digambar penuh & inset sistem dikirim dengan benar di semua HP
+        // (di sebagian HP, mis. HyperOS/MIUI, tombol bawah sebelumnya tertutup bilah navigasi).
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(NineColors.PageGround)
-                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                 .imePadding()
         ) {
             Row(
@@ -193,6 +200,7 @@ fun Sheet(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .then(if (footer == null) Modifier.navigationBarsPadding() else Modifier)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = NineSpacing.ScreenH, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp),

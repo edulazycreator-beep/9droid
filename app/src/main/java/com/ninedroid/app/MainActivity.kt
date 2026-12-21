@@ -17,6 +17,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import com.ninedroid.app.di.LocalAppContainer
@@ -56,6 +59,13 @@ class MainActivity : ComponentActivity() {
                             .background(NineColors.PageGround)
                     ) {
                         NineDroidNavHost()
+                        // Latar di belakang bilah status: isi yang digulir tidak lagi menimpa jam & ikon status (di semua HP).
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .windowInsetsTopHeight(androidx.compose.foundation.layout.WindowInsets.statusBars)
+                                .background(NineColors.PageGround)
+                        )
                         com.ninedroid.app.ui.mascot.MascotIntro()
                         com.ninedroid.app.ui.components.CrashReportDialog()
                     }
