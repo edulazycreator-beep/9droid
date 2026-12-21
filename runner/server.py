@@ -32,7 +32,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.21.0"
+VERSION = "1.22.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -3934,10 +3934,7 @@ def run_agent_task(t, endpoints=None, system=None):
             for c in calls:
                 fn = c.get("function", {})
                 name = fn.get("name", "")
-                try:
-                    args = json.loads(fn.get("arguments") or "{}")
-                except ValueError:
-                    args = {}
+                args = parse_tool_args(fn.get("arguments"))[0] or {}
                 if "workspace" not in args and name not in ("web_search", "web_fetch", "job_status", "database"):
                     args["workspace"] = t["workspace"]
                 handler = HANDLERS.get(name) or {"web_search": lambda a: _web_cached("s", a, tool_web_search), "web_fetch": lambda a: _web_cached("f", a, tool_web_fetch)}.get(name)
@@ -5176,6 +5173,7 @@ def exec_tool(run, agent, name, args, depth, parent_step):
         if out.startswith("✓"):
             run["_wrote"] = True
             record_session_files(run, [str(args.get("path", ""))])
+            out += syntax_check(ws_path(run["workspace"]), [str(args.get("path", ""))])
             index_soon(run["workspace"])
         return out
     if name == "read_file":
@@ -5216,8 +5214,12 @@ def exec_tool(run, agent, name, args, depth, parent_step):
                     except ValueError:
                         pass
         out = HANDLERS[name](args)
-        if name == "write_files" and isinstance(out, str) and pre_new:
-            out += duplicate_hint(ws_path(run["workspace"]), sorted(pre_new))
+        if name == "write_files" and isinstance(out, str):
+            if pre_new:
+                out += duplicate_hint(ws_path(run["workspace"]), sorted(pre_new))
+            fl1 = args.get("files") or []
+            out += syntax_check(ws_path(run["workspace"]), [str(f1.get("path", "")) for f1 in ([fl1] if isinstance(fl1, dict) else fl1)
+                                                           if isinstance(f1, dict) and not f1.get("base64")])
         if name == "shell" and isinstance(out, str) and not READONLY_SHELL.match(str(args.get("command") or "")):
             # File yang dibuat lewat shell (cat > x, python, unzip, …) ikut dicatat — tidak hilang setelah konteks dipadatkan.
             try:
@@ -5601,6 +5603,122 @@ def _closest_hint(text: str, old: str) -> str:
     return ""
 
 
+def parse_tool_args(raw):
+    """Argumen tool dari model → dict. JSON rusak yang umum diperbaiki dulu (pagar ```, koma berlebih, True/None ala Python,
+    kutip tunggal, kurung kurang). Mengembalikan (dict, catatan perbaikan) atau (None, "") bila tetap tidak bisa dibaca."""
+    if isinstance(raw, dict):
+        return raw, ""
+    txt = str(raw or "").strip() or "{}"
+    try:
+        v = json.loads(txt)
+        return (v, "") if isinstance(v, dict) else (None, "")
+    except ValueError:
+        pass
+    fixes, t = [], txt
+    m = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", t, re.S)
+    if m:
+        t, _ = m.group(1), fixes.append("pagar kode dibuang")
+    if not t.startswith("{") and "{" in t:
+        t, _ = t[t.index("{"):], fixes.append("teks sebelum { dibuang")
+    t2 = re.sub(r",\s*([}\]])", r"\1", t)
+    if t2 != t:
+        t, _ = t2, fixes.append("koma berlebih")
+    attempts = [t]
+    py = re.sub(r"\bTrue\b", "true", re.sub(r"\bFalse\b", "false", re.sub(r"\bNone\b", "null", t)))
+    if py != t:
+        attempts.append(py)
+    if "'" in t and '"' not in t:
+        attempts.append(py.replace("'", '"'))
+    for a in list(attempts):
+        depth_c, depth_s, in_str, esc = 0, 0, False, False
+        for ch in a:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = not in_str
+            elif not in_str:
+                depth_c += (ch == "{") - (ch == "}")
+                depth_s += (ch == "[") - (ch == "]")
+        if (depth_c > 0 or depth_s > 0) and not in_str:
+            attempts.append(a + "]" * max(depth_s, 0) + "}" * max(depth_c, 0))
+    for n, a in enumerate(attempts):
+        try:
+            v = json.loads(a, strict=False)
+        except ValueError:
+            continue
+        if isinstance(v, dict):
+            if n > 0:
+                fixes.append("format ala Python/kutip/kurung")
+            return v, ", ".join(fixes) or "karakter kontrol di string"
+    return None, ""
+
+
+SYNTAX_EXT = {".py", ".json", ".sh", ".bash", ".xml", ".yaml", ".yml", ".js", ".mjs", ".cjs", ".toml", ".svg"}
+
+
+def syntax_check(base: Path, rels) -> str:
+    """Cek sintaks cepat setelah file disimpan (tanpa menjalankan kodenya) — error langsung kelihatan, bukan saat build."""
+    errs = []
+    for rel in list(dict.fromkeys(_norm_rel(str(r_)) for r_ in rels if r_))[:12]:
+        try:
+            p_ = safe_join(base, _norm_rel(str(rel)))
+            ext = p_.suffix.lower()
+            if ext not in SYNTAX_EXT or not p_.is_file() or p_.stat().st_size > 2_000_000:
+                continue
+            src = p_.read_text(errors="replace")
+            name = "/work/" + _norm_rel(str(rel))
+            if ext == ".py":
+                try:
+                    compile(src, name, "exec", dont_inherit=True)
+                except SyntaxError as e:
+                    errs.append(f"{name} baris {e.lineno}: {e.msg}")
+            elif ext == ".json":
+                try:
+                    json.loads(src)
+                except ValueError as e:
+                    errs.append(f"{name}: {e}")
+            elif ext in (".xml", ".svg"):
+                import xml.etree.ElementTree as ET
+                try:
+                    ET.fromstring(src)
+                except ET.ParseError as e:
+                    errs.append(f"{name}: {e}")
+            elif ext in (".yaml", ".yml"):
+                try:
+                    import yaml  # type: ignore
+                    yaml.safe_load(src)
+                except ImportError:
+                    pass
+                except Exception as e:
+                    errs.append(f"{name}: {str(e).splitlines()[0][:200]}")
+            elif ext == ".toml":
+                try:
+                    import tomllib  # type: ignore
+                    tomllib.loads(src)
+                except ImportError:
+                    pass
+                except Exception as e:
+                    errs.append(f"{name}: {e}")
+            elif ext in (".sh", ".bash"):
+                r = subprocess.run(["bash", "-n", str(p_)], capture_output=True, text=True, timeout=10)
+                if r.returncode:
+                    errs.append(f"{name}: " + (r.stderr.strip().splitlines() or ["error"])[-1].replace(str(p_), name)[:200])
+            elif ext in (".js", ".mjs", ".cjs") and shutil.which("node"):
+                r = subprocess.run(["node", "--check", str(p_)], capture_output=True, text=True, timeout=15)
+                if r.returncode:
+                    lines = [l for l in r.stderr.splitlines() if l.strip()]
+                    where = next((l for l in lines if str(p_) in l), "").replace(str(p_), name)
+                    msg = next((l for l in lines if "Error" in l), lines[-1] if lines else "error")
+                    errs.append(f"{where or name}: {msg[:200]}")
+        except Exception:
+            continue
+    if not errs:
+        return ""
+    return "\n⚠️ Cek sintaks GAGAL — perbaiki sekarang sebelum lanjut:\n" + "\n".join("- " + e for e in errs)
+
+
 def tool_edit_file(a, run=None, scope=None):
     ws = ws_name(a.get("workspace", "default"))
     base = ws_path(ws)
@@ -5632,6 +5750,7 @@ def tool_edit_file(a, run=None, scope=None):
         return "Error: file bukan UTF-8 — pakai write_files atau shell."
     crlf = "\r\n" in text
     work = text.replace("\r\n", "\n") if crlf else text
+    fuzzy_notes = []
     for i, e in enumerate(edits, 1):
         old = str(e.get("old_text") or "")
         new = "" if e.get("new_text") is None else str(e.get("new_text"))
@@ -5642,6 +5761,12 @@ def tool_edit_file(a, run=None, scope=None):
         if old == new:
             return f"Error: edit #{i}: old_text dan new_text sama."
         n = work.count(old)
+        if n == 0 and not e.get("replace_all"):
+            loose = _loose_edit(work, old, new)
+            if loose is not None:
+                work, how = loose
+                fuzzy_notes.append(f"edit #{i} cocok setelah {how}")
+                continue
         if n == 0:
             return (f"Error: edit #{i}: old_text tidak ditemukan persis di /work/{rel}. {_closest_hint(work, old)} "
                     "Tidak ada perubahan yang ditulis. Baca ulang bagian itu (read_file offset/limit) lalu salin persis.").replace("  ", " ")
@@ -5659,7 +5784,42 @@ def tool_edit_file(a, run=None, scope=None):
         st = target.stat()
         run.setdefault("_seen", {}).setdefault(scope, {})[str(target)] = {"sig": (st.st_mtime_ns, st.st_size), "it": -1, "args": None}
     shown = "\n".join(l[:200] for l in diff[:60]) + (f"\n… (+{len(diff) - 60} baris diff)" if len(diff) > 60 else "")
-    return f"✓ {len(edits)} edit diterapkan ke /work/{rel} (+{add} −{rem} baris).\n{shown}"
+    note = (" (" + "; ".join(fuzzy_notes) + " — periksa diff)") if fuzzy_notes else ""
+    return f"✓ {len(edits)} edit diterapkan ke /work/{rel} (+{add} −{rem} baris){note}.\n{shown}"
+
+
+def _loose_edit(work: str, old: str, new: str):
+    """old_text tidak cocok persis: coba cocokkan per baris dengan (1) spasi di akhir baris diabaikan, lalu
+    (2) indentasi diabaikan (tab/spasi). Hanya diterapkan bila tepat SATU tempat cocok; indentasi new_text disesuaikan."""
+    olines = old.split("\n")
+    while olines and not olines[-1].strip():
+        olines.pop()
+    while olines and not olines[0].strip():
+        olines.pop(0)
+    if not olines or sum(1 for l in olines if l.strip()) < 1:
+        return None
+    flines = work.split("\n")
+    k = len(olines)
+    for how, norm in (("mengabaikan spasi di akhir baris", lambda l: l.rstrip()),
+                      ("mengabaikan perbedaan indentasi", lambda l: l.strip())):
+        want = [norm(l) for l in olines]
+        hits = [j for j in range(len(flines) - k + 1) if [norm(l) for l in flines[j:j + k]] == want]
+        if len(hits) != 1:
+            continue
+        j = hits[0]
+        nlines = new.split("\n")
+        if old.endswith("\n") and new.endswith("\n"):
+            nlines = nlines[:-1]
+        if old.startswith("\n") and new.startswith("\n"):
+            nlines = nlines[1:]
+        if how.startswith("mengabaikan perbedaan indentasi"):
+            src = next((l for l in olines if l.strip()), "")
+            dst = next((l for l in flines[j:j + k] if l.strip()), "")
+            si, di = src[:len(src) - len(src.lstrip())], dst[:len(dst) - len(dst.lstrip())]
+            nlines = [(di + l[len(si):]) if l.startswith(si) and l.strip() else (di + l.lstrip() if l.strip() else l) for l in nlines]
+        out = flines[:j] + nlines + flines[j + k:]
+        return "\n".join(out), how
+    return None
 
 
 EXPLORE_DEF = {
@@ -6045,12 +6205,16 @@ def execute_calls(run, agent, calls, choice, depth, it, parent_step, guard, mess
         fn = c.get("function", {})
         name = fn.get("name", "")
         bad = None
-        try:
-            args = json.loads(fn.get("arguments") or "{}")
-        except ValueError:
+        args, how = parse_tool_args(fn.get("arguments"))
+        if args is None:
             args = {}
             if choice.get("finish_reason") == "length":
                 bad = "Argumen terpotong batas output — TIDAK dijalankan. Pecah jadi panggilan lebih kecil (satu file per panggilan)."
+            else:
+                bad = ("Argumen tool bukan JSON yang valid — TIDAK dijalankan. Kirim ulang panggilan ini dengan objek JSON yang benar "
+                       "(kutip ganda, tanpa koma berlebih, string multi-baris pakai \\n).")
+        elif how:
+            new_step(run, "ROUTING", "🔧 Argumen tool diperbaiki", output=f"{name}: {how}", iteration=it, parent=parent_step)
         if not isinstance(args, dict):
             args = {}
         prepared.append((c, name, args, bad))

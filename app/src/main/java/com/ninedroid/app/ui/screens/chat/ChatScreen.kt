@@ -1356,6 +1356,11 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
             Regex("\"TOOL_CALL\"").findAll(last.stepsJson).count() >= SKILL_OFFER_MIN_TOOLS &&
             !last.stepsJson.contains("skill_manage") && !last.stepsJson.contains("load_skill")
     } && !streaming.active && !state.incognito
+    // Jawaban berisi pertanyaan dengan pilihan → pilihan itu yang ditampilkan; selain itu saran lanjutan.
+    val quick = remember(last?.id, last?.content) {
+        if (last != null && last.role != MessageRole.USER && !last.isError) textQuestionOptions(last.content) else emptyList()
+    }
+    val chips = (if (skillOffer) listOf(SKILL_OFFER_LABEL) else emptyList()) + quick.ifEmpty { state.followUps }
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = listState,
@@ -1405,11 +1410,11 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
                 }
             }
         }
-        if ((state.followUps.isNotEmpty() || skillOffer) && !streaming.active) {
+        if (chips.isNotEmpty() && !streaming.active && state.question == null) {
             item(key = "follow-ups") {
                 // Saran lanjutan: sekali ketuk langsung terkirim.
                 com.ninedroid.app.ui.components.WrapRow(Modifier.fillMaxWidth()) {
-                    (if (skillOffer) listOf(SKILL_OFFER_LABEL) else emptyList<String>()).plus(state.followUps).forEach { f ->
+                    chips.forEach { f ->
                         Row(
                             Modifier.padding(bottom = 8.dp)
                                 .border(1.dp, NineColors.FaintText.copy(alpha = 0.35f), Radius.Pill)
@@ -2159,13 +2164,7 @@ private fun Composer(value: String, state: ChatUiState, actions: ChatActions) {
     val tokens = state.contextTokens + TokenEstimator.estimate(value)
     Column(Modifier.fillMaxWidth()) {
         state.question?.let { QuestionCard(it, actions.onAnswer) }
-        if (state.question == null && !streaming && value.isEmpty()) {
-            val last = state.messages.lastOrNull()
-            val quick = remember(last?.id, last?.content) {
-                if (last != null && last.role != MessageRole.USER && !last.isError) textQuestionOptions(last.content) else emptyList()
-            }
-            if (quick.isNotEmpty()) QuickReplies(quick) { actions.onSendText(it) }
-        }
+        // Pilihan jawaban dari pertanyaan agent kini tampil di bawah jawaban (bersama saran lanjutan), tidak dobel di sini.
         SlashSuggestions(value, state.skills) { actions.onInputChange(it) }
         AnimatedVisibility(
             visible = state.attachments.isNotEmpty() || state.importingAttachment,

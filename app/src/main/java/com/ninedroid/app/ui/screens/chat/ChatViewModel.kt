@@ -1718,6 +1718,8 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
                     if (!s.followUps || s.guestMode || s.offlineOnly) return@collect
                     if (last.id in followAsked || System.currentTimeMillis() - last.createdAt > 10 * 60_000L) return@collect
                     if (last.content.isBlank() || last.content.contains(PLAN_MARKER)) return@collect
+                    // Jawaban sudah memberi pilihan sendiri → tidak perlu saran tambahan (hemat satu panggilan model).
+                    if (textQuestionOptions(last.content).isNotEmpty()) return@collect
                     followAsked += last.id
                     launch {
                         runCatching {
