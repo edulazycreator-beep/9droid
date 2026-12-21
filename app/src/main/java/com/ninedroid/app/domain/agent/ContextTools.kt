@@ -144,6 +144,38 @@ class ConversationSummarizer(private val router: ApiRouterEngine) {
             .trim('"', '\'', '*', '“', '”', '`', '#', ' ').trimEnd('.').take(60)
     }
 
+    /** Perbarui profil pengguna dari cuplikan pesan-pesan terbarunya (pemodelan pengguna ala Hermes). */
+    suspend fun userProfile(groupId: String?, previous: String, samples: List<String>): String {
+        val out = StringBuilder()
+        router.stream(
+            groupId = groupId,
+            request = LlmRequest(
+                messages = listOf(
+                    LlmMessage.System(
+                        "Kamu menyusun PROFIL PENGGUNA singkat untuk asisten AI pribadinya. Tulis 5–10 poin pendek (\"- …\") tentang: " +
+                            "peran/pekerjaan, proyek yang sedang berjalan, tujuan, keahlian teknis, gaya jawaban yang ia suka, bahasa, " +
+                            "kebiasaan kerja, dan hal yang ia tidak suka. HANYA hal yang tersirat kuat atau dinyatakan di pesan-pesannya; " +
+                            "jangan menebak. Jangan cantumkan data sensitif (kesehatan, keuangan pribadi, password, nomor identitas, " +
+                            "agama, politik, orientasi). Pertahankan poin lama yang masih benar, perbarui yang berubah, buang yang usang. " +
+                            "Maksimal 900 karakter. Balas HANYA daftar poinnya."
+                    ),
+                    LlmMessage.User(
+                        "Profil sebelumnya:\n" + previous.ifBlank { "(belum ada)" } +
+                            "\n\nPesan-pesan terbaru pengguna:\n" + samples.joinToString("\n") { "• " + it } + "\n\nProfil baru:"
+                    )
+                ),
+                temperature = 0.2f,
+                maxTokens = 500
+            ),
+            listener = object : ApiRouterEngine.Listener {
+                override suspend fun onEvent(event: StreamEvent) {
+                    if (event is StreamEvent.TextDelta) out.append(event.text)
+                }
+            }
+        )
+        return out.toString().trim()
+    }
+
     /** 2–3 saran pesan lanjutan yang pendek untuk diketuk pengguna (seperti saran lanjutan di Claude). */
     suspend fun followUps(groupId: String?, question: String, answer: String): List<String> {
         val out = StringBuilder()

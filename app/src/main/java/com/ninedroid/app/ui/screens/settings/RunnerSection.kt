@@ -243,6 +243,7 @@ private fun RunnerSheet(
             }
         }
         if (connected) SyncCard()
+        if (connected) TelegramCard()
         GhostButton("Panduan lengkap", icon = NineIcons.ChevronRight, color = NineColors.TertiaryText, onClick = {
             runCatching { uri.openUri("https://github.com/edulazycreator-beep/9droid/tree/main/runner#readme") }
         })

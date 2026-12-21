@@ -578,7 +578,10 @@ fun ChatScreen(
                     hidden = scrolling || (mascotPos == "hide_typing" && input.isNotEmpty())
                 )
             }
-            Composer(value = input, state = state, actions = actions)
+            // "/model" membuka pengaturan cepat (model, gaya, bahasa) untuk chat ini.
+            Composer(value = input, state = state, actions = actions.copy(onSend = {
+                if (input.trim().equals("/model", ignoreCase = true)) { actions.onInputChange(""); showQuick = true } else actions.onSend()
+            }))
         }
         SoftSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
     }
@@ -1346,6 +1349,13 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
         val idx = visible.indexOfFirst { it.id == target }
         if (idx >= 0) listState.scrollToItem(idx + 1 + (if (state.messages.size > shown) 1 else 0))
     }
+    // Tugas rumit yang berhasil (banyak langkah tool) → tawarkan simpan caranya sebagai skill (ala Hermes).
+    val last = state.messages.lastOrNull()
+    val skillOffer = remember(last?.id, last?.stepsJson?.length) {
+        last != null && last.role == MessageRole.ASSISTANT && !last.isError && System.currentTimeMillis() - last.createdAt < 86_400_000L &&
+            Regex("\"TOOL_CALL\"").findAll(last.stepsJson).count() >= SKILL_OFFER_MIN_TOOLS &&
+            !last.stepsJson.contains("skill_manage") && !last.stepsJson.contains("load_skill")
+    } && !streaming.active && !state.incognito
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = listState,
@@ -1395,20 +1405,20 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
                 }
             }
         }
-        if (state.followUps.isNotEmpty() && !streaming.active) {
+        if ((state.followUps.isNotEmpty() || skillOffer) && !streaming.active) {
             item(key = "follow-ups") {
                 // Saran lanjutan: sekali ketuk langsung terkirim.
                 com.ninedroid.app.ui.components.WrapRow(Modifier.fillMaxWidth()) {
-                    state.followUps.forEach { f ->
+                    (if (skillOffer) listOf(SKILL_OFFER_LABEL) else emptyList<String>()).plus(state.followUps).forEach { f ->
                         Row(
                             Modifier.padding(bottom = 8.dp)
                                 .border(1.dp, NineColors.FaintText.copy(alpha = 0.35f), Radius.Pill)
                                 .clip(Radius.Pill)
-                                .clickable { actions.onSendText(f) }
+                                .clickable { actions.onSendText(if (f == SKILL_OFFER_LABEL) SKILL_OFFER_PROMPT else f) }
                                 .padding(horizontal = 14.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text("↳", style = MaterialTheme.typography.labelLarge, color = NineColors.TertiaryText)
+                            if (f != SKILL_OFFER_LABEL) Text("↳", style = MaterialTheme.typography.labelLarge, color = NineColors.TertiaryText)
                             Text(f, style = MaterialTheme.typography.labelLarge, color = NineColors.SecondaryText)
                         }
                     }
@@ -1452,6 +1462,12 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
     }
     }
 }
+
+private const val SKILL_OFFER_MIN_TOOLS = 8
+private const val SKILL_OFFER_LABEL = "💾 Simpan cara ini jadi skill"
+private const val SKILL_OFFER_PROMPT =
+    "Simpan cara kerja tugas barusan sebagai skill baru dengan skill_manage (action=create): nama singkat, kapan dipakai, " +
+        "langkah inti yang terbukti berhasil, perintah/file penting, dan jebakan yang ditemui. Jangan ulangi tugasnya."
 
 /** Tujuan di layar awal: agent yang dipilih + contoh prompt. */
 data class StartGoal(val emoji: String, val title: String, val subtitle: String, val agentName: String?, val prompt: String)

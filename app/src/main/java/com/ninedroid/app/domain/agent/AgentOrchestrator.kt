@@ -125,6 +125,8 @@ class AgentOrchestrator(
 ) {
     /** Model offline di HP (opsional): dipakai bila tidak ada internet / semua key gagal, atau dipaksa di Pengaturan. */
     var offline: com.ninedroid.app.domain.offline.OfflineLlm? = null
+    /** Profil pengguna otomatis (ringkasan cara kerja & preferensi), dipasang oleh AppContainer. */
+    var userProfile: (() -> String)? = null
 
     private suspend fun offlineAnswer(messages: List<LlmMessage>): String {
         val llm = offline ?: error("model offline tidak ada")
@@ -803,7 +805,10 @@ class AgentOrchestrator(
         if (SearchPastChatsTool.NAME in enabled) {
             append("\nBila pengguna merujuk percakapan lama, cari dengan search_past_chats.")
         }
-        if (useMemory) {
+        if (useMemory && !com.ninedroid.app.data.repository.FolderStore.isIncognito(sessionId)) {
+            userProfile?.invoke()?.takeIf { it.isNotBlank() }?.let {
+                append("\n\nProfil pengguna (ringkasan otomatis dari chat-chat sebelumnya; sesuaikan cara menjawab, jangan dibacakan):\n").append(it)
+            }
             val block = memory?.promptBlock().orEmpty()
             append("\n\nIngatan jangka panjang tentang pengguna (dari chat-chat sebelumnya; pakai bila relevan, jangan diumbar):\n")
             append(block.ifBlank { "(belum ada)" })

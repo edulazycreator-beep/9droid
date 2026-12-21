@@ -330,7 +330,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             question = st.question,
             deepThink = st.deepThink,
             planFirst = st.planFirst,
-            skills = listOf(SkillStore.Skill("vps", "Kerjakan di VPS — tetap jalan walau HP mati", "")) + extra.skills,
+            skills = listOf(SkillStore.Skill("vps", "Kerjakan di VPS — tetap jalan walau HP mati", "")) + BUILTIN_COMMANDS + extra.skills,
             vpsActive = extra.vpsActive,
             vpsHealth = extra.vpsHealth,
             archived = archivedIds,
@@ -718,6 +718,43 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
         pendingFolderId = folderId
     }
 
+    /**
+     * Pengingat ingatan (ala Hermes): tiap beberapa pesan, agent diam-diam diminta meninjau apakah ada fakta tahan lama
+     * tentang pengguna yang layak disimpan — ingatan terisi tanpa pengguna harus bilang "ingat ini".
+     */
+    private fun memoryNudge(sessionId: String, history: List<MessageEntity>): String {
+        val s = container.settingsRepository.current
+        if (!s.memoryEnabled || s.guestMode || com.ninedroid.app.data.repository.FolderStore.isIncognito(sessionId)) return ""
+        val turn = history.count { it.role == MessageRole.USER } + 1
+        if (turn < 3 || turn % NUDGE_EVERY != 0) return ""
+        return "\n\n[Catatan sistem — jangan disebut ke pengguna] Sebelum/ sesudah menjawab, tinjau percakapan ini: bila ada fakta tahan lama " +
+            "tentang pengguna (peran, proyek, tujuan, preferensi, keputusan penting) yang belum ada di ingatan, simpan singkat dengan " +
+            "tool memory (action=save), satu fakta per entri. Jangan simpan hal sesaat, tebakan, atau data sensitif. Bila tidak ada, abaikan."
+    }
+
+    /** Profil pengguna otomatis: diperbarui paling sering tiap 12 jam, setelah cukup banyak pesan baru. */
+    private fun maybeUpdateProfile(agent: AgentProfileEntity) {
+        val store = container.userProfileStore
+        val s = container.settingsRepository.current
+        if (!store.enabled.value || !s.memoryEnabled || s.guestMode || s.offlineOnly) return
+        if (System.currentTimeMillis() - store.updatedAt < 12 * 3_600_000L) return
+        viewModelScope.launch {
+            runCatching {
+                val sessions = chatRepo.sessions.first()
+                    .filter { !com.ninedroid.app.data.repository.FolderStore.isIncognito(it.id) && it.id !in guestSessions() }
+                    .sortedByDescending { it.updatedAt }.take(10)
+                val samples = sessions.flatMap { ss ->
+                    chatRepo.getMessages(ss.id).filter { it.role == MessageRole.USER && it.content.length >= 12 }.takeLast(5)
+                }.sortedByDescending { it.createdAt }.take(40).map { it.content.replace(Regex("\\s+"), " ").take(280) }
+                val total = sessions.sumOf { ss -> chatRepo.getMessages(ss.id).count { it.role == MessageRole.USER } }
+                if (samples.size < 8 || total - store.seenCount < 8) return@launch
+                val group = s.utilityGroupId ?: agent.routerGroupId
+                val text = container.summarizer.userProfile(group, store.text.value, samples)
+                if (text.length >= 20) store.set(text, seen = total, auto = true)
+            }
+        }
+    }
+
     /** Instruksi & cuplikan dokumen folder proyek ikut dikirim ke agent (tidak tampil di chat). */
     private fun folderWrap(sessionId: String, query: String, text: String): String {
         val folder = container.folderStore.folderOf(sessionId) ?: return text
@@ -839,7 +876,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
         val usable = history.filter { !it.isError }
         val recent = usable.drop(session.summarizedCount.coerceAtMost(usable.size))
         val runId = try {
-            val expanded = folderWrap(session.id, input, planWrap((container.skillStore.expand(input) ?: input) + uploadNote(attachments)))
+            val expanded = folderWrap(session.id, input, planWrap((container.skillStore.expand(input) ?: input) + uploadNote(attachments))) + memoryNudge(session.id, usable)
             container.remoteChat.start(session, agent, recent, expanded, local.value.deepThink)
         } catch (e: CancellationException) {
             slot.update { it.copy(streaming = StreamingState()) }
@@ -1169,6 +1206,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             startVpsTask(input)
             return
         }
+        if (atts.isEmpty() && runCommand(input.lowercase())) return
         container.tts.stop()
         job = viewModelScope.launch {
             val agent0 = state.value.selectedAgent ?: agentRepo.getDefault()
@@ -1219,6 +1257,59 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             val last = all[lastUserIdx]
             runAgent(session, agent, all.take(lastUserIdx), last.content, AttachmentJson.decode(last.attachmentsJson), forceLocal)
         }
+    }
+
+    /** Perintah "/" bawaan (ala Hermes). Mengembalikan true bila input adalah perintah. */
+    private fun runCommand(cmd: String): Boolean {
+        when (cmd) {
+            "/baru", "/new" -> newChat()
+            "/ulang", "/retry" -> retryLast()
+            "/batal", "/undo" -> viewModelScope.launch {
+                val sid = local.value.sessionId ?: return@launch
+                val session = chatRepo.getSession(sid) ?: return@launch
+                val all = chatRepo.getMessages(sid)
+                val lastUser = all.indexOfLast { it.role == MessageRole.USER }
+                if (lastUser < 0) { local.update { it.copy(notice = "Belum ada yang bisa dibatalkan.") }; return@launch }
+                truncateFrom(session, all, lastUser)
+                local.update { it.copy(notice = "Giliran terakhir dihapus.") }
+            }
+            "/ringkas", "/compress" -> viewModelScope.launch {
+                val sid = local.value.sessionId ?: return@launch
+                val session = chatRepo.getSession(sid) ?: return@launch
+                val agent = state.value.selectedAgent ?: agentRepo.getDefault() ?: return@launch
+                val usable = chatRepo.getMessages(sid).filter { !it.isError }
+                val pending = usable.drop(session.summarizedCount)
+                if (pending.size <= ConversationSummarizer.KEEP_RECENT) {
+                    local.update { it.copy(notice = "Chat masih pendek — belum perlu diringkas.") }
+                    return@launch
+                }
+                local.update { it.copy(notice = "Meringkas percakapan…") }
+                val toSummarize = pending.dropLast(ConversationSummarizer.KEEP_RECENT)
+                val group = container.settingsRepository.current.utilityGroupId ?: agent.routerGroupId
+                val summary = runCatching { container.summarizer.summarize(group, session.summary, toSummarize) }.getOrNull()
+                if (summary.isNullOrBlank()) {
+                    local.update { it.copy(notice = "Gagal meringkas. Coba lagi.") }
+                } else {
+                    chatRepo.setSummary(sid, summary, session.summarizedCount + toSummarize.size)
+                    local.update { it.copy(notice = "${toSummarize.size} pesan lama diringkas · konteks lebih ringan.") }
+                }
+            }
+            "/biaya", "/usage" -> {
+                val msgs = state.value.messages
+                val tokens = msgs.sumOf { it.promptTokens + it.completionTokens }
+                val cost = msgs.sumOf { it.costMicros } / 1_000_000.0
+                local.update {
+                    it.copy(notice = "Chat ini: ${msgs.size} pesan · ${"%,d".format(tokens)} token · ≈ $" + "%.4f".format(cost) +
+                        " · konteks sekarang ≈ ${"%,d".format(state.value.contextTokens)} token")
+                }
+            }
+            "/model" -> local.update { it.copy(notice = "Tahan nama agent di bilah atas untuk mengganti model & gaya.") }
+            "/perintah", "/help" -> local.update {
+                it.copy(notice = "/baru · /ulang · /batal · /ringkas · /biaya · /model · /vps — atau /nama-skill")
+            }
+            else -> return false
+        }
+        return true
     }
 
     fun deleteMessage(id: String) {
@@ -1371,6 +1462,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     ) {
         withSlot(initialSession.id) { runAgentInner(initialSession, agent, history, input, attachments, forceLocal) }
         maybeAutoTitle(initialSession.id, agent)
+        maybeUpdateProfile(agent)
     }
 
     private val greetingOnly = Regex("(?i)^\\s*(hai+|halo+|hallo|hi+|hello|hey|tes|test|p|ping|assalamu'?alaikum|selamat (pagi|siang|sore|malam)|pagi|siang|malam)[\\s!.?]*$")
@@ -1481,7 +1573,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             val usable = history.filter { !it.isError }
             val recent = usable.drop(session.summarizedCount.coerceAtMost(usable.size))
             // "/skill teks" → instruksi skill + permintaan (yang tersimpan di chat tetap teks asli).
-            val expanded = folderWrap(session.id, input, planWrap((container.skillStore.expand(input) ?: input) + uploadNote(attachments)))
+            val expanded = folderWrap(session.id, input, planWrap((container.skillStore.expand(input) ?: input) + uploadNote(attachments))) + memoryNudge(session.id, usable)
             val inbox = com.ninedroid.app.domain.agent.SteerInbox().also { slot.steerInbox = it }
             val result = withContext(ChatSessionScope(session.id) + UserAskScope(asker) + inbox) {
                 container.agentOrchestrator.run(
@@ -1643,6 +1735,19 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
 
     companion object {
         const val MAX_ATTACHMENTS = 6
+        /** Pengingat ingatan dikirim tiap N pesan pengguna. */
+        const val NUDGE_EVERY = 6
+
+        /** Perintah bawaan yang muncul di saran "/". */
+        val BUILTIN_COMMANDS = listOf(
+            SkillStore.Skill("baru", "Mulai chat baru", ""),
+            SkillStore.Skill("ulang", "Buat ulang jawaban terakhir", ""),
+            SkillStore.Skill("batal", "Hapus giliran terakhir (pesanmu + jawabannya)", ""),
+            SkillStore.Skill("ringkas", "Padatkan riwayat chat ini supaya konteks ringan", ""),
+            SkillStore.Skill("biaya", "Token & biaya chat ini", ""),
+            SkillStore.Skill("model", "Ganti model / gaya untuk chat ini", ""),
+            SkillStore.Skill("perintah", "Daftar perintah", "")
+        )
     }
 }
 

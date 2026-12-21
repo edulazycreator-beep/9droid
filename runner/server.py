@@ -32,7 +32,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.19.0"
+VERSION = "1.20.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -7467,6 +7467,13 @@ def api_dispatch(method: str, path: str, query: dict, body: bytes, rfile=None, l
         JOBS[job.id] = job
         wait_job(job, float(min(25, data.get("wait") or 20)))
         return 200, {"id": job.id, "running": job.running(), "exit_code": job.exit_code, "output": job.output()[-20000:]}
+    if path == "/api/telegram" and method == "GET":
+        return 200, tg_status()
+    if path == "/api/telegram" and method == "POST":
+        try:
+            return 200, tg_configure(data)
+        except Exception as e:
+            return 400, {"error": str(e)}
     if path == "/api/agent-config" and method == "POST":
         cfg = load_json(AGENT_CFG, {})
         for k in ("endpoints", "system", "max_steps", "tz", "android_template", "image_endpoints", "github_token",
@@ -8069,6 +8076,257 @@ class Server(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+
+# ---------------------------------------------------------------------------
+# Gerbang Telegram (ala Hermes): chat dengan agent 9droid lewat bot Telegram pribadi.
+# Pemilik dipasangkan dengan kode sekali pakai dari aplikasi; pesan dari orang lain diabaikan.
+# Percakapan ditulis ke penyimpanan sinkron, jadi ikut muncul di Riwayat 9droid.
+# ---------------------------------------------------------------------------
+
+TG_FILE = DATA / "telegram.json"
+_tg_lock = threading.Lock()
+_tg_runs: dict = {}   # chat_id → run aktif
+TG_NOTE = ("\n\n[Saluran: Telegram] Pengguna mengirim pesan lewat Telegram dari HP-nya. Jawab ringkas dan jelas, "
+           "format sederhana (paragraf pendek, daftar pendek), tanpa tabel lebar. Tautan file tulis sebagai URL lengkap.")
+
+
+def _tg_log(s: str) -> None:
+    print(s, file=sys.stderr, flush=True)
+
+
+def tg_cfg() -> dict:
+    return load_json(TG_FILE, {})
+
+
+def tg_save(cfg: dict) -> None:
+    with _tg_lock:
+        save_json(TG_FILE, cfg)
+
+
+def tg_api(token: str, method: str, params=None, timeout: int = 30) -> dict:
+    body = json.dumps(params or {}).encode()
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}", data=body,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.loads(r.read() or b"{}")
+    if not data.get("ok"):
+        raise RuntimeError(str(data.get("description") or "Telegram menolak permintaan"))
+    return data.get("result")
+
+
+def tg_send(token: str, chat_id, text: str) -> None:
+    text = (text or "").strip() or "(kosong)"
+    base = public_url()
+    text = re.sub(r"(?<![\w/])(/(?:dl|s)/)", base + r"\1", text)
+    while text:
+        part, text = text[:3900], text[3900:]
+        try:
+            tg_api(token, "sendMessage", {"chat_id": chat_id, "text": part, "disable_web_page_preview": True})
+        except Exception as e:
+            _tg_log(f"telegram kirim gagal: {e}")
+            return
+
+
+def tg_status() -> dict:
+    cfg = tg_cfg()
+    return {"connected": bool(cfg.get("token")), "bot": cfg.get("bot_name") or "", "paired": bool(cfg.get("owner")),
+            "owner_name": cfg.get("owner_name") or "", "pair_code": "" if cfg.get("owner") else cfg.get("pair") or "",
+            "error": cfg.get("error") or ""}
+
+
+def tg_configure(data: dict) -> dict:
+    if data.get("disconnect"):
+        tg_save({})
+        return tg_status()
+    token = str(data.get("token") or "").strip()
+    if not re.fullmatch(r"\d{5,}:[A-Za-z0-9_-]{30,}", token):
+        raise ValueError("Token bot tidak valid. Salin token dari @BotFather (bentuknya 123456:ABC…).")
+    me = tg_api(token, "getMe", timeout=15)
+    tg_save({"token": token, "bot_name": "@" + str(me.get("username") or ""), "pair": f"{secrets.randbelow(900000) + 100000}",
+             "offset": 0})
+    return tg_status()
+
+
+def _sync_put(kind: str, items: list) -> None:
+    if items:
+        try:
+            sync_push({"device": "telegram", kind: items})
+        except Exception as e:
+            _tg_log(f"telegram sinkron gagal: {e}")
+
+
+def _tg_history(session_id: str, limit: int = 24) -> list:
+    st = load_json(SYNC_FILE, {})
+    msgs = sorted((m for m in (st.get("messages") or {}).values() if m.get("sessionId") == session_id and not m.get("isError")),
+                  key=lambda m: m.get("createdAt") or 0)[-limit:]
+    out = []
+    for m in msgs:
+        role = "user" if m.get("role") == "USER" else "assistant"
+        if m.get("content"):
+            out.append({"role": role, "content": str(m["content"])[:6000]})
+    return out
+
+
+def _tg_memory_block() -> str:
+    st = load_json(SYNC_FILE, {})
+    items = [str(m.get("text") or "") for m in (st.get("memory") or {}).values() if m.get("text")][-60:]
+    return ("\n\nIngatan tentang pengguna:\n" + "\n".join("- " + t for t in items)) if items else ""
+
+
+def _tg_save_msg(session_id: str, title: str, role: str, content: str, extra=None) -> None:
+    now = int(time.time() * 1000)
+    st = load_json(SYNC_FILE, {})
+    old = (st.get("sessions") or {}).get(session_id) or {}
+    _sync_put("sessions", [{"id": session_id, "title": old.get("title") or title, "agentProfileId": old.get("agentProfileId"),
+                            "createdAt": old.get("createdAt") or now, "updatedAt": now, "pinned": bool(old.get("pinned")),
+                            "summary": old.get("summary"), "summarizedCount": old.get("summarizedCount") or 0}])
+    _sync_put("messages", [dict({"id": secrets.token_hex(8), "sessionId": session_id, "role": role, "content": content,
+                                 "stepsJson": "[]", "attachmentsJson": "[]", "isError": False, "createdAt": now}, **(extra or {}))])
+
+
+def tg_run(token: str, chat_id, text: str) -> None:
+    cfg = tg_cfg()
+    acfg = load_json(AGENT_CFG, {})
+    if not acfg.get("endpoints"):
+        tg_send(token, chat_id, "Model belum dikirim ke VPS. Buka 9droid sekali dengan Mode VPS menyala, lalu kirim lagi.")
+        return
+    sid = (cfg.get("sessions") or {}).get(str(chat_id))
+    if not sid:
+        sid = "tg-" + secrets.token_hex(6)
+        cfg.setdefault("sessions", {})[str(chat_id)] = sid
+        tg_save(cfg)
+    history = _tg_history(sid)
+    title = "✈️ " + (text.splitlines()[0] if text else "Telegram")[:44]
+    _tg_save_msg(sid, title, "USER", text)
+    st = load_json(SYNC_FILE, {})
+    skills = [{"name": s.get("name"), "instructions": s.get("instructions") or ""} for s in (st.get("skills") or {}).values() if s.get("name")]
+    system = (acfg.get("system") or "Kamu adalah 9droid, asisten AI yang cakap.") + _tg_memory_block() + TG_NOTE
+    try:
+        run = start_chat_run({"endpoints": acfg["endpoints"], "image_endpoints": acfg.get("image_endpoints") or [],
+                              "agent": {"name": "9droid", "system": system}, "input": text, "history": history,
+                              "session_id": sid, "workspace": "chat", "approval_mode": "auto", "verify": "smart",
+                              "unlimited": True, "skills": skills, "memory_enabled": True})
+    except Exception as e:
+        tg_send(token, chat_id, f"Gagal memulai: {e}")
+        return
+    run["title"] = title
+    _tg_runs[str(chat_id)] = run
+    asked = None
+    last_typing = 0.0
+    try:
+        while run.get("status") in ("running", "waiting_approval", "waiting_input"):
+            run["_last_poll"] = time.time()  # jangan kirim notifikasi ntfy ganda
+            p = run.get("pending")
+            if p and asked is not p:
+                asked = p
+                if p.get("kind") == "approval":
+                    tg_send(token, chat_id, "🔐 Izin diperlukan:\n" + str(p.get("summary") or p.get("tool") or "") +
+                            "\n\nBalas: ya · tidak · ya semua")
+                else:
+                    opts = p.get("options") or []
+                    tg_send(token, chat_id, "❓ " + str(p.get("question") or "") +
+                            ("\n" + "\n".join(f"• {o.get('label') if isinstance(o, dict) else o}" for o in opts) if opts else ""))
+            if time.time() - last_typing > 4 and not p:
+                last_typing = time.time()
+                try:
+                    tg_api(token, "sendChatAction", {"chat_id": chat_id, "action": "typing"}, timeout=10)
+                except Exception:
+                    pass
+            time.sleep(1)
+    finally:
+        _tg_runs.pop(str(chat_id), None)
+    if run.get("status") == "done":
+        answer = str(run.get("text") or "(selesai)")
+        tg_send(token, chat_id, answer)
+        _tg_save_msg(sid, title, "ASSISTANT", answer, {"model": run.get("model") or None,
+                                                       "promptTokens": (run.get("usage") or {}).get("prompt", 0),
+                                                       "completionTokens": (run.get("usage") or {}).get("completion", 0)})
+        mem = [{"id": secrets.token_hex(6), "text": str(m.get("text") or ""), "createdAt": int(time.time() * 1000)}
+               for m in run.get("memory_ops") or [] if m.get("action") == "save" and m.get("text")]
+        _sync_put("memory", mem)
+        sk = [{"name": o.get("name"), "description": o.get("description") or "", "instructions": o.get("instructions") or ""}
+              for o in run.get("skill_ops") or [] if o.get("action") == "create" and o.get("name")]
+        _sync_put("skills", sk)
+    elif run.get("status") == "cancelled":
+        tg_send(token, chat_id, "⏹ Dihentikan.")
+    else:
+        tg_send(token, chat_id, "⚠️ " + str(run.get("error") or "Gagal"))
+
+
+def tg_handle(token: str, msg: dict) -> None:
+    chat_id = (msg.get("chat") or {}).get("id")
+    text = str(msg.get("text") or msg.get("caption") or "").strip()
+    if chat_id is None or not text or (msg.get("chat") or {}).get("type") != "private":
+        return
+    cfg = tg_cfg()
+    if not cfg.get("owner"):
+        code = re.sub(r"\D", "", text)
+        if cfg.get("pair") and code == cfg["pair"]:
+            cfg["owner"] = chat_id
+            cfg["owner_name"] = str((msg.get("from") or {}).get("first_name") or "")
+            cfg.pop("pair", None)
+            tg_save(cfg)
+            tg_send(token, chat_id, "✅ Tersambung dengan 9droid. Kirim pesan apa saja untuk mulai.\n/baru → percakapan baru · /stop → hentikan")
+        else:
+            tg_send(token, chat_id, "Kirim kode sambung 6 angka yang tampil di 9droid → Pengaturan → VPS Runner → Telegram.")
+        return
+    if chat_id != cfg.get("owner"):
+        return  # bukan pemilik: abaikan diam-diam
+    run = _tg_runs.get(str(chat_id))
+    low = text.lower()
+    if run:
+        if low in ("/stop", "stop", "berhenti"):
+            run["_cancel"] = True
+            w = run.get("_wait")
+            if w:
+                w["event"].set()
+            return
+        w, p = run.get("_wait"), run.get("pending") or {}
+        if w:
+            if p.get("kind") == "approval":
+                w["answer"] = {"ya": "allow", "y": "allow", "izinkan": "allow", "ya semua": "allow_all",
+                               "semua": "allow_all"}.get(low, "deny")
+            else:
+                w["answer"] = text
+            w["event"].set()
+            return
+        tg_send(token, chat_id, "⏳ Masih mengerjakan. Kirim /stop untuk menghentikan.")
+        return
+    if low in ("/baru", "/new", "/start"):
+        cfg.setdefault("sessions", {}).pop(str(chat_id), None)
+        tg_save(cfg)
+        tg_send(token, chat_id, "🆕 Percakapan baru dimulai.")
+        return
+    threading.Thread(target=lambda: _safe(lambda: tg_run(token, chat_id, text)), daemon=True).start()
+
+
+def telegram_loop() -> None:
+    while True:
+        cfg = tg_cfg()
+        token = cfg.get("token")
+        if not token:
+            time.sleep(8)
+            continue
+        try:
+            ups = tg_api(token, "getUpdates", {"offset": int(cfg.get("offset") or 0), "timeout": 45,
+                                               "allowed_updates": ["message"]}, timeout=60) or []
+            if cfg.get("error"):
+                cfg.pop("error", None)
+                tg_save(cfg)
+            for u in ups:
+                cfg = tg_cfg()
+                cfg["offset"] = int(u.get("update_id", 0)) + 1
+                tg_save(cfg)
+                if u.get("message"):
+                    _safe(lambda: tg_handle(token, u["message"]))
+        except Exception as e:
+            cfg = tg_cfg()
+            if cfg.get("token") == token:
+                cfg["error"] = str(e)[:200]
+                tg_save(cfg)
+            time.sleep(15)
+
+
 def main():
     if not TOKEN:
         raise SystemExit("RUNNER_TOKEN belum diisi")
@@ -8081,6 +8339,7 @@ def main():
         threading.Thread(target=warm_voice, daemon=True).start()
         threading.Thread(target=warm_gradle, daemon=True).start()
     threading.Thread(target=scheduler_loop, daemon=True).start()
+    threading.Thread(target=telegram_loop, daemon=True).start()
     for f in CHAT_DIR.glob("*.json"):
         r = load_run(f.stem)
         if r and r.get("status") in ("running", "waiting_approval", "waiting_input"):

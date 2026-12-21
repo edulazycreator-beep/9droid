@@ -58,6 +58,13 @@ Dipakai otomatis bila RAM VPS di bawah ±2,4 GB. Bisa juga dipaksa saat memasang
 - Yang dimatikan: build APK di VPS (pakai GitHub Actions), browser Chromium, LibreOffice, AI lokal (OCR, hapus latar, gambar lokal), Whisper.
 - Pengaman: swap file 2 GB, container dibatasi 1 CPU / 640 MB, tugas agent bergiliran satu per satu, log dibatasi 200 MB, runner & tunnel dilindungi dari OOM supaya VPS tetap bisa dihubungi.
 
+## Chat lewat Telegram (ala Hermes)
+
+Di 9droid → Pengaturan → VPS Runner → **Telegram**: buat bot di @BotFather, tempel tokennya, lalu kirim kode 6 angka
+yang tampil ke bot itu. Hanya akun yang mengirim kode tersebut yang dilayani. Agent memakai model, ingatan, dan skill
+yang sama; percakapan ikut masuk Riwayat aplikasi saat sinkron aktif. Di Telegram: `/baru` percakapan baru, `/stop`
+hentikan, balas `ya` / `tidak` saat diminta izin.
+
 ## Keamanan
 
 - Server hanya mendengarkan di `127.0.0.1`. Akses dari luar lewat HTTPS (Cloudflare Tunnel atau Caddy) dan wajib memakai token.

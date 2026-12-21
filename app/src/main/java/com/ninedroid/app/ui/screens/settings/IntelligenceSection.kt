@@ -252,6 +252,7 @@ private fun MemorySheet(onDismiss: () -> Unit) {
             onCheckedChange = { v -> container.settingsRepository.update { it.copy(memoryEnabled = v) } },
             horizontalPadding = 0.dp
         )
+        UserProfileBlock()
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SoftTextField(value = adding, onValueChange = { adding = it }, label = "Tambah ingatan", placeholder = "mis. Saya suka desain minimalis gelap", modifier = Modifier.weight(1f))
             IconCircleButton(NineIcons.Plus, "Tambah", {
@@ -285,6 +286,50 @@ private fun MemorySheet(onDismiss: () -> Unit) {
                 }
             } else {
                 GhostButton("Hapus semua", icon = NineIcons.Trash, onClick = { confirmClear = true }, color = NineColors.TertiaryText)
+            }
+        }
+    }
+}
+
+/** Profil pengguna otomatis (ala Hermes): dilihat, diubah, dimatikan, atau dihapus. */
+@Composable
+private fun UserProfileBlock() {
+    val container = (LocalContext.current.applicationContext as NineDroidApplication).container
+    val store = container.userProfileStore
+    val text by store.text.collectAsState()
+    val on by store.enabled.collectAsState()
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember(text) { mutableStateOf(text) }
+    Column(
+        Modifier.fillMaxWidth().background(NineColors.Surface, Radius.Field).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        SwitchRow(
+            title = "Profil pengguna otomatis",
+            subtitle = "Agent menyusun ringkasan cara kerjamu (proyek, gaya jawaban, kebiasaan) dari chat terbaru, paling sering tiap 12 jam. " +
+                "Chat samaran tidak dipakai.",
+            checked = on,
+            onCheckedChange = { store.setEnabled(it) },
+            horizontalPadding = 0.dp
+        )
+        if (on) {
+            if (editing) {
+                SoftTextField(value = draft, onValueChange = { draft = it.take(com.ninedroid.app.data.repository.UserProfileStore.MAX_CHARS) },
+                    label = "Profil", singleLine = false, maxLines = 12)
+                com.ninedroid.app.ui.components.WrapRow {
+                    GhostButton("Simpan", onClick = { store.set(draft); editing = false }, icon = NineIcons.Check, color = NineColors.PrimaryText)
+                    GhostButton("Batal", onClick = { draft = text; editing = false }, color = NineColors.TertiaryText)
+                }
+            } else {
+                Text(
+                    text.ifBlank { "Belum ada — akan tersusun sendiri setelah beberapa chat." },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (text.isBlank()) NineColors.TertiaryText else NineColors.SecondaryText
+                )
+                com.ninedroid.app.ui.components.WrapRow {
+                    GhostButton("Ubah", onClick = { editing = true }, icon = NineIcons.Edit, color = NineColors.TertiaryText)
+                    if (text.isNotBlank()) GhostButton("Hapus profil", onClick = { store.clear() }, icon = NineIcons.Trash, color = NineColors.TertiaryText)
+                }
             }
         }
     }

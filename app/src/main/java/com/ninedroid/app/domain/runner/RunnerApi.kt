@@ -182,6 +182,8 @@ class RunnerApi(baseClient: OkHttpClient, private val tools: ToolsRepository) {
     suspend fun deleteSchedule(id: String) = call("POST", "/api/schedules/delete", body = json(mapOf("id" to id)))
     suspend fun addSchedule(fields: Map<String, Any?>) = call("POST", "/api/schedules", body = json(fields))
     suspend fun pushAgentConfig(fields: Map<String, Any?>) = call("POST", "/api/agent-config", body = json(fields))
+    suspend fun telegramStatus() = call("GET", "/api/telegram")
+    suspend fun telegramSetup(fields: Map<String, Any?>) = call("POST", "/api/telegram", body = json(fields))
     suspend fun startTask(fields: Map<String, Any?>) = call("POST", "/api/tasks", body = json(fields))
 
     /** Unggah file ke workspace (ws "_uploads" → /uploads di semua container). Mengembalikan path di container. */

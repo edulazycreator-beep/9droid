@@ -169,6 +169,7 @@ class AppContainer(context: Context) {
     val skillStore: SkillStore by lazy { SkillStore(appContext) }
     val skillImporter by lazy { com.ninedroid.app.domain.skills.SkillImporter(okHttpClient, gitHubApi, skillStore, runnerApi) }
     val canvasStore: CanvasStore by lazy { CanvasStore(appContext) }
+    val userProfileStore: com.ninedroid.app.data.repository.UserProfileStore by lazy { com.ninedroid.app.data.repository.UserProfileStore(appContext) }
     val folderStore: com.ninedroid.app.data.repository.FolderStore by lazy { com.ninedroid.app.data.repository.FolderStore(appContext) }
     val answerVariants: com.ninedroid.app.domain.agent.AnswerVariants by lazy { com.ninedroid.app.domain.agent.AnswerVariants(appContext) }
     val builtinAgents: BuiltinAgents by lazy { BuiltinAgents(appContext, agentRepository) }
@@ -263,7 +264,7 @@ class AppContainer(context: Context) {
         AgentOrchestrator(
             routerEngine, toolRegistry, settingsRepository, attachmentStore, knowledgeStore,
             memoryStore, skillStore, canvasStore
-        ).also { it.offline = offlineLlm }
+        ).also { it.offline = offlineLlm; it.userProfile = { userProfileStore.promptText() } }
     }
 
     val offlineLlm: com.ninedroid.app.domain.offline.OfflineLlm by lazy { com.ninedroid.app.domain.offline.OfflineLlm(appContext, okHttpClient) }

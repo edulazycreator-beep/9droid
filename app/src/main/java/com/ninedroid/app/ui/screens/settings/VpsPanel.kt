@@ -321,6 +321,79 @@ private fun StatusTab() {
 
 /** Sinkron data antar-perangkat & notifikasi instan dari VPS (ntfy). */
 @Composable
+internal fun TelegramCard() {
+    val context = LocalContext.current
+    val container = (context.applicationContext as NineDroidApplication).container
+    val api = container.runnerApi
+    val uri = LocalUriHandler.current
+    val scope = rememberCoroutineScope()
+    var st by remember { mutableStateOf<kotlinx.serialization.json.JsonObject?>(null) }
+    var token by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        // Status diperbarui berkala selama kartu terbuka (kode sambung → tersambung).
+        while (true) {
+            st = runCatching { api.telegramStatus() }.getOrNull() ?: st
+            kotlinx.coroutines.delay(if (st?.bool("connected") == true && st?.bool("paired") != true) 3_000 else 15_000)
+        }
+    }
+    val s = st
+    Card {
+        Label("Telegram (ala Hermes)")
+        Body(
+            "Chat dengan agent 9droid lewat bot Telegram pribadimu — tetap jalan walau aplikasi tertutup. " +
+                "Ingatan & skill sama; percakapannya ikut masuk Riwayat saat sinkron aktif.",
+            NineColors.SecondaryText
+        )
+        when {
+            s == null -> Body("Memeriksa…", NineColors.TertiaryText)
+            !s.bool("connected") -> {
+                Body("1. Buka @BotFather di Telegram → /newbot → salin token bot.\n2. Tempel di sini lalu Hubungkan.", NineColors.SecondaryText)
+                SoftTextField(value = token, onValueChange = { token = it.trim() }, label = "Token bot", placeholder = "123456789:AA…",
+                    singleLine = true, monospace = true, isSecret = token.isNotBlank())
+                com.ninedroid.app.ui.components.WrapRow {
+                    PrimaryButton("Hubungkan", enabled = token.length > 20 && !busy, loading = busy, onClick = {
+                        busy = true
+                        scope.launch {
+                            msg = runCatching { st = api.telegramSetup(mapOf("token" to token)); token = ""; null }
+                                .getOrElse { "Gagal: ${it.message}" }
+                            busy = false
+                        }
+                    })
+                    GhostButton("Buka @BotFather", icon = NineIcons.ChevronRight, color = NineColors.TertiaryText,
+                        onClick = { runCatching { uri.openUri("https://t.me/BotFather") } })
+                }
+            }
+            !s.bool("paired") -> {
+                val bot = s.str("bot").orEmpty()
+                Body("Bot $bot siap. Buka bot itu di Telegram lalu kirim kode ini:", NineColors.SecondaryText)
+                Text(s.str("pair_code").orEmpty(), style = MaterialTheme.typography.headlineMedium, color = NineColors.PrimaryText)
+                Body("Hanya akun yang mengirim kode ini yang bisa memakai bot.", NineColors.TertiaryText)
+                com.ninedroid.app.ui.components.WrapRow {
+                    SecondaryButton("Buka $bot", icon = NineIcons.ChevronRight, onClick = {
+                        runCatching { uri.openUri("https://t.me/" + bot.removePrefix("@")) }
+                    })
+                    GhostButton("Putuskan", icon = NineIcons.Trash, color = NineColors.TertiaryText, onClick = {
+                        scope.launch { st = runCatching { api.telegramSetup(mapOf("disconnect" to true)) }.getOrNull() ?: st }
+                    })
+                }
+            }
+            else -> {
+                Body("✅ Tersambung: ${s.str("bot")}" + s.str("owner_name").orEmpty().let { if (it.isBlank()) "" else " · $it" }, NineColors.PrimaryText)
+                Body("Di Telegram: kirim pesan biasa · /baru percakapan baru · /stop hentikan · balas \"ya\"/\"tidak\" saat diminta izin.", NineColors.TertiaryText)
+                s.str("error")?.takeIf { it.isNotBlank() }?.let { Body("Galat terakhir: $it", NineColors.StatusError) }
+                if (!container.vpsSync.enabled) Body("Aktifkan sinkron otomatis agar chat Telegram muncul di Riwayat.", NineColors.TertiaryText)
+                GhostButton("Putuskan Telegram", icon = NineIcons.Trash, color = NineColors.TertiaryText, onClick = {
+                    scope.launch { st = runCatching { api.telegramSetup(mapOf("disconnect" to true)) }.getOrNull() ?: st }
+                })
+            }
+        }
+        msg?.let { Body(it, NineColors.StatusError) }
+    }
+}
+
+@Composable
 internal fun SyncCard() {
     val context = LocalContext.current
     val container = (context.applicationContext as NineDroidApplication).container
