@@ -419,7 +419,7 @@ private fun ErrorBox(msg: String) {
         Text(msg, style = MaterialTheme.typography.bodyMedium, color = NineColors.SecondaryText, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         if (actions != null) {
             Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 com.ninedroid.app.ui.components.SecondaryButton("Coba lagi", onClick = actions.retry)
                 PrimaryButton("Buka di aplikasi lain", onClick = actions.openOutside)
             }

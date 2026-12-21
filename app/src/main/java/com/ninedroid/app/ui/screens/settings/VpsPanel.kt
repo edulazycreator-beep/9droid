@@ -305,7 +305,7 @@ private fun StatusTab() {
                     else -> "Update runner (image & server) di latar? Butuh ±1–10 menit, runner restart sendiri. Bila memakai trycloudflare, alamat bisa berubah."
                 }, NineColors.SecondaryText
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PrimaryButton("Ya, lanjutkan", onClick = {
                     confirm = null
                     scope.launch {
@@ -530,7 +530,7 @@ private fun FilesTab() {
         Card {
             Body(e.str("name").orEmpty())
             Label("${bytes(e.long("size"))} · ${ago(e.num("mtime"))}")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SecondaryButton("Unduh / buka", icon = NineIcons.Download, onClick = {
                     scope.launch {
                         runCatching { api.link(ws, full).str("url") }.onSuccess { u -> u?.let { runCatching { uri.openUri(it) } } }
@@ -932,7 +932,7 @@ private fun DatabaseTab() {
             ) {
                 Text("Ubah ${cols.getOrNull(ci)}", style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText)
                 SoftTextField(value = value, onValueChange = { value = it }, label = "Nilai baru (kosong = NULL)", singleLine = false, maxLines = 6)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PrimaryButton("Simpan", onClick = {
                         val ctid = rows[ri][0]
                         val col = cols[ci].replace("\"", "")

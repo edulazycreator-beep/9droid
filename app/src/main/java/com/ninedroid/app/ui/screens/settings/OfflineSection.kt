@@ -40,7 +40,7 @@ fun OfflineRows() {
         )
         if (st.downloading) LinearProgressIndicator(progress = { st.progress }, modifier = Modifier.fillMaxWidth(), color = NineColors.PrimaryText, trackColor = NineColors.Hairline)
         st.error?.let { Text("Gagal: $it", style = MaterialTheme.typography.bodySmall, color = NineColors.StatusError) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!st.downloaded && !st.downloading) {
                 SecondaryButton("Unduh model", icon = NineIcons.Download, onClick = {
                     container.appScope.launch { container.offlineLlm.download() }

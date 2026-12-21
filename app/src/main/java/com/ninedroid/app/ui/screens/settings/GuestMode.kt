@@ -45,7 +45,7 @@ fun GuestPinDialog(enable: Boolean, onDismiss: () -> Unit) {
             )
             SoftTextField(value = pin, onValueChange = { pin = it.filter(Char::isDigit).take(6) }, label = "PIN", isSecret = true)
             error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = NineColors.StatusError) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PrimaryButton(if (enable) "Aktifkan" else "Keluar", enabled = pin.length >= 4, onClick = {
                     if (enable) {
                         repo.update { it.copy(guestMode = true, guestPin = pin) }

@@ -180,7 +180,7 @@ fun VoiceProfileRows() {
             options = listOf("id-ID-ArdiNeural", "id-ID-GadisNeural"), selected = base, onSelect = { base = it },
             label = { if (it.contains("Ardi")) "Suara dasar pria" else "Suara dasar wanita" }
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SecondaryButton("Rekam suaraku", icon = NineIcons.Mic, loading = busy, onClick = {
                 if (st == null) { msg = vpsProblem ?: "Status VPS belum terbaca"; return@SecondaryButton }
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) recording = true
@@ -430,7 +430,7 @@ fun ElevenLabsRows() {
             )
             Text("Kloning suaramu di ElevenLabs (butuh paket berbayar; hanya suaramu sendiri atau orang yang mengizinkan)",
                 style = MaterialTheme.typography.labelMedium, color = NineColors.SecondaryText)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SecondaryButton("Rekam suaraku", icon = NineIcons.Mic, loading = busy, onClick = {
                     if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) recording = true
                     else micPerm.launch(Manifest.permission.RECORD_AUDIO)

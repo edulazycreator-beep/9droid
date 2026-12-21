@@ -11,6 +11,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -261,7 +265,7 @@ fun SoftTextField(
 // Pilihan
 // =====================================================================
 
-/** Segmented pill: segmen aktif terang. */
+/** Segmented pill: segmen aktif terang. Bila segmen tidak muat (layar sempit/huruf besar), pill bisa digeser. */
 @Composable
 fun <T> PillSegmented(
     options: List<T>,
@@ -270,25 +274,34 @@ fun <T> PillSegmented(
     label: (T) -> String,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(NineColors.Surface, Radius.Pill)
-            .padding(4.dp)
-    ) {
-        options.forEach { option ->
-            val isSelected = option == selected
-            val bg by animateColorAsState(if (isSelected) NineColors.InverseGround else Color.Transparent, label = "seg")
-            val fg by animateColorAsState(if (isSelected) NineColors.InverseText else NineColors.TertiaryText, label = "segText")
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .background(bg, Radius.Pill)
-                    .pressable(role = Role.RadioButton, haptic = true, scaleTo = 0.96f) { onSelect(option) }
-                    .padding(horizontal = 8.dp, vertical = 11.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(label(option), style = MaterialTheme.typography.labelMedium, color = fg, textAlign = TextAlign.Center, maxLines = 1)
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
+        val fs = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val longest = options.maxOfOrNull { label(it).length } ?: 0
+        // Perkiraan lebar minimum satu segmen: ±7,5 dp per huruf (labelMedium) + padding.
+        val need = ((longest * 7.5f * fs) + 20f).dp
+        val scroll = maxWidth / options.size.coerceAtLeast(1) < need
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(NineColors.Surface, Radius.Pill)
+                .then(if (scroll) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
+                .padding(4.dp)
+        ) {
+            options.forEach { option ->
+                val isSelected = option == selected
+                val bg by animateColorAsState(if (isSelected) NineColors.InverseGround else Color.Transparent, label = "seg")
+                val fg by animateColorAsState(if (isSelected) NineColors.InverseText else NineColors.TertiaryText, label = "segText")
+                Box(
+                    modifier = Modifier
+                        .then(if (scroll) Modifier else Modifier.weight(1f))
+                        .background(bg, Radius.Pill)
+                        .pressable(role = Role.RadioButton, haptic = true, scaleTo = 0.96f) { onSelect(option) }
+                        .padding(horizontal = if (scroll) 14.dp else 8.dp, vertical = 11.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(label(option), style = MaterialTheme.typography.labelMedium, color = fg, textAlign = TextAlign.Center,
+                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
@@ -336,7 +349,7 @@ fun SwitchRow(
     ListRow(
         title = title,
         subtitle = subtitle,
-        subtitleMaxLines = 2,
+        subtitleMaxLines = 4,
         leading = leading,
         modifier = modifier,
         horizontalPadding = horizontalPadding,
@@ -381,7 +394,10 @@ fun Stepper(
     }
 }
 
-/** Baris pengaturan dengan stepper di kanan. */
+/**
+ * Baris pengaturan dengan stepper. Layar sempit atau huruf besar: stepper turun ke bawah teks supaya judul & penjelasan
+ * tidak terjepit/terpotong.
+ */
 @Composable
 fun StepperRow(
     title: String,
@@ -394,14 +410,41 @@ fun StepperRow(
     format: (Float) -> String = { it.toInt().toString() },
     horizontalPadding: Dp = NineSpacing.ScreenH
 ) {
-    ListRow(
-        title = title,
-        subtitle = subtitle,
-        subtitleMaxLines = 2,
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
+        val narrow = maxWidth / androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f) < 380.dp
+        if (!narrow) {
+            ListRow(
+                title = title,
+                subtitle = subtitle,
+                subtitleMaxLines = 4,
+                horizontalPadding = horizontalPadding,
+                trailing = { Stepper(value, onValueChange, range, step, format = format) }
+            )
+        } else {
+            Column(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding, vertical = 14.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
+                if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+                Spacer(Modifier.height(10.dp))
+                Stepper(value, onValueChange, range, step, format = format, modifier = Modifier.align(Alignment.End))
+            }
+        }
+    }
+}
+
+/** Deretan tombol yang otomatis turun ke baris berikutnya bila layar terlalu sempit (pengganti Row berisi tombol). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun WrapRow(
+    modifier: Modifier = Modifier,
+    horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(8.dp),
+    @Suppress("UNUSED_PARAMETER") verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
+    content: @Composable RowScope.() -> Unit
+) {
+    androidx.compose.foundation.layout.FlowRow(
         modifier = modifier,
-        horizontalPadding = horizontalPadding,
-        trailing = { Stepper(value, onValueChange, range, step, format = format) }
-    )
+        horizontalArrangement = horizontalArrangement,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) { content() }
 }
 
 /** Baris pilihan dengan indikator centang bulat. */
@@ -429,9 +472,9 @@ fun ChoiceRow(
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
         }
         if (trailing != null) {

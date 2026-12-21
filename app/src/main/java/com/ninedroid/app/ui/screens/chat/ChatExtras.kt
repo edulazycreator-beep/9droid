@@ -292,7 +292,7 @@ private fun CanvasViewer(store: CanvasStore, initial: CanvasStore.Meta, onDismis
         onDismiss = onDismiss,
         footer = {
             if (editing) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PrimaryButton("Simpan versi baru", onClick = {
                         store.addVersion(meta.id, draft)?.let { meta = it; version = it.versions }
                         editing = false

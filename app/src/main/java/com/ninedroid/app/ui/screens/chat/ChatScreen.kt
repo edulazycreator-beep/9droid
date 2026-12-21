@@ -1725,7 +1725,7 @@ private fun FeedbackButtons(message: MessageEntity, canFix: Boolean, actions: Ch
                     val r = reason.trim()
                     if (r.isNotEmpty()) runCatching { memory.add("Masukan pengguna atas jawaban: hindari jawaban yang ${r.lowercase()}") }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (canFix) {
                         PrimaryButton("Perbaiki jawaban", icon = NineIcons.Refresh, onClick = {
                             learn()
@@ -1825,7 +1825,7 @@ private fun AssistantMessage(
             }
             SelectionContainer { MarkdownText(shownBody) }
             if (isPlan && isLast && !busy) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PrimaryButton("Jalankan rencana", icon = NineIcons.Send, onClick = {
                         actions.onSendText("Rencana disetujui. Jalankan sekarang sesuai rencana di atas, langkah demi langkah.")
                     })
@@ -1860,7 +1860,7 @@ private fun AssistantMessage(
         if (site != null) {
             val uriHandler = LocalUriHandler.current
             var previewSite by remember { mutableStateOf(false) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SecondaryButton("Pratinjau", icon = NineIcons.Eye, onClick = { previewSite = true })
                 GhostButton("Buka website", onClick = { uriHandler.openUri(site) }, icon = NineIcons.Share)
             }
@@ -2307,7 +2307,7 @@ private fun FolderEditor(
         subtitle = "Instruksi & dokumen folder otomatis dipakai agent di semua chat dalam folder ini.",
         onDismiss = onDismiss,
         footer = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PrimaryButton("Simpan", enabled = name.isNotBlank(), onClick = {
                     onSaved(store.upsert(initial.copy(name = name.trim(), emoji = emoji.ifBlank { "📁" }.take(4), instructions = instr.trim())))
                 })

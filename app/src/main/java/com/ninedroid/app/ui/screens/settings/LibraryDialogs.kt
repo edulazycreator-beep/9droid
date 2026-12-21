@@ -240,7 +240,7 @@ internal fun ProjectCard(
             Spacer(Modifier.width(8.dp))
             Text(label, style = MaterialTheme.typography.bodySmall, color = NineColors.SecondaryText)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             SecondaryButton("Pasang APK", icon = NineIcons.Download, loading = busy, enabled = !busy, onClick = onInstall)
             GhostButton("Actions", onClick = onOpenRun, icon = NineIcons.Pulse)
         }
@@ -254,7 +254,7 @@ internal fun ProjectCard(
         if (onHistory != null) {
             GhostButton("Riwayat versi", onClick = onHistory, icon = NineIcons.History, color = NineColors.SecondaryText)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GhostButton("Repo", onClick = onOpenRepo, icon = NineIcons.Share)
             GhostButton("Hapus dari daftar", onClick = onRemove, icon = NineIcons.Trash, color = NineColors.TertiaryText)
         }

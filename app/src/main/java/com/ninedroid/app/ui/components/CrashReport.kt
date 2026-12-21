@@ -56,7 +56,7 @@ fun CrashReportDialog() {
                     modifier = Modifier.verticalScroll(rememberScrollState())
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SecondaryButton(if (copied) "Tersalin" else "Salin detail", icon = if (copied) NineIcons.Check else NineIcons.Copy, onClick = {
                     clipboard.setText(AnnotatedString(r)); copied = true
                 })

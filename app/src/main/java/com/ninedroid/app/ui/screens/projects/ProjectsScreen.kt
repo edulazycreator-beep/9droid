@@ -308,14 +308,14 @@ private fun WebsList(
             ) {
                 Text(p.appName.ifBlank { p.repo.substringAfter('/') }, style = MaterialTheme.typography.titleMedium, color = NineColors.PrimaryText)
                 Text(site, style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SecondaryButton("Pratinjau", icon = NineIcons.Eye, onClick = { preview = site })
                     GhostButton("Buka", onClick = { uri.openUri(site) }, icon = NineIcons.Share)
                 }
                 SecondaryButton("Lanjutkan di chat", icon = NineIcons.Chat, onClick = { onContinue(p) })
                 GhostButton("Riwayat versi", onClick = { onHistory(p) }, icon = NineIcons.History, color = NineColors.SecondaryText)
                 GhostButton("Pasang domain", onClick = { domainFor = p }, icon = NineIcons.Share, color = NineColors.SecondaryText)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GhostButton("Repo", onClick = { uri.openUri("https://github.com/${p.repo}") }, icon = NineIcons.Share)
                     GhostButton("Hapus dari daftar", onClick = {
                         container.projectsRepository.remove(p.repo)
@@ -417,7 +417,7 @@ private fun VersionHistory(p: ProjectsRepository.Project, onDismiss: () -> Unit,
                 Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                     Text(c.msg, style = MaterialTheme.typography.bodyMedium, color = NineColors.PrimaryText, maxLines = 2)
                     Text("${c.sha} · ${c.date}" + if (i == 0) " · versi sekarang" else "", style = MaterialTheme.typography.labelSmall, color = NineColors.TertiaryText)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (i > 0) GhostButton("Kembali ke versi ini", onClick = { onRestore(c.sha, c.msg) }, icon = NineIcons.History, color = NineColors.SecondaryText)
                         GhostButton("Lihat", onClick = { uri.openUri("https://github.com/${p.repo}/commit/${c.sha}") }, icon = NineIcons.Share, color = NineColors.TertiaryText)
                     }

@@ -613,7 +613,7 @@ private fun AgentForm(
         }
 
         if (!isNew) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GhostButton("Duplikat", onClick = onDuplicate, icon = NineIcons.Copy, color = NineColors.TertiaryText)
                 if (canDelete) GhostButton("Hapus", onClick = onDelete, icon = NineIcons.Trash, color = NineColors.TertiaryText)
             }
@@ -911,7 +911,7 @@ private fun McpForm(
                     }
                 }
                 if (loggedIn) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SecondaryButton("Login ulang", icon = NineIcons.Refresh, onClick = login)
                         GhostButton("Logout", onClick = {
                             onLogout()

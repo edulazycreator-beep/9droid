@@ -278,7 +278,7 @@ private fun MemorySheet(onDismiss: () -> Unit) {
         }
         if (items.isNotEmpty()) {
             if (confirmClear) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Hapus semua ingatan?", style = MaterialTheme.typography.bodySmall, color = NineColors.SecondaryText)
                     GhostButton("Ya, hapus", onClick = { container.memoryStore.clear(); confirmClear = false }, color = NineColors.StatusError)
                     GhostButton("Batal", onClick = { confirmClear = false }, color = NineColors.TertiaryText)
@@ -389,7 +389,7 @@ private fun SkillEditor(
         title = if (isNew) "Skill baru" else "/${initial.name}",
         onDismiss = onDismiss,
         footer = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PrimaryButton("Simpan", enabled = name.isNotBlank() && instr.isNotBlank(), onClick = {
                     onSave(SkillStore.Skill(name, desc.trim(), instr.trim()))
                 })

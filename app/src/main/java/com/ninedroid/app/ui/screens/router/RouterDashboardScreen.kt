@@ -336,7 +336,7 @@ private fun KeyItem(
                 k.lastError?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.ninedroid.app.ui.components.WrapRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SecondaryButton("Test", onClick = onTest, icon = NineIcons.Pulse)
                     if (k.status == KeyStatus.COOLDOWN || k.status == KeyStatus.ERROR) {
                         SecondaryButton("Aktifkan", onClick = onReset, icon = NineIcons.Refresh)
