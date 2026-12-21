@@ -18,7 +18,7 @@ class CanvasTool(private val store: CanvasStore) : AgentTool {
             "window.Chart, tanpa import pustaka lain — langsung jalan di aplikasi), atau kode lengkap satu file (type=code + language). action=create untuk baru; action=update untuk mengganti " +
             "seluruh isi (versi baru); action=edit untuk mengganti potongan old_text → new_text. Jawaban di chat cukup ringkasan singkat. " +
             "type=playground: alat interaktif di aplikasi (kontrol + pratinjau + tombol Kirim ke agent); content = JSON " +
-            "{\"template\": design|palette|regex|concept|review-doc|diff|codemap|icon|easing|schedule|chart|flow|wireframe|responsive|form|chatfmt|custom, " +
+            "{\"template\": studio|design|palette|regex|concept|review-doc|diff|codemap|icon|easing|schedule|chart|flow|wireframe|responsive|form|chatfmt|custom, " +
             "\"data\": {...}} — concept {topic,nodes:[{id,label,desc,group}],edges:[[a,b,label]]}; review-doc {path,suggestions:[{id,before,after,reason}]}; " +
             "diff {diff}; chart {name,csv}; responsive {url}; custom {html} (satu file, panggil PG.send(teks))."
     override val parameters = Schema.obj(

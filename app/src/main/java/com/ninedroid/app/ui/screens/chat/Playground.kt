@@ -74,7 +74,8 @@ object Playground {
 
     /** Langsung dipakai, tanpa data proyek. */
     val direct = listOf(
-        Template("design", "Desain UI", "Warna, sudut, jarak, font komponen → kode Compose", NineIcons.Sparkle),
+        Template("studio", "Desain dari teks", "Tulis keinginanmu → 3 variasi desain lengkap, ketuk bagian untuk diubah", NineIcons.Sparkle),
+        Template("design", "Penyetel komponen", "Warna, sudut, jarak, font komponen → kode Compose", NineIcons.Edit),
         Template("palette", "Palet & tema", "Palet dari satu warna + cek kontras → kode tema", NineIcons.Eye),
         Template("regex", "Regex · JSON · cURL", "Uji pola, jelajahi JSON, rakit permintaan API", NineIcons.Terminal),
         Template("brandkit", "Brand kit", "11 gaya siap pakai: warna, font, sudut, ikon → dipasang ke proyek", NineIcons.Star),

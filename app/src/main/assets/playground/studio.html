@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Desain dari teks</title><link rel="stylesheet" href="pg.css"><script src="pg.js"></script>
+<style>
+  body { padding-bottom: 40px; }
+  .stage { position: relative; margin-top: 10px; border-radius: var(--r); border: 1px solid var(--line); overflow: hidden;
+    background: repeating-conic-gradient(#17171c 0 25%, #121216 0 50%) 0 0/18px 18px; }
+  .stage .frame { position: absolute; left: 0; top: 0; transform-origin: 0 0; border: 0; background: #fff; }
+  .vtabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+  .vtabs button { flex: 0 0 auto; }
+  .note { color: var(--text2); font-size: 13px; margin: 8px 0 0; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .pick { margin-top: 10px; background: var(--surface); border: 1px solid var(--accent); border-radius: var(--r); padding: 12px; }
+  .pick code { display: block; font: 11px/1.4 var(--mono); color: var(--text3); white-space: pre-wrap; word-break: break-all; max-height: 72px; overflow: hidden; margin: 6px 0 8px; }
+  .hint { font-size: 12px; color: var(--text3); margin-top: 6px; }
+  .toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text2); }
+  textarea.brief { font: 15px/1.5 system-ui, sans-serif; min-height: 110px; }
+</style></head>
+<body>
+<script>
+(function () {
+  const D = PG.data || {};
+  const V = Array.isArray(D.variants) ? D.variants.filter(v => v && v.html) : [];
+  const w = PG.el('div', { class: 'pg-wrap' });
+
+  // ---------- Tanpa variasi: formulir brief → agent membuat 3 variasi ----------
+  if (!V.length) {
+    PG.head('Desain dari teks', 'Ceritakan yang kamu mau — agent membuat 3 variasi desain lengkap, memeriksanya sendiri, lalu kamu pilih.');
+    document.body.append(w);
+    let platform = 'hp', style = 'Bebas (biar agent yang pilih)';
+    const brief = PG.el('textarea', { class: 'brief', placeholder: 'Mis. halaman login aplikasi kopi untuk anak muda, hangat dan modern, ada login Google' });
+    w.append(PG.el('h2', {}, 'Apa yang mau dibuat?'), brief);
+    PG.h2(w, 'Untuk');
+    PG.seg(w, '', [{ v: 'hp', t: 'Layar aplikasi HP' }, { v: 'web', t: 'Halaman website' }], platform, v => platform = v);
+    PG.h2(w, 'Arah gaya');
+    PG.seg(w, '', ['Bebas (biar agent yang pilih)', 'Minimal & bersih', 'Berani & kontras', 'Hangat & ramah', 'Elegan & mewah',
+      'Ceria & playful', 'Gelap & teknis', 'Editorial / majalah'], style, v => style = v);
+    const go = PG.el('button', { class: 'btn primary', style: { width: '100%', marginTop: '16px' } }, 'Buat 3 variasi');
+    go.addEventListener('click', () => {
+      const b = brief.value.trim();
+      if (!b) return PG.toast('Tulis dulu desain yang kamu mau');
+      PG.send(`Buatkan desain: ${b}\nUntuk: ${platform === 'web' ? 'halaman website (responsif HP & desktop)' : 'layar aplikasi HP'}. ` +
+        `Arah gaya: ${style}.\nIkuti skill desain-frontend. Buat 3 variasi dengan arah gaya yang benar-benar berbeda (tata letak, tipografi, ` +
+        `warna — bukan sekadar ganti warna), konten nyata berbahasa Indonesia. Di VPS pakai tool design_studio (render + audit + perbaiki ` +
+        `sampai bagus); tanpa VPS pakai kanvas type=playground template "studio" dengan data {brief, platform, variants:[{name, note, html}]}.`);
+    });
+    w.append(go, PG.el('p', { class: 'hint' }, 'Tips: sebut isi layar, suasana, dan target penggunanya. Makin jelas, makin bagus hasilnya.'));
+    return;
+  }
+
+  // ---------- Ada variasi: pilih, ketuk elemen untuk diubah, ekspor ----------
+  let cur = 0, dev = D.platform === 'web' ? 'desktop' : 'hp', tap = false, picked = null;
+  const DEV = { hp: 390, tablet: 820, desktop: 1280 };
+  PG.head(PG.title || 'Desain', (D.brief ? D.brief.slice(0, 140) : '') || `${V.length} variasi`);
+  document.body.append(w);
+
+  const tabs = PG.el('div', { class: 'vtabs' });
+  const note = PG.el('p', { class: 'note' });
+  const devSeg = PG.el('div', { class: 'seg', style: { marginTop: '10px' } });
+  const stage = PG.el('div', { class: 'stage' });
+  const frame = PG.el('iframe', { class: 'frame', title: 'Pratinjau desain' });
+  stage.append(frame);
+  const tapToggle = PG.el('label', { class: 'toggle' }, PG.el('input', { type: 'checkbox' }), 'Mode ketuk: ketuk elemen untuk diubah');
+  const pickBox = PG.el('div');
+  w.append(tabs, note, devSeg, PG.el('div', { style: { marginTop: '10px' } }, tapToggle), stage, pickBox);
+
+  // Skrip pemilih elemen yang disuntikkan ke dalam desain.
+  const PICKER = `<script>(function(){var on=false,last=null;
+    function sel(e){var p=[];while(e&&e.nodeType===1&&e.tagName!=='HTML'){var s=e.tagName.toLowerCase();
+      if(e.id){s+='#'+e.id;p.unshift(s);break;}var c=(e.className&&typeof e.className==='string')?e.className.trim().split(/\\s+/).slice(0,2).join('.'):'';
+      if(c)s+='.'+c;var i=1,x=e;while((x=x.previousElementSibling))if(x.tagName===e.tagName)i++;if(i>1)s+=':nth-of-type('+i+')';p.unshift(s);e=e.parentElement;}
+      return p.slice(-4).join(' > ');}
+    window.addEventListener('message',function(m){if(m.data&&m.data.pgTap!==undefined){on=m.data.pgTap;if(!on&&last){last.style.outline=last._o||'';last=null;}}});
+    document.addEventListener('click',function(ev){if(!on)return;ev.preventDefault();ev.stopPropagation();var e=ev.target;
+      if(last)last.style.outline=last._o||'';last=e;e._o=e.style.outline;e.style.outline='3px solid #e5383b';e.style.outlineOffset='2px';
+      parent.postMessage({pgPick:{sel:sel(e),tag:e.tagName.toLowerCase(),text:(e.innerText||'').trim().slice(0,80),html:e.outerHTML.slice(0,320)}},'*');},true);
+  })();<\/script>`;
+
+  function inject(html) {
+    const i = html.toLowerCase().lastIndexOf('</body>');
+    return i >= 0 ? html.slice(0, i) + PICKER + html.slice(i) : html + PICKER;
+  }
+  function fit() {
+    const W = stage.clientWidth || 360, dw = DEV[dev], sc = Math.min(1, W / dw);
+    let h = 900;
+    try { h = Math.min(6000, Math.max(500, frame.contentDocument.documentElement.scrollHeight)); } catch (e) {}
+    frame.style.width = dw + 'px'; frame.style.height = h + 'px'; frame.style.transform = `scale(${sc})`;
+    stage.style.height = Math.round(h * sc) + 'px';
+    if (sc < 1 && dw <= 400) { frame.style.left = '0'; }
+  }
+  function render() {
+    tabs.innerHTML = '';
+    V.forEach((v, i) => {
+      const b = PG.el('button', { class: 'chip' + (i === cur ? ' on' : '') }, `${i + 1}. ${v.name || 'Variasi'}`);
+      b.addEventListener('click', () => { cur = i; picked = null; render(); });
+      tabs.append(b);
+    });
+    note.textContent = V[cur].note || '';
+    devSeg.innerHTML = '';
+    [['hp', 'HP'], ['tablet', 'Tablet'], ['desktop', 'Desktop']].forEach(([k, t]) => {
+      const b = PG.el('button', { class: k === dev ? 'on' : '' }, t);
+      b.addEventListener('click', () => { dev = k; render(); });
+      devSeg.append(b);
+    });
+    frame.onload = () => { fit(); setTimeout(fit, 400); frame.contentWindow.postMessage({ pgTap: tap }, '*'); };
+    frame.srcdoc = inject(V[cur].html);
+    drawPick();
+  }
+  tapToggle.querySelector('input').addEventListener('change', e => {
+    tap = e.target.checked; picked = null; drawPick();
+    try { frame.contentWindow.postMessage({ pgTap: tap }, '*'); } catch (x) {}
+    if (tap) PG.toast('Ketuk bagian desain yang mau diubah');
+  });
+  window.addEventListener('message', m => { if (m.data && m.data.pgPick) { picked = m.data.pgPick; drawPick(); } });
+  window.addEventListener('resize', fit);
+
+  const ref = () => `studio id="${D.id || ''}", variasi ${cur + 1} "${V[cur].name || ''}" (${V[cur].path || 'file HTML'})`;
+  function drawPick() {
+    pickBox.innerHTML = '';
+    if (!picked) return;
+    const inp = PG.el('textarea', { placeholder: 'Ubah apa? Mis. buat lebih menonjol, ganti jadi ikon, teks lebih singkat…', style: { fontFamily: 'system-ui, sans-serif' } });
+    const quick = PG.el('div', { class: 'bar' });
+    ['Lebih menonjol', 'Lebih kecil & tenang', 'Ganti warnanya', 'Perbaiki jaraknya', 'Hapus bagian ini'].forEach(q => {
+      const b = PG.el('button', { class: 'chip' }, q); b.addEventListener('click', () => { inp.value = q; }); quick.append(b);
+    });
+    const send = PG.el('button', { class: 'btn primary', style: { marginTop: '8px' } }, 'Ubah bagian ini');
+    send.addEventListener('click', () => {
+      const t = inp.value.trim(); if (!t) return PG.toast('Tulis perubahan yang diinginkan');
+      PG.send(`Revisi desain ${ref()}: pada elemen \`${picked.sel}\`${picked.text ? ` ("${picked.text}")` : ''} → ${t}.\n` +
+        `Ubah HANYA bagian itu (sesuaikan sekitarnya bila perlu agar tetap rapi), lalu tampilkan lagi lewat design_studio dengan id yang sama ` +
+        `(sertakan semua variasi; yang lain tidak berubah).\nCuplikan elemen: ${picked.html}`);
+    });
+    pickBox.append(PG.el('div', { class: 'pick' }, PG.el('b', {}, 'Elemen dipilih: '), picked.text || picked.tag, PG.el('code', {}, picked.sel), inp, quick, send));
+  }
+
+  // Tombol tindakan.
+  const act = PG.el('div', { class: 'bar' });
+  const mk = (t, cls, fn) => { const b = PG.el('button', { class: 'btn small' + (cls ? ' ' + cls : '') }, t); b.addEventListener('click', fn); act.append(b); };
+  mk('Pakai ini & perhalus', 'primary', () => PG.send(`Saya pilih ${ref()}. Perhalus jadi versi final (detail, keadaan kosong/error, ` +
+    `konsistensi jarak & tipografi), cek lagi hasil render-nya, lalu tampilkan lewat design_studio dengan id yang sama berisi variasi ini saja.`));
+  mk('3 variasi baru', '', () => PG.send(`Buat 3 variasi baru untuk desain studio id="${D.id || ''}" (brief: ${D.brief || '-'}) dengan arah yang berbeda ` +
+    `dari semua variasi sebelumnya. Tampilkan lewat design_studio dengan id yang sama.`));
+  mk('→ Kode Compose', '', () => PG.send(`Ubah ${ref()} menjadi layar Jetpack Compose: pakai brand kit & komponen ui_kit bila ada (buat brand kit ` +
+    `dari warna & font desain ini bila belum), tulis ke proyek Android yang aktif, lalu build untuk memastikan.`));
+  mk('→ Halaman web', '', () => PG.send(`Jadikan ${ref()} halaman website yang siap terbit: rapikan, pastikan responsif HP & desktop, ` +
+    `lalu terbitkan dengan publish_preview dan beri saya tautannya.`));
+  mk('→ Gambar PNG', '', () => PG.send(`Ambil screenshot satu halaman penuh ${ref()} (browse full_page, versi ${dev === 'desktop' ? 'desktop' : 'HP'}) ` +
+    `dan kirim file PNG-nya ke saya.`));
+  mk('Salin HTML', '', () => PG.copy(V[cur].html));
+  mk('Bagikan HTML', '', () => PG.share(((V[cur].name || 'desain').replace(/[^\w-]+/g, '-')) + '.html', 'text/html', V[cur].html));
+  w.append(act, PG.el('p', { class: 'hint' }, 'Aktifkan Mode ketuk, ketuk bagian desain, tulis perubahannya — hanya bagian itu yang diubah agent.'));
+  render();
+})();
+</script>
+</body></html>

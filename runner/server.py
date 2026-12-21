@@ -32,7 +32,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.22.0"
+VERSION = "1.23.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -567,6 +567,27 @@ TOOLS = [
             "title": {"type": "string"}, "out": {"type": "string"},
             "concepts": {"type": "array", "items": {"type": "object"}},
         }},
+    },
+    {
+        "name": "design_studio",
+        "description": ("Studio desain ala Claude: kamu menulis 1–3 VARIASI desain lengkap (masing-masing satu file HTML mandiri, CSS di dalam, "
+                        "konten nyata dalam bahasa pengguna, bukan lorem ipsum) dengan arah gaya yang BENAR-BENAR berbeda. Runner menyimpan, "
+                        "merender versi HP (dan desktop bila platform=web), menjalankan audit otomatis (luapan, teks terpotong, kontras, "
+                        "target sentuh), lalu screenshot-nya DIKIRIM KE KAMU untuk dilihat. Perbaiki yang kurang lalu panggil lagi dengan id "
+                        "yang sama (maks. 2 putaran) sebelum melapor. Hasil tampil di Playground 'studio' tempat pengguna memilih variasi, "
+                        "mengetuk elemen untuk diubah, dan mengekspor (Compose/web/PNG). Ikuti /work/brand/brand.json bila ada."),
+        "inputSchema": {"type": "object", "properties": {
+            "workspace": WS_PROP,
+            "id": {"type": "string", "description": "id studio dari panggilan sebelumnya (untuk revisi); kosong = studio baru"},
+            "title": {"type": "string", "description": "Judul singkat, mis. 'Login aplikasi kopi'"},
+            "brief": {"type": "string", "description": "Permintaan pengguna (ringkas)"},
+            "platform": {"type": "string", "enum": ["hp", "web"], "description": "hp = layar aplikasi seluler; web = halaman website"},
+            "variants": {"type": "array", "description": "1–3 variasi", "items": {"type": "object", "properties": {
+                "name": {"type": "string", "description": "Nama arah gaya, mis. 'Hangat & organik'"},
+                "note": {"type": "string", "description": "1 kalimat: ide utama desainnya"},
+                "html": {"type": "string", "description": "Dokumen HTML lengkap"}}}},
+            "review": {"type": "boolean", "description": "Render + audit + screenshot (default true)"},
+        }, "required": ["variants"]},
     },
     {
         "name": "ui_icon",
@@ -1732,6 +1753,67 @@ def _android_res(ws: str, project: str):
         if c.is_dir():
             return c
     return None
+
+
+def tool_design_studio(a):
+    """Simpan variasi desain → render & audit (bila bukan mode ringan) → Playground 'studio' + screenshot untuk dilihat model."""
+    ws = ws_name(a.get("workspace", "default"))
+    items = a.get("variants") or []
+    if isinstance(items, str):
+        items = json.loads(items)
+    items = [v for v in items if isinstance(v, dict) and str(v.get("html") or "").strip()][:3]
+    if not items:
+        raise ValueError("variants wajib: 1–3 objek {name, note, html}")
+    title = str(a.get("title") or a.get("brief") or "Desain")[:60]
+    sid = re.sub(r"[^a-z0-9-]", "", str(a.get("id") or "").lower())[:40] or (
+        re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:28] + "-" + secrets.token_hex(2))
+    platform = "web" if str(a.get("platform") or "").lower() == "web" else "hp"
+    folder = f"desain/{sid}"
+    base = safe_join(ws_path(ws), folder)
+    base.mkdir(parents=True, exist_ok=True)
+    review = a.get("review", True) is not False and not LITE
+    out_vars, images, lines = [], [], []
+    for i, v in enumerate(items, 1):
+        name = str(v.get("name") or f"Variasi {i}")[:40]
+        html = str(v["html"])
+        if "<html" not in html.lower():
+            html = ("<!doctype html><html lang=\"id\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" "
+                    "content=\"width=device-width,initial-scale=1\"></head><body>" + html + "</body></html>")
+        fname = f"{i}-" + (re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:24] or "variasi") + ".html"
+        (base / fname).write_text(html)
+        rel = f"{folder}/{fname}"
+        out_vars.append({"name": name, "note": str(v.get("note") or "")[:200], "html": html, "path": "/work/" + rel})
+        if not review:
+            continue
+        for dev in (["mobile", "desktop"] if platform == "web" else ["mobile"]):
+            try:
+                res = exec_json(ws, ["python3", "/opt/9r-bin/browse.py", json.dumps({
+                    "url": ("/work/" + rel) if not NO_DOCKER else str(base / fname), "device": dev, "wait_ms": 700,
+                    "screenshot": True, "preview_full": True, "audit": True, "out_dir": f"/work/{folder}/_shots"})], timeout=120)
+            except Exception as e:
+                lines.append(f"- {name} ({dev}): render gagal — {str(e)[:160]}")
+                continue
+            issues = (res.get("audit") or []) + ["Error JS: " + x for x in (res.get("console_errors") or [])[:3]]
+            lines.append(f"- {name} ({dev}): " + ("; ".join(issues) if issues else "audit otomatis lolos"))
+            prev = host_path(ws, res.get("preview", ""))
+            if prev.is_file() and len(images) < 6:
+                images.append({"mime": "image/jpeg", "data": base64.b64encode(prev.read_bytes()).decode()})
+    data = {"id": sid, "brief": str(a.get("brief") or "")[:600], "platform": platform, "variants": out_vars}
+    op = {"id": "studio-" + sid, "title": "Desain: " + title, "type": "playground", "language": "",
+          "content": json.dumps({"template": "studio", "data": data}, ensure_ascii=False)}
+    if review and not images:
+        head = (f"{len(out_vars)} variasi disimpan di /work/{folder}/, tetapi render gagal:\n" + "\n".join(lines) +
+                "\nPeriksa kodenya sendiri (kontras, jarak, luapan di layar 360px). Playground 'Desain' tetap tampil untuk pengguna.")
+    elif review:
+        head = (f"{len(out_vars)} variasi disimpan di /work/{folder}/ dan dirender — screenshot terlampir (LIHAT dengan teliti). "
+                "Audit otomatis:\n" + "\n".join(lines) + "\n\nPeriksa juga sendiri: hierarki & fokus, jarak yang konsisten, "
+                "tipografi berkarakter (bukan font bawaan generik), kontras, tidak ada yang terpotong, tidak terasa seperti template. "
+                f"Bila ada yang kurang, perbaiki lalu panggil design_studio lagi dengan id=\"{sid}\" (maks. 2 putaran). "
+                "Bila sudah bagus: beri tahu pengguna 1–2 kalimat per variasi; Playground 'Desain' sudah tampil untuk memilih & mengubah.")
+    else:
+        head = (f"{len(out_vars)} variasi disimpan di /work/{folder}/ (tanpa render" + (" — mode ringan" if LITE else "") +
+                "). Playground 'Desain' tampil untuk pengguna; periksa ulang kodenya sendiri (kontras, jarak, luapan di layar 360px).")
+    return {"text": head, "images": images, "canvas_ops": [op]}
 
 
 def tool_make_app_icon(a):
@@ -3604,9 +3686,10 @@ def tool_web_fetch(a):
 
 AGENT_TOOLS = ["shell", "job_status", "write_files", "read_file", "list_files", "file_link", "build_android",
                "publish_preview", "browse", "transcribe", "service", "database"]
-PLAYGROUND_TEMPLATES = ["design", "palette", "regex", "concept", "review-doc", "diff", "codemap", "icon", "easing", "schedule",
+PLAYGROUND_TEMPLATES = ["studio", "design", "palette", "regex", "concept", "review-doc", "diff", "codemap", "icon", "easing", "schedule",
                         "chart", "flow", "wireframe", "responsive", "form", "chatfmt", "typography", "brandkit", "custom"]
 PLAYGROUND_HELP = (
+    "Desain lengkap (mockup/layar/halaman): pakai tool design_studio (render + audit), bukan canvas. "
     "Template & data: design/palette/regex/easing/schedule/icon/form/chatfmt/wireframe/flow (data opsional: nilai awal); "
     "concept {topic, nodes:[{id,label,desc,group}], edges:[[from,to,label]]} untuk peta konsep belajar; "
     "review-doc {path, suggestions:[{id,before,after,reason}]} untuk saran perbaikan dokumen yang diterima/ditolak pengguna; "
@@ -4495,7 +4578,7 @@ CORE_RUNNER = ["shell", "job_status", "write_files", "read_file", "list_files", 
                "publish_preview", "browse", "transcribe", "service", "database", "schedule", "workspace",
                "semantic_search", "ocr", "image_tools", "clean_audio", "local_image", "huggingface",
                "make_app_icon", "ui_icon", "vectorize", "brand_kit", "fonts", "ui_kit", "i18n", "icon_audit",
-               "edit_file", "grep", "glob"]
+               "edit_file", "grep", "glob", "design_studio"]
 
 VERIFY_NUDGE = ("[Pemeriksaan 9droid] Kamu mengubah kode tapi belum membuktikannya. Jalankan cek tercepat yang relevan (compile/tes/"
                 "buka halaman dengan browse path lokal), perbaiki bila gagal, lalu tulis laporan akhir: yang diubah, bukti singkat, link/hasil. "
@@ -5887,6 +5970,7 @@ COMPACT_DESC = {
 }
 PRELOAD = [
     (r"ikon|icon|logo|launcher", ["make_app_icon", "ui_icon", "vectorize"]),
+    (r"desain|design|mockup|mock-up|tampilan|landing|ui\b|ux\b|layar|halaman|poster|kartu nama|studio", ["design_studio", "fonts", "brand_kit"]),
     (r"font|tipografi|huruf", ["fonts"]),
     (r"brand|tema|warna|palet|gaya desain|design system", ["brand_kit", "ui_kit"]),
     (r"apk|android|aplikasi hp|aplikasi android|compose|play ?store", ["build_android", "android_scaffold", "ui_kit"]),
@@ -7542,7 +7626,7 @@ HANDLERS = {
     "schedule": tool_schedule, "workspace": tool_workspace,
     "semantic_search": tool_semantic_search, "ocr": tool_ocr, "image_tools": tool_image_tools, "clean_audio": tool_clean_audio,
     "local_image": tool_local_image, "huggingface": tool_huggingface,
-    "make_app_icon": tool_make_app_icon, "ui_icon": tool_ui_icon, "vectorize": tool_vectorize, "brand_kit": tool_brand_kit,
+    "make_app_icon": tool_make_app_icon, "design_studio": tool_design_studio, "ui_icon": tool_ui_icon, "vectorize": tool_vectorize, "brand_kit": tool_brand_kit,
     "fonts": tool_fonts, "ui_kit": tool_ui_kit, "i18n": tool_i18n, "icon_audit": tool_icon_audit,
     "edit_file": tool_edit_file, "grep": tool_grep, "glob": tool_glob,
 }

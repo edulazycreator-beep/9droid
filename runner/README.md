@@ -73,6 +73,13 @@ pengguna apa adanya, indeks jangkar). Hasil tool lama diarsipkan ke `/work/.9dro
 dan diganti jejak satu baris, jadi agent tidak perlu menjalankan ulang perintah. File yang dibuat lewat shell ikut
 dicatat, dan nama seperti `nama2.py` / `nama_new.py` memunculkan peringatan file duplikat.
 
+## Studio desain (ala Claude)
+
+Tool `design_studio`: agent menulis 1–3 variasi desain HTML, runner menyimpannya di `/work/desain/<id>/`, merender versi HP
+(dan desktop untuk web), menjalankan audit otomatis (luapan, teks terpotong, kontras, target sentuh), lalu screenshot-nya
+dikirim ke agent untuk diperiksa dan diperbaiki. Hasilnya tampil di Playground "Desain dari teks": pilih variasi, ketuk
+elemen untuk diubah, atau ekspor ke Compose / halaman web / PNG.
+
 ## Keamanan
 
 - Server hanya mendengarkan di `127.0.0.1`. Akses dari luar lewat HTTPS (Cloudflare Tunnel atau Caddy) dan wajib memakai token.

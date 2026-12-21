@@ -157,8 +157,22 @@ khas visual yang membuatnya diingat. Hindari default AI: gradasi ungu-biru, kart
 - Gambar nyata/ilustrasi yang relevan (generate_image/local_image) lebih baik dari placeholder abu-abu.
 - Isi realistis (nama, harga, teks Indonesia sungguhan), bukan lorem ipsum.
 
+## Gaya yang hidup, bukan kaku
+- Hierarki tegas: satu fokus utama per layar (ukuran, bobot, warna), sisanya tenang. Variasikan ukuran — jangan semua seragam.
+- Detail kecil yang membuatnya terasa dirancang: ikon bergaris konsisten (ui_icon), sudut & bayangan yang sama di seluruh desain,
+  latar bertekstur/berlapis halus, foto/ilustrasi asli, label kecil huruf kapital berjarak, angka besar untuk data penting.
+- Font asli lewat Google Fonts (<link>) dengan pasangan berkarakter (mis. Fraunces + Inter, Space Grotesk + IBM Plex Sans).
+- Tata letak tidak selalu kartu bertumpuk: coba grid asimetris, blok warna penuh, teks besar menimpa gambar, daftar ringkas.
+
+## Alur desain ala Claude (permintaan "desain/mockup/tampilan")
+1. Buat 3 VARIASI dengan arah benar-benar berbeda (tata letak + tipografi + warna), masing-masing satu file HTML lengkap.
+2. Di VPS: tool design_studio → lihat screenshot & hasil audit → perbaiki → panggil lagi dengan id sama (maks. 2 putaran).
+   Tanpa VPS: kanvas type=playground, content {"template":"studio","data":{"brief","platform":"hp|web","variants":[{name,note,html}]}}.
+3. Laporkan singkat (1 kalimat per variasi). Pengguna memilih, mengetuk elemen untuk diubah, atau mengekspor dari Playground.
+4. Revisi "pada elemen X": ubah HANYA elemen itu, sisanya identik.
+
 ## Wajib dicek
-Buka hasilnya dengan browse (device mobile DAN desktop), lihat screenshot, perbaiki yang terpotong/bertabrakan/terlalu padat."""
+Buka hasilnya (design_studio / browse, HP DAN desktop untuk web), lihat screenshot, perbaiki yang terpotong/bertabrakan/terlalu padat."""
         ),
         SkillStore.Skill(
             "analisis-data",
@@ -191,6 +205,7 @@ Pakai saat pengguna minta "playground", alat interaktif, atau keputusannya lebih
 (warna/desain, data/grafik, review saran, peta konsep, alur layar, susunan UI).
 1. Pilih template bawaan bila cocok — tool canvas, type=playground, template + data:
    design, palette, regex, icon, easing, schedule, flow, wireframe, form, chatfmt, brandkit (data opsional = nilai awal);
+   studio {brief, platform:"hp"|"web", variants:[{name, note, html}]} — desain lengkap 1–3 variasi (di VPS pakai design_studio);
    typography {pairs:[{heading, body, note}]} — di VPS lebih praktis pakai fonts action=pairs;
    concept {topic, nodes:[{id,label,desc,group}], edges:[[dari,ke,label]]} — 8–20 konsep, deskripsi 1 kalimat;
    review-doc {path, suggestions:[{id,before,after,reason}]} — baca dokumennya dulu (read_file), saran konkret & kutip teks asli;
