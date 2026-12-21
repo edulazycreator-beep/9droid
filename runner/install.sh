@@ -317,6 +317,8 @@ fi
 cat > /usr/local/bin/9runner <<'CLI'
 #!/usr/bin/env bash
 # Perintah bantu 9droid Runner.
+# Butuh root (membaca /etc/9runner/env & mengelola layanan): pengguna biasa otomatis dialihkan lewat sudo.
+if [ "$(id -u)" != 0 ]; then exec sudo -E "$0" "$@"; fi
 set -a; . /etc/9runner/env; set +a
 url() {
   if [ -n "${RUNNER_PUBLIC_URL:-}" ]; then echo "$RUNNER_PUBLIC_URL"; return; fi

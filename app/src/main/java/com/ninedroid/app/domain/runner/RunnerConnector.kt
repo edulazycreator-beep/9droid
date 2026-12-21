@@ -87,7 +87,8 @@ class RunnerConnector(
             val token: String
             if ('#' in text) {
                 url = text.substringBefore('#').trim()
-                token = text.substringAfter('#').trim()
+                // Baris panjang yang terlipat di terminal kadang tersalin dengan spasi/baris baru di tengah token.
+                token = text.substringAfter('#').replace(Regex("\\s+"), "")
             } else {
                 val parts = text.split(Regex("\\s+"))
                 require(parts.size >= 2) { "Format: https://alamat/mcp#TOKEN" }
@@ -95,7 +96,9 @@ class RunnerConnector(
                 token = parts[1]
             }
             require(url.startsWith("https://") || url.startsWith("http://")) { "Alamat harus diawali https://" }
-            require(token.length >= 16) { "Token terlalu pendek — salin seluruh baris dari perintah 9runner" }
+            require(token.length >= 16) {
+                "Token terlalu pendek — kodenya terpotong. Di VPS jalankan: sudo 9runner, lalu salin seluruh baris https://…#… sampai habis"
+            }
             val clean = url.trimEnd('/')
             val full = if (clean.endsWith("/mcp")) clean else "$clean/mcp"
             return Clean.token(full) to Clean.secret(token)
