@@ -32,7 +32,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.20.0"
+VERSION = "1.21.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -1097,6 +1097,52 @@ def tool_workspace(a):
         names = sorted(p.name for p in WS_DIR.iterdir() if p.is_dir()) if WS_DIR.exists() else []
         return "Aktif: " + ", ".join(names) + ("\nDiarsipkan: " + ", ".join(archived_workspaces()) if archived_workspaces() else "")
     raise ValueError("action: find | import | snapshot | snapshots | restore | workspaces")
+
+
+_SCAN_SKIP = {"node_modules", "build", "dist", "target", "__pycache__", "venv", "Pods", "vendor"}
+
+
+def changed_files(base: Path, since: float, limit: int = 30, budget: float = 0.8) -> list:
+    """File di /work yang dibuat/diubah sejak `since` (dipakai setelah perintah shell; folder besar & tersembunyi dilewati)."""
+    out, t0 = [], time.time()
+    for root, dirs, files in os.walk(base):
+        dirs[:] = [d for d in dirs if d not in _SCAN_SKIP and not d.startswith(".")]
+        for f in files:
+            fp = os.path.join(root, f)
+            try:
+                if os.stat(fp).st_mtime >= since - 1:
+                    out.append(os.path.relpath(fp, base))
+            except OSError:
+                pass
+        if len(out) >= limit or time.time() - t0 > budget:
+            break
+    return sorted(out)[:limit]
+
+
+DUP_RX = re.compile(r"^(?P<stem>.+?)(?:[ _.-]?(?:v?\d{1,2}|new|baru|fix|fixed|final|copy|salinan|old|lama|backup|bak|alt|tmp|temp|revisi|rev\d*))$", re.I)
+
+
+def duplicate_hint(base: Path, rels: list, fresh=None) -> str:
+    """Penjaga file duplikat: nama2.py / nama_new.py / nama_v2.py padahal nama.py sudah ada → peringatan."""
+    notes = []
+    for rel in rels:
+        if fresh is not None and rel not in fresh:
+            continue
+        p_ = Path(rel)
+        m = DUP_RX.match(p_.stem)
+        if not m:
+            continue
+        orig = p_.with_name(m.group("stem").rstrip(" _.-") + p_.suffix)
+        try:
+            if str(orig) != rel and safe_join(base, str(orig)).is_file():
+                notes.append(f"/work/{rel} ↔ /work/{orig}")
+        except ValueError:
+            pass
+    if not notes:
+        return ""
+    return ("\n⚠️ Kemungkinan file duplikat: " + "; ".join(notes[:5]) + ". Utamakan MENGEDIT file yang sudah ada (edit_file) "
+            "daripada membuat salinan. Bila salinan ini tidak dibutuhkan, hapus lalu pakai file aslinya; bila memang perlu, "
+            "sebutkan alasannya ke pengguna.")
 
 
 def record_session_files(run, paths, ws=None):
@@ -4687,6 +4733,8 @@ def engine_call(run, messages, tools, temperature, on_text=None, endpoints=None,
     run["usage"]["completion"] += ct
     run["model"] = data.get("model") or eps[0].get("model")
     ep = next((e for e in eps if e.get("model") and e["model"] in str(run["model"])), eps[0])
+    if endpoints is None and ep_window(ep) >= 8_000:
+        run["_ctx_used"] = ep_window(ep)
     run["cost_usd"] = run.get("cost_usd", 0.0) + (pt * float(ep.get("price_in") or 1.0) + ct * float(ep.get("price_out") or 3.0)) / 1e6
     check_budget(run)
     return data
@@ -4732,9 +4780,48 @@ CTX_DEFAULT = 128_000  # token, bila jendela konteks model tidak diketahui
 SUMMARY_MARK = "[Ringkasan progres]"
 
 
+# Tabel jendela konteks (cadangan bila aplikasi tidak mengirimnya) — dicocokkan dengan nama model, pola terpanjang menang.
+CTX_TABLE = [
+    (r"claude", 200_000), (r"gpt-5", 400_000), (r"gpt-4\.1", 1_000_000), (r"gpt-4o|o[134]-|o[134]$", 128_000),
+    (r"gemini", 1_000_000), (r"deepseek", 128_000), (r"qwen3?-coder", 256_000), (r"qwen", 128_000),
+    (r"kimi|moonshot", 256_000), (r"grok-4", 256_000), (r"grok", 128_000), (r"glm-4\.[56]", 200_000), (r"glm", 128_000),
+    (r"llama-?4", 1_000_000), (r"llama", 128_000), (r"mistral|codestral|devstral", 128_000), (r"minimax", 1_000_000),
+    (r"gpt-oss", 128_000), (r"hermes", 128_000),
+]
+
+
+def model_window(model: str) -> int:
+    m = str(model or "").lower()
+    best = (0, 0)
+    for pat, win in CTX_TABLE:
+        hit = re.search(pat, m)
+        if hit and len(hit.group(0)) > best[0]:
+            best = (len(hit.group(0)), win)
+    return best[1]
+
+
+def ep_window(ep: dict) -> int:
+    v = int((ep or {}).get("context_window") or 0)
+    return v if v >= 8_000 else model_window((ep or {}).get("model"))
+
+
 def ctx_window(run, agent=None) -> int:
-    v = int((agent or {}).get("context_window") or run.get("context_window") or 0)
+    """Ala Hermes: jendela konteks model UTAMA yang benar-benar melayani (bukan yang terkecil di grup)."""
+    v = int((agent or {}).get("context_window") or 0)
+    if v >= 8_000:
+        return v
+    if (agent or {}).get("_endpoints"):
+        v = ep_window(agent["_endpoints"][0])
+        if v >= 8_000:
+            return v
+    v = int(run.get("_ctx_used") or 0) or (ep_window(run["endpoints"][0]) if run.get("endpoints") else 0) \
+        or int(run.get("context_window") or 0)
     return v if v >= 8_000 else CTX_DEFAULT
+
+
+def ctx_threshold(win: int) -> int:
+    """Ambang pemadatan ala Hermes: 50%, tetapi minimal 75% untuk jendela < 512K (jarang memadatkan → jarang lupa)."""
+    return int(win * (0.50 if win >= 512_000 else 0.75))
 
 
 def _tail_start(messages, budget_tokens: int) -> int:
@@ -4751,68 +4838,210 @@ def _tail_start(messages, budget_tokens: int) -> int:
     return max(i, 2)
 
 
+def _tool_names(messages) -> dict:
+    """tool_call_id → (nama tool, argumen singkat)."""
+    out = {}
+    for m in messages:
+        for c in m.get("tool_calls") or []:
+            fn = c.get("function") or {}
+            try:
+                a = json.loads(fn.get("arguments") or "{}")
+            except ValueError:
+                a = {}
+            arg = ""
+            if isinstance(a, dict):
+                arg = str(a.get("command") or a.get("path") or a.get("query") or a.get("url") or a.get("action") or "")
+            out[c.get("id", "")] = (fn.get("name") or "tool", re.sub(r"\s+", " ", arg)[:140])
+    return out
+
+
+def _digest(content: str) -> str:
+    """Jejak satu baris hasil tool: exit code, baris error, dan baris terakhir — agent tahu hasilnya tanpa menjalankan ulang."""
+    lines = [l.strip() for l in content.splitlines() if l.strip()]
+    bits = []
+    ex = re.search(r"exit(?:_| )code[:= ]+(-?\d+)", content, re.I)
+    if ex:
+        bits.append(f"exit {ex.group(1)}")
+    errs = [l[:160] for l in lines if re.search(r"(?i)error|gagal|exception|failed|traceback", l)][:2]
+    if errs:
+        bits.append("error: " + " | ".join(errs))
+    if lines:
+        bits.append("akhir: " + lines[-1][:160])
+    return f"{len(content)} karakter" + ("; " + "; ".join(bits) if bits else "")
+
+
+def archive_tool_results(run, messages, upto: int, keep_recent_assistant: int = 0) -> int:
+    """Simpan hasil tool lama yang panjang ke /work/.9droid/pruned/ lalu ganti dengan jejak singkat + lokasi arsip
+    (ala cache/pruned Hermes) — bisa dibaca ulang dengan read_file, tidak perlu menjalankan ulang perintahnya."""
+    names = _tool_names(messages)
+    try:
+        d = ws_path(run["workspace"]) / ".9droid" / "pruned"
+        d.mkdir(parents=True, exist_ok=True)
+        if not run.get("_arch_clean"):
+            run["_arch_clean"] = True
+            for old_ in d.iterdir():  # arsip lebih dari 7 hari dibuang
+                if time.time() - old_.stat().st_mtime > 7 * 86_400:
+                    old_.unlink(missing_ok=True)
+    except Exception:
+        d = None
+    n = 0
+    for m in messages[1:upto]:
+        c = m.get("content") if m.get("role") == "tool" else None
+        if not isinstance(c, str) or len(c) <= 200 or c.startswith(("[Arsip hasil tool", "[Hasil tool lama")):
+            continue
+        tool, arg = names.get(m.get("tool_call_id", ""), ("tool", ""))
+        where = ""
+        if d is not None:
+            run["_arch_n"] = int(run.get("_arch_n") or 0) + 1
+            f = d / f"{run['id']}-{run['_arch_n']}.txt"
+            try:
+                f.write_text(f"# {tool} {arg}\n\n{c}")
+                where = f" · arsip lengkap: /work/.9droid/pruned/{f.name}"
+            except OSError:
+                pass
+        m["content"] = f"[Arsip hasil tool] {tool}({arg}) → {_digest(c)}{where}. Sudah dijalankan — jangan ulangi; baca arsipnya bila butuh detail."
+        n += 1
+    return n
+
+
 def compact_context(run, messages, agent, scope, it, last_prompt_tokens=0) -> bool:
-    """Pemadatan ala Hermes: hanya saat konteks >50% jendela model.
-    1) hasil tool lama (di luar ekor) diganti catatan singkat; 2) bila masih besar, bagian tengah diringkas terstruktur."""
+    """Pemadatan ala Hermes: ambang 50% (min. 75% untuk jendela < 512K) dari model utama.
+    Bagian tengah SELALU diringkas dari hasil aslinya (tidak pernah dikosongkan tanpa ringkasan); hasil tool lama
+    diarsipkan ke file dan diganti jejak satu baris. Gagal meringkas → cadangan: arsip + jejak saja."""
     win = ctx_window(run, agent)
-    trigger = int(win * 0.5)
+    trigger = ctx_threshold(win)
     cur = max(int(last_prompt_tokens or 0), int(msgs_size(messages) / 3.5))
     if cur <= trigger:
         return False
+    last = run.setdefault("_sum_at", {}).get(scope, -99)
+    if it - last < 2:
+        return False
+    run["_sum_at"][scope] = it
     tail_budget = min(max(int(win * 0.025), 10_000), 25_000, int(trigger * 0.4))
     ts = _tail_start(messages, tail_budget)
-    pruned = 0
-    for m in messages[1:ts]:
-        c = m.get("content") if m.get("role") == "tool" else None
-        if isinstance(c, str) and len(c) > 200 and not c.startswith("[Hasil tool lama"):
-            errs = [l[:200] for l in c.splitlines() if re.search(r"(?i)error|gagal|exception|failed|traceback", l)][:5]
-            m["content"] = "[Hasil tool lama dihapus untuk menghemat konteks — baca/jalankan ulang bila perlu]" + \
-                           ("\nBaris penting: " + " | ".join(errs) if errs else "")
-            pruned += 1
-    if pruned:
-        run.setdefault("_pruned_at", {})[scope] = it
-        new_step(run, "ROUTING", "🗜️ Konteks dirapikan", output=f"{pruned} hasil tool lama dikosongkan (konteks >50% jendela model).")
-    last = run.setdefault("_sum_at", {}).get(scope, -99)
-    if msgs_size(messages) / 3.5 > trigger * 0.85 and it - last >= 3:
-        run["_sum_at"][scope] = it
-        summarize_middle(run, messages, agent, _tail_start(messages, tail_budget))
-        run.setdefault("_pruned_at", {})[scope] = it
+    if not summarize_middle(run, messages, agent, ts):
+        n = archive_tool_results(run, messages, ts)
+        if n:
+            new_step(run, "ROUTING", "🗜️ Konteks dirapikan", output=f"Ringkasan gagal dibuat — {n} hasil tool lama diarsipkan "
+                     "(jejak singkat + file arsip tetap ada).")
+    # Hasil tool yang sangat panjang di ekor (sudah dijawab model) ikut dijadikan jejak + arsip.
+    ts2 = _tail_start(messages, tail_budget)
+    last_asst = max((i for i, m in enumerate(messages) if m.get("role") == "assistant"), default=0)
+    names = _tool_names(messages)
+    for i in range(ts2, last_asst):
+        m = messages[i]
+        if m.get("role") == "tool" and isinstance(m.get("content"), str) and len(m["content"]) > 6_000:
+            holder = [{"role": "assistant", "tool_calls": [{"id": m.get("tool_call_id", ""), "function": {
+                "name": names.get(m.get("tool_call_id", ""), ("tool", ""))[0],
+                "arguments": json.dumps({"command": names.get(m.get("tool_call_id", ""), ("", ""))[1]})}}]}, m]
+            archive_tool_results(run, holder, 2)
+    run.setdefault("_pruned_at", {})[scope] = it
     return True
 
 
-def summarize_middle(run, messages, agent=None, tail_start=None):
-    """Bagian tengah diringkas dengan template tetap; ringkasan sebelumnya diperbarui, bukan diulang dari nol."""
-    if len(messages) < 8:
-        return
+ANCHOR_RX = re.compile(r"(/work/[\w./@+-]+|https?://[^\s)\]\"']+|\b[0-9a-f]{7,40}\b(?=.*commit)|#\d{2,6}\b|v\d+\.\d+\.\d+)")
+
+
+def _anchors(middle) -> list:
+    """Indeks jangkar ala Hermes: path, URL, versi, nomor PR/issue, dan baris error dari bagian yang diringkas."""
+    seen, out = set(), []
+    for m in middle:
+        c = str(m.get("content") or "")
+        for x in ANCHOR_RX.findall(c):
+            x = x.rstrip(".,;:")
+            if x not in seen and len(x) > 4 and "/.9droid/" not in x:
+                seen.add(x)
+                out.append(x)
+        if m.get("role") == "tool":
+            for l in c.splitlines():
+                l = l.strip()
+                if re.search(r"(?i)\b(error|exception|traceback|failed|gagal)\b", l) and l[:160] not in seen:
+                    seen.add(l[:160])
+                    out.append("⚠ " + l[:160])
+    return out[-60:]
+
+
+def _sample(text: str, limit: int) -> str:
+    """Potong teks panjang dengan mengambil awal + akhir (bagian tengah disampel), bukan hanya awalnya."""
+    if len(text) <= limit:
+        return text
+    h = int(limit * 0.6)
+    return text[:h] + f"\n…[{len(text) - limit} karakter disampel]…\n" + text[-(limit - h):]
+
+
+def summarize_middle(run, messages, agent=None, tail_start=None) -> bool:
+    """Ringkasan terstruktur ala Hermes untuk bagian tengah: diperbarui (bukan dari nol), dibuat dari hasil ASLI tool,
+    ditambah log sesi, indeks jangkar, dan semua pesan pengguna apa adanya. Hasil tool asli diarsipkan ke file."""
+    if len(messages) < 6:
+        return False
     ts = tail_start if tail_start is not None else _tail_start(messages, 15_000)
     head, middle, tail = messages[:2], messages[2:ts], messages[ts:]
     if len(middle) < 3:
-        return
+        return False
+    win = ctx_window(run, agent)
     prev = next((str(m.get("content")) for m in middle if str(m.get("content") or "").startswith(SUMMARY_MARK)), "")
-    transcript = "\n".join(f"{m.get('role')}: {str(m.get('content') or '')[:1500]}"
-                           + (" " + json.dumps([c['function']['name'] for c in m.get('tool_calls', [])]) if m.get('tool_calls') else "")
-                           for m in middle if not str(m.get("content") or "").startswith(SUMMARY_MARK))[:80_000]
-    words = min(1500, max(400, int(msgs_size(middle) / 3.5 * 0.2 / 1.4)))
+    names = _tool_names(messages)
+    body = [m for m in middle if not str(m.get("content") or "").startswith(SUMMARY_MARK)]
+    per = max(1200, min(6000, int(160_000 / max(1, len(body)))))
+    rows = []
+    for m in body:
+        role = m.get("role")
+        c = str(m.get("content") or "") if not isinstance(m.get("content"), list) else "[gambar]"
+        if role == "tool":
+            tool, arg = names.get(m.get("tool_call_id", ""), ("tool", ""))
+            rows.append(f"HASIL {tool}({arg}):\n{_sample(c, per)}")
+        elif role == "assistant":
+            calls = ", ".join(f"{names.get(x.get('id', ''), ('?', ''))[0]}({names.get(x.get('id', ''), ('', ''))[1]})"
+                              for x in m.get("tool_calls") or [])
+            rows.append("AGENT: " + _sample(c, per) + (f"\n→ memanggil: {calls}" if calls else ""))
+        else:
+            rows.append(f"{str(role).upper()}: {_sample(c, per)}")
+    transcript = _sample("\n\n".join(rows), 200_000)
+    content_tokens = msgs_size(body) / 3.5
+    budget = int(max(2_000, min(content_tokens * 0.20, min(win * 0.05, 12_000))))
+    words = max(400, int(budget / 1.4))
     try:
         data = engine_call(run, [{"role": "system", "content": (
-            f"Padatkan riwayat kerja agent supaya ia bisa melanjutkan tanpa kehilangan hal penting (maks ±{words} kata). Pakai PERSIS "
-            "bagian ini: ## Tujuan (permintaan & batasan pengguna, kutip kalimat penting) ## Progres (yang sudah selesai) "
-            "## Keputusan Penting ## File Relevan (path + perubahan/isi penting) ## Langkah Berikutnya ## Konteks Kritis "
-            "(error yang sudah dicoba & penyebabnya, link yang sudah diberikan, nilai/ID penting). Jangan menambah info yang tidak ada."
-            + (" Ada ringkasan sebelumnya: PERBARUI ringkasan itu dengan riwayat baru, jangan mulai dari nol." if prev else ""))},
-                                 {"role": "user", "content": (("Ringkasan sebelumnya:\n" + prev + "\n\nRiwayat baru:\n") if prev else "") + transcript}],
-                           [], 0.2, endpoints=run.get("explore_endpoints") or order_fastest(run["endpoints"]), deep=False)
-        summary = data["choices"][0]["message"].get("content") or ""
+            f"Kamu memadatkan riwayat kerja agent supaya ia bisa melanjutkan TANPA mengulang pekerjaan. Maks ±{words} kata. "
+            "Pakai PERSIS bagian berikut:\n## Tujuan\n## Batasan & Preferensi\n## Progres\n### Selesai\n### Sedang dikerjakan\n"
+            "### Terhambat\n## Keputusan Penting\n## File Relevan (path persis; tandai dibaca/dibuat/diubah + isi penting)\n"
+            "## Perintah yang Sudah Dijalankan (perintah → hasil singkat; agar tidak diulang)\n## Langkah Berikutnya\n"
+            "## Konteks Kritis (nilai, ID, pesan error persis, konfigurasi)\n## Log Sesi (kronologis singkat)\n"
+            "Jangan menambah info yang tidak ada di riwayat."
+            + (" Ada ringkasan sebelumnya: PERBARUI — pindahkan yang sudah tuntas dari Sedang dikerjakan ke Selesai, tambah "
+               "progres baru, buang detail usang." if prev else ""))},
+            {"role": "user", "content": (("Ringkasan sebelumnya:\n" + prev + "\n\nRiwayat baru:\n") if prev else "") + transcript}],
+            [], 0.2, endpoints=run.get("explore_endpoints") or order_fastest(run["endpoints"]), deep=False)
+        summary = (data["choices"][0]["message"].get("content") or "").strip()
     except Exception:
-        return
-    if not summary.strip():
-        return
+        return False
+    if len(summary) < 40:
+        return False
+    # Hasil asli diarsipkan sebelum bagian tengah dibuang (bisa dibaca ulang dengan read_file).
+    archive_tool_results(run, messages, ts)
+    users = [str(m.get("content") or "") for m in body if m.get("role") == "user"
+             and not str(m.get("content") or "").startswith("[Sistem]")]
+    anchors = _anchors(body)
+    files = session_files(run.get("session_id") or "")[-40:]
     todo = run.get("todos_text") or ""
-    messages[:] = head + [{"role": "assistant", "content": SUMMARY_MARK + "\n" + summary + (f"\n\n[Daftar tugas]\n{todo}" if todo else "")},
-                          {"role": "user", "content": "[Sistem] Riwayat lama sudah dipadatkan (isi file yang dibaca sebelumnya tidak lagi di "
-                                                      "konteks — baca ulang bagian yang perlu sebelum mengedit). Lanjutkan dari langkah terakhir."}] + tail
-    new_step(run, "ROUTING", "🗜️ Konteks dipadatkan", output="Bagian tengah diringkas (Tujuan, Progres, Keputusan, File, Langkah berikutnya, "
-             "Konteks kritis); pesan awal & langkah terbaru tetap utuh.")
+    extra = ""
+    if users:
+        extra += "\n\n## Pesan Pengguna (apa adanya)\n" + "\n".join("> " + _sample(u, 1500).replace("\n", "\n> ") for u in users[-12:])
+    if anchors:
+        extra += "\n\n## Indeks Jangkar\n" + "\n".join("- " + a for a in anchors)
+    if files:
+        extra += "\n\n## File Sesi Ini\n" + "\n".join("- " + f for f in files)
+    if todo:
+        extra += f"\n\n## Daftar Tugas\n{todo}"
+    extra += "\n\n(Hasil tool lama diarsipkan di /work/.9droid/pruned/ — baca dengan read_file bila butuh detail; jangan jalankan ulang " \
+             "perintah yang tercatat sudah berhasil. Detail percakapan lama juga bisa dicari dengan search_past_chats.)"
+    messages[:] = head + [{"role": "assistant", "content": SUMMARY_MARK + "\n" + summary + extra},
+                          {"role": "user", "content": "[Sistem] Riwayat lama sudah dipadatkan. Lanjutkan dari Langkah Berikutnya — jangan "
+                                                      "mengulang yang sudah Selesai; edit file yang ada, jangan membuat salinan baru."}] + tail
+    new_step(run, "ROUTING", "🗜️ Konteks dipadatkan", output=f"Bagian tengah ({len(body)} pesan) diringkas ala Hermes: tujuan, progres, "
+             f"keputusan, file, perintah yang sudah jalan, log sesi + {len(users)} pesanmu apa adanya, {len(anchors)} jangkar. "
+             "Hasil tool asli diarsipkan.")
+    return True
 
 
 def tool_run_script(run, agent, args, depth, step) -> str:
@@ -4974,7 +5203,33 @@ def exec_tool(run, agent, name, args, depth, parent_step):
                 new_step(run, "ROUTING", "Workspace dikunci", output=f"Agent meminta '{args['workspace']}', tetap dipakai '{run['workspace']}'.",
                          parent=parent_step)
             args["workspace"] = run["workspace"]
+        t_call = time.time()
+        pre_new = set()
+        if name == "write_files":
+            fl0 = args.get("files") or []
+            for f0 in ([fl0] if isinstance(fl0, dict) else fl0):
+                if isinstance(f0, dict):
+                    rel0 = _norm_rel(str(f0.get("path", "")))
+                    try:
+                        if not safe_join(ws_path(run["workspace"]), rel0).exists():
+                            pre_new.add(rel0)
+                    except ValueError:
+                        pass
         out = HANDLERS[name](args)
+        if name == "write_files" and isinstance(out, str) and pre_new:
+            out += duplicate_hint(ws_path(run["workspace"]), sorted(pre_new))
+        if name == "shell" and isinstance(out, str) and not READONLY_SHELL.match(str(args.get("command") or "")):
+            # File yang dibuat lewat shell (cat > x, python, unzip, …) ikut dicatat — tidak hilang setelah konteks dipadatkan.
+            try:
+                base_ = ws_path(run["workspace"])
+                ch = changed_files(base_, t_call)
+                if ch:
+                    before = set(_norm_rel(x.split(":/work/", 1)[-1]) for x in session_files(run.get("session_id") or ""))
+                    record_session_files(run, ch)
+                    out += "\n[File baru/berubah: " + ", ".join("/work/" + c for c in ch[:15]) + (" …" if len(ch) > 15 else "") + "]"
+                    out += duplicate_hint(base_, ch, fresh={c for c in ch if c not in before})
+            except Exception:
+                pass
         if name == "write_files":
             fl = args.get("files") or []
             paths_ = [str(f.get("path", "")) for f in ([fl] if isinstance(fl, dict) else fl) if isinstance(f, dict)]
@@ -6082,6 +6337,10 @@ def _chat_run_thread(run):
         else:
             msgs = list(run.pop("_history", []))
             msgs.append({"role": "user", "content": run["input"]})
+            # Pengaman ala Hermes (85%): riwayat yang sudah terlalu panjang dipadatkan SEBELUM agent mulai.
+            win = ctx_window(run, run["agent"])
+            if len(msgs) >= 6 and msgs_size(msgs) / 3.5 > win * 0.85:
+                summarize_middle(run, msgs, run["agent"], _tail_start(msgs, min(25_000, int(win * 0.15))))
         text = agent_loop(run, run["agent"], msgs, 0, None)
         if run.get("_limit"):
             text = (text or "").rstrip() + "\n\n_⏸ Batas langkah tercapai — progres disimpan. Ketik **lanjutkan** untuk meneruskan dari checkpoint._"

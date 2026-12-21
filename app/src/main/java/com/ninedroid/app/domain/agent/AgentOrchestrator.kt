@@ -295,7 +295,7 @@ class AgentOrchestrator(
             var calls: List<ToolCall> = emptyList()
             var finishReason: String? = null
 
-            // Ala Hermes: konteks baru dirapikan setelah >50% jendela model — agent tidak "lupa" lalu membaca ulang.
+            // Ala Hermes: konteks baru dirapikan setelah 50% jendela (min. 75% untuk jendela < 512K) — agent jarang "lupa".
             val compactAt = compactThreshold(lastRoute?.model)
             if (estimateChars(messages) > compactAt) compactOldToolResults(messages, compactAt / 2)
             if (iteration > 1) {
@@ -971,13 +971,14 @@ private fun compactOldToolResults(messages: MutableList<LlmMessage>, budget: Int
         val r = messages[i] as LlmMessage.ToolResult
         if (r.content.length <= COMPACT_KEEP + 200) continue
         val cut = r.content.take(COMPACT_KEEP) +
-            "\n…[hasil lama dipangkas ${r.content.length - COMPACT_KEEP} karakter untuk menghemat konteks; panggil tool lagi bila butuh detailnya]"
+            "\n…[${r.content.length - COMPACT_KEEP} karakter hasil lama dipangkas untuk menghemat konteks. Tool ini SUDAH dijalankan — " +
+            "jangan diulang; baca ulang bagian tertentu hanya bila benar-benar perlu]"
         total -= r.content.length - cut.length
         messages[i] = r.copy(content = cut)
     }
 }
 
-private const val CONTEXT_COMPACT_CHARS = 220_000 // model tak dikenal: anggap 128 rb token → ringkas di ±50%
+private const val CONTEXT_COMPACT_CHARS = 336_000 // model tak dikenal: anggap 128 rb token → ringkas di ±75%
 private const val HARD_STEP_CAP = 250
 
 private class IterTiming(val iteration: Int, val model: String, val llmMs: Long, val pt: Int, val ct: Int, val tools: List<String>) {
@@ -1005,11 +1006,12 @@ const val BUDGET_TOOL = "batas_biaya"
 
 /**
  * Ambang peringkasan konteks dalam karakter, mengikuti context window model:
- * ringkas saat ~50% jendela terisi (≈3,5 karakter/token). Model tak dikenal → 100k karakter.
+ * ala Hermes: 50% jendela, minimal 75% untuk jendela < 512K (≈3,5 karakter/token). Model tak dikenal → anggap 128K.
  */
 private fun compactThreshold(model: String?): Int {
     if (model.isNullOrBlank() || !PricingCatalog.isKnown(model)) return CONTEXT_COMPACT_CHARS
-    return (PricingCatalog.contextWindow(model) * 0.5 * 3.5).toInt().coerceIn(60_000, 600_000)
+    val win = PricingCatalog.contextWindow(model)
+    return (win * (if (win >= 512_000) 0.5 else 0.75) * 3.5).toInt().coerceIn(60_000, 1_200_000)
 }
 
 private fun estimateChars(messages: List<LlmMessage>): Int = messages.sumOf { m ->

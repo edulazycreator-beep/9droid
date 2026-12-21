@@ -75,7 +75,12 @@ class RemoteChat(
     ): String {
         // Berpikir dalam otomatis untuk tugas besar (sama seperti di HP).
         val deepThink = deepThinkRequested || com.ninedroid.app.domain.agent.TaskClassifier.isHeavy(input)
-        val eps = vps.endpoints(agent.routerGroupId, max = 5)
+        // Jendela konteks tiap endpoint ikut dikirim: runner memakai jendela model yang benar-benar melayani (ala Hermes).
+        val eps = vps.endpoints(agent.routerGroupId, max = 5).map { ep ->
+            val w = (ep["model"] as? String)?.takeIf { com.ninedroid.app.domain.pricing.PricingCatalog.isKnown(it) }
+                ?.let { com.ninedroid.app.domain.pricing.PricingCatalog.contextWindow(it) } ?: 0
+            if (w > 0) ep + ("context_window" to w) else ep
+        }
         require(eps.isNotEmpty()) { "Tidak ada API key aktif untuk agent ini" }
         val visible = agents.getVisible()
         val s = settings.current
@@ -149,7 +154,7 @@ class RemoteChat(
         eps.mapNotNull { ep ->
             (ep["model"] as? String)?.takeIf { com.ninedroid.app.domain.pricing.PricingCatalog.isKnown(it) }
                 ?.let { com.ninedroid.app.domain.pricing.PricingCatalog.contextWindow(it) }
-        }.minOrNull() ?: 0
+        }.firstOrNull() ?: 0
 
     private suspend fun mcpServersFor(agent: AgentProfileEntity): List<Map<String, Any?>> {
         val wanted = agent.toolList().filter { it.startsWith("mcp:") }.map { it.removePrefix("mcp:") }.toSet()

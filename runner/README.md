@@ -65,6 +65,14 @@ yang tampil ke bot itu. Hanya akun yang mengirim kode tersebut yang dilayani. Ag
 yang sama; percakapan ikut masuk Riwayat aplikasi saat sinkron aktif. Di Telegram: `/baru` percakapan baru, `/stop`
 hentikan, balas `ya` / `tidak` saat diminta izin.
 
+## Konteks panjang (ala Hermes)
+
+Konteks dipadatkan saat mencapai 50% jendela model utama (minimal 75% untuk model < 512K). Bagian tengah selalu
+diringkas dari hasil aslinya (tujuan, progres, keputusan, file, perintah yang sudah jalan, log sesi, semua pesan
+pengguna apa adanya, indeks jangkar). Hasil tool lama diarsipkan ke `/work/.9droid/pruned/` (dihapus setelah 7 hari)
+dan diganti jejak satu baris, jadi agent tidak perlu menjalankan ulang perintah. File yang dibuat lewat shell ikut
+dicatat, dan nama seperti `nama2.py` / `nama_new.py` memunculkan peringatan file duplikat.
+
 ## Keamanan
 
 - Server hanya mendengarkan di `127.0.0.1`. Akses dari luar lewat HTTPS (Cloudflare Tunnel atau Caddy) dan wajib memakai token.
