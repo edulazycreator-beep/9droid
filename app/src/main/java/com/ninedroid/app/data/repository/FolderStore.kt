@@ -63,7 +63,32 @@ class FolderStore(context: Context) {
     fun move(sessionId: String, folderId: String?) =
         saveLinks(if (folderId == null) _links.value - sessionId else _links.value + (sessionId to folderId))
 
+    // --- Arsip: chat disembunyikan dari daftar tanpa dihapus ---
+    private val _archived = MutableStateFlow(prefs.getStringSet("archived", emptySet()).orEmpty().toSet())
+    val archived: StateFlow<Set<String>> = _archived.asStateFlow()
+
+    fun setArchived(sessionIds: Collection<String>, on: Boolean) {
+        val next = if (on) _archived.value + sessionIds else _archived.value - sessionIds.toSet()
+        prefs.edit().putStringSet("archived", next).apply()
+        _archived.value = next
+    }
+
+    // --- Chat samaran: tidak tampil di riwayat, tidak disinkron, tidak mengisi ingatan; dihapus saat ditinggal ---
+    private val _incognito = MutableStateFlow(prefs.getStringSet("incognito", emptySet()).orEmpty().toSet().also { incognitoNow = it })
+    val incognito: StateFlow<Set<String>> = _incognito.asStateFlow()
+
+    fun setIncognito(sessionId: String, on: Boolean) {
+        val next = if (on) _incognito.value + sessionId else _incognito.value - sessionId
+        prefs.edit().putStringSet("incognito", next).commit()
+        _incognito.value = next
+        incognitoNow = next
+    }
+
     companion object {
+        /** Salinan cepat id chat samaran untuk tool & sinkron (tanpa perlu akses ke store). */
+        @Volatile var incognitoNow: Set<String> = emptySet()
+        fun isIncognito(sessionId: String?): Boolean = sessionId != null && sessionId in incognitoNow
+
         /** Id pengetahuan (dokumen) milik folder di KnowledgeStore. */
         fun knowledgeId(folderId: String) = "folder-$folderId"
     }

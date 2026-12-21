@@ -103,7 +103,9 @@ private data class LocalState(
     val planFirst: Boolean = false,
     /** Chat yang baru dihapus dan masih bisa diurungkan (disembunyikan dulu, dihapus permanen setelah jeda). */
     val pendingDelete: Set<String> = emptySet(),
-    val undoSessionId: String? = null
+    val undoSessionId: String? = null,
+    /** Chat baru berikutnya dibuat sebagai chat samaran. */
+    val incognitoNext: Boolean = false
 )
 
 /** Penanda akhir jawaban "mode rencana" — memunculkan tombol Jalankan / Ubah rencana. */
@@ -183,7 +185,13 @@ data class ChatUiState(
     /** Mode VPS aktif (runner terhubung & Mode VPS menyala). */
     val vpsActive: Boolean = false,
     /** Kesehatan koneksi VPS dari panggilan terakhir (hijau/merah/abu di bawah kolom input). */
-    val vpsHealth: com.ninedroid.app.domain.runner.RunnerApi.Health = com.ninedroid.app.domain.runner.RunnerApi.Health.UNKNOWN
+    val vpsHealth: com.ninedroid.app.domain.runner.RunnerApi.Health = com.ninedroid.app.domain.runner.RunnerApi.Health.UNKNOWN,
+    /** Chat yang diarsipkan (disembunyikan dari Riwayat, tidak dihapus). */
+    val archived: Set<String> = emptySet(),
+    /** Chat yang dibuka (atau chat baru berikutnya) adalah chat samaran. */
+    val incognito: Boolean = false,
+    /** Saran pesan lanjutan untuk jawaban terakhir. */
+    val followUps: List<String> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -236,6 +244,20 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         .distinctUntilChanged()
         .flatMapLatest { id -> id?.let { chatRepo.messages(it) } ?: flowOf(emptyList()) }
 
+    private val flags = combine(container.folderStore.archived, container.folderStore.incognito) { a, i -> a to i }
+
+    /** id pesan jawaban → saran lanjutan. */
+    private val followUpsFlow = MutableStateFlow<Pair<String, List<String>>?>(null)
+    private val followAsked = mutableSetOf<String>()
+
+    private data class ViewBits(
+        val local: LocalState,
+        val runs: Map<String, ActiveRun>,
+        val unseen: Set<String>,
+        val flags: Pair<Set<String>, Set<String>>,
+        val followUps: Pair<String, List<String>>?
+    )
+
     private val extras = combine(
         container.settingsRepository.settings,
         container.providerRepository.keys,
@@ -262,17 +284,22 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
         chatRepo.sessions,
         messagesFlow,
         agentRepo.agents,
-        combine(viewLocal, activeRunsFlow, unseen) { a, b, c -> Triple(a, b, c) },
+        combine(viewLocal, activeRunsFlow, unseen, flags, followUpsFlow) { a, b, c, d, e -> ViewBits(a, b, c, d, e) },
         extras
-    ) { allSessions, messages, agents, triple, extra ->
-        val (st, runs, unseenIds) = triple
-        val sessions = if (st.pendingDelete.isEmpty()) allSessions else allSessions.filter { it.id !in st.pendingDelete }
+    ) { allSessions0, messages, agents, bits, extra ->
+        val st = bits.local
+        val runs = bits.runs
+        val unseenIds = bits.unseen
+        val (archivedIds, incognitoIds) = bits.flags
+        val allSessions = if (st.pendingDelete.isEmpty()) allSessions0 else allSessions0.filter { it.id !in st.pendingDelete }
+        // Chat samaran tidak pernah tampil di Riwayat.
+        val sessions = if (incognitoIds.isEmpty()) allSessions else allSessions.filter { it.id !in incognitoIds }
         // Kunci daftar harus unik: pesan ganda (mis. hasil sinkron VPS) membuat LazyColumn crash.
         @Suppress("NAME_SHADOWING") val messages = messages.distinctBy { it.id }
         val selected = agents.firstOrNull { it.id == st.selectedAgentId }
             ?: agents.firstOrNull { it.isDefault }
             ?: agents.firstOrNull()
-        val session = sessions.firstOrNull { it.id == st.sessionId }
+        val session = allSessions.firstOrNull { it.id == st.sessionId }
         val pending = messages.drop(session?.summarizedCount ?: 0)
         val q = st.searchQuery.trim().lowercase()
         ChatUiState(
@@ -305,7 +332,10 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             planFirst = st.planFirst,
             skills = listOf(SkillStore.Skill("vps", "Kerjakan di VPS — tetap jalan walau HP mati", "")) + extra.skills,
             vpsActive = extra.vpsActive,
-            vpsHealth = extra.vpsHealth
+            vpsHealth = extra.vpsHealth,
+            archived = archivedIds,
+            incognito = if (st.sessionId == null) st.incognitoNext else st.sessionId in incognitoIds,
+            followUps = bits.followUps?.takeIf { (mid, _) -> mid == messages.lastOrNull()?.id && !st.streaming.active }?.second.orEmpty()
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatUiState())
 
@@ -316,6 +346,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
     fun openSession(id: String?) {
         // Pekerjaan di chat lain tetap berjalan di latar; kita hanya berpindah tampilan.
         if (id != null) unseen.update { it - id }
+        leaveIncognito(except = id)
         viewModelScope.launch {
             val session = id?.let { chatRepo.getSession(it) }
             sessionAllowedTools.clear()
@@ -332,7 +363,35 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun newChat() {
         manualAgent = false
+        local.update { it.copy(incognitoNext = false) }
         openSession(null)
+    }
+
+    /** Nyalakan/matikan chat samaran untuk chat baru (sebelum pesan pertama). */
+    fun toggleIncognito() {
+        val sid = local.value.sessionId
+        if (sid != null) {
+            // Sudah di dalam chat: mulai chat samaran baru.
+            openSession(null)
+            local.update { it.copy(incognitoNext = true) }
+        } else local.update { it.copy(incognitoNext = !it.incognitoNext) }
+    }
+
+    /** Chat samaran yang ditinggalkan langsung dihapus (bila tidak sedang bekerja). */
+    private fun leaveIncognito(except: String?) {
+        val cur = local.value.sessionId ?: return
+        if (cur == except || !container.folderStore.incognito.value.contains(cur)) return
+        if (slots.value.containsKey(cur)) return // dihapus saat dibuka lagi / saat aplikasi dibuka berikutnya
+        viewModelScope.launch {
+            purgeSession(cur)
+            container.folderStore.setIncognito(cur, false)
+        }
+    }
+
+    // --- Arsip ---
+    fun setArchived(ids: Set<String>, on: Boolean) {
+        container.folderStore.setArchived(ids, on)
+        if (on) local.update { it.copy(notice = if (ids.size == 1) "Chat diarsipkan · lihat di Riwayat → Arsip" else "${ids.size} chat diarsipkan") }
     }
 
     private val guestPrefs by lazy { container.appContext.getSharedPreferences("ninedroid_guest", android.content.Context.MODE_PRIVATE) }
@@ -1123,6 +1182,10 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
                 ?: chatRepo.createSession(title, agent.id).also { s ->
                     local.update { it.copy(sessionId = s.id) }
                     if (container.settingsRepository.current.guestMode) markGuestSession(s.id)
+                    if (local.value.incognitoNext) {
+                        container.folderStore.setIncognito(s.id, true)
+                        local.update { it.copy(incognitoNext = false) }
+                    }
                     // Chat baru yang dimulai dari dalam folder langsung masuk folder itu.
                     pendingFolderId?.let { container.folderStore.move(s.id, it) }
                     pendingFolderId = null
@@ -1531,12 +1594,50 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     }
 
     init {
+        // Chat samaran dari sesi aplikasi sebelumnya dihapus.
+        viewModelScope.launch {
+            container.folderStore.incognito.value.filter { it != local.value.sessionId }.forEach { id ->
+                runCatching { purgeSession(id) }
+                container.folderStore.setIncognito(id, false)
+            }
+        }
+        watchFollowUps()
         // Ambil hasil tugas VPS / jadwal / chat VPS yang selesai saat aplikasi ditutup.
         viewModelScope.launch {
             runCatching { container.vpsTasks.sync() }
             runCatching { container.remoteChat.syncPending(skip = local.value.sessionId?.let { container.remoteChat.pendingFor(it) }) }
             watchVpsTasks()
             resumeRemote(local.value.sessionId)
+        }
+    }
+
+    /**
+     * Saran lanjutan: dibuat sekali untuk jawaban terakhir yang baru selesai (≤10 menit), memakai grup Utilitas.
+     * Chat lama yang dibuka ulang tidak memicu panggilan baru.
+     */
+    private fun watchFollowUps() {
+        viewModelScope.launch {
+            combine(messagesFlow, viewLocal.map { it.sessionId to it.streaming.active }.distinctUntilChanged()) { msgs, (sid, busy) ->
+                Triple(sid, busy, msgs.lastOrNull())
+            }.distinctUntilChanged { a, b -> a.first == b.first && a.second == b.second && a.third?.id == b.third?.id && a.third?.content?.length == b.third?.content?.length }
+                .collect { (sid, busy, last) ->
+                    val s = container.settingsRepository.current
+                    if (sid == null || busy || last == null || last.role != MessageRole.ASSISTANT || last.isError) return@collect
+                    if (!s.followUps || s.guestMode || s.offlineOnly) return@collect
+                    if (last.id in followAsked || System.currentTimeMillis() - last.createdAt > 10 * 60_000L) return@collect
+                    if (last.content.isBlank() || last.content.contains(PLAN_MARKER)) return@collect
+                    followAsked += last.id
+                    launch {
+                        runCatching {
+                            val msgs = chatRepo.getMessages(sid)
+                            val q = msgs.lastOrNull { it.role == MessageRole.USER }?.content.orEmpty()
+                            val agent = state.value.selectedAgent
+                            val group = s.utilityGroupId ?: agent?.routerGroupId
+                            val list = container.summarizer.followUps(group, q, last.content)
+                            if (list.isNotEmpty()) followUpsFlow.value = last.id to list
+                        }
+                    }
+                }
         }
     }
 

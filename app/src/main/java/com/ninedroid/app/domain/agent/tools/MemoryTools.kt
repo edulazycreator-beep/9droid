@@ -27,7 +27,16 @@ class MemoryTool(private val store: MemoryStore) : AgentTool {
         "id" to Schema.string("id ingatan (untuk update/delete)")
     )
 
-    override suspend fun execute(args: JsonObject): String = when (args.string("action")?.lowercase()) {
+    override suspend fun execute(args: JsonObject): String {
+        val action = args.string("action")?.lowercase()
+        // Chat samaran tidak boleh mengisi atau mengubah ingatan.
+        if (action != "list" && com.ninedroid.app.data.repository.FolderStore.isIncognito(currentCoroutineContext()[ChatSessionScope]?.sessionId)) {
+            return "Ini chat samaran — ingatan tidak diubah. Beri tahu pengguna bila ia meminta sesuatu diingat."
+        }
+        return act(action, args)
+    }
+
+    private suspend fun act(action: String?, args: JsonObject): String = when (action) {
         "save" -> {
             val text = args.string("text") ?: throw IllegalArgumentException("text wajib")
             val item = store.add(text)
@@ -70,7 +79,7 @@ class SearchPastChatsTool(private val chats: ChatRepository) : AgentTool {
         val words = q.split(Regex("\\s+")).filter { it.length >= 2 }.take(3).ifEmpty { listOf(q) }
         val hits = linkedMapOf<String, MessageEntity>()
         for (w in words) {
-            chats.searchMessages(w, 60).filter { it.sessionId != current }.forEach { hits.putIfAbsent(it.id, it) }
+            chats.searchMessages(w, 60).filter { it.sessionId != current && !com.ninedroid.app.data.repository.FolderStore.isIncognito(it.sessionId) }.forEach { hits.putIfAbsent(it.id, it) }
         }
         if (hits.isEmpty()) return "Tidak ada chat lama yang memuat \"$q\"."
         // Utamakan pesan yang memuat lebih banyak kata kunci, lalu yang terbaru.

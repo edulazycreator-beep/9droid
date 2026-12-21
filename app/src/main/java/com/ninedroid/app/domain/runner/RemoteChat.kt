@@ -128,7 +128,7 @@ class RemoteChat(
             // Tool ElevenLabs di VPS (key hanya disimpan di memori run, tidak ditulis ke disk).
             "elevenlabs_key" to elevenKey(),
             "elevenlabs_voice" to s.voiceName.takeIf { it.startsWith("el:") }?.removePrefix("el:"),
-            "memory_enabled" to s.memoryEnabled,
+            "memory_enabled" to (s.memoryEnabled && !com.ninedroid.app.data.repository.FolderStore.isIncognito(session.id)),
             "skills" to skills.all().map { mapOf("name" to it.name, "instructions" to it.instructions) },
             "mcp_servers" to withContext(Dispatchers.IO) { runCatching { mcpServersFor(agent) }.getOrDefault(emptyList()) },
             "knowledge" to withContext(Dispatchers.IO) { runCatching { knowledge.exportChunks(agent.id) }.getOrDefault(emptyList()) },
@@ -269,7 +269,7 @@ class RemoteChat(
                 }
             }
         }
-        for (m in run.objs("memory_ops")) {
+        if (!com.ninedroid.app.data.repository.FolderStore.isIncognito(sessionId)) for (m in run.objs("memory_ops")) {
             runCatching {
                 when (m.str("action")) {
                     "save" -> memory.add(m.str("text").orEmpty())

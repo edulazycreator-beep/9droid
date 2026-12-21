@@ -117,7 +117,9 @@ data class AppSettings(
     /** Mode kerja: direct (Langsung — ala Hermes, bawaan), fast (Cepat), thorough (Hati-hati: tanya, rencana, verifikasi penuh). */
     val workMode: String = "direct",
     /** Tanpa batas langkah (ala Hermes); pengaman: deteksi putaran, batas biaya, tombol Stop. */
-    val unlimitedSteps: Boolean = true
+    val unlimitedSteps: Boolean = true,
+    /** 2–3 saran pesan lanjutan di bawah jawaban terakhir (satu panggilan model kecil per jawaban). */
+    val followUps: Boolean = true
 )
 
 class SettingsRepository(context: Context) {
@@ -208,7 +210,8 @@ class SettingsRepository(context: Context) {
         elevenVoiceLabel = prefs.getString(K_EL_VOICE_LABEL, "") ?: "",
         planFirst = prefs.getBoolean(K_PLAN_FIRST, false),
         workMode = (prefs.getString(K_WORK_MODE, "direct") ?: "direct").let { if (it == "auto") "direct" else it },
-        unlimitedSteps = prefs.getBoolean(K_UNLIMITED, true)
+        unlimitedSteps = prefs.getBoolean(K_UNLIMITED, true),
+        followUps = prefs.getBoolean(K_FOLLOW_UPS, true)
     )
 
     fun update(transform: (AppSettings) -> AppSettings) {
@@ -279,6 +282,7 @@ class SettingsRepository(context: Context) {
             .putBoolean(K_PLAN_FIRST, next.planFirst)
             .putString(K_WORK_MODE, next.workMode)
             .putBoolean(K_UNLIMITED, next.unlimitedSteps)
+            .putBoolean(K_FOLLOW_UPS, next.followUps)
             .apply()
         _settings.value = next
     }
@@ -349,6 +353,7 @@ class SettingsRepository(context: Context) {
         private const val K_PLAN_FIRST = "plan_first"
         private const val K_WORK_MODE = "work_mode"
         private const val K_UNLIMITED = "unlimited_steps"
+        private const val K_FOLLOW_UPS = "follow_ups"
         private const val K_HERMES_V1 = "hermes_mode_v1"
     }
 }

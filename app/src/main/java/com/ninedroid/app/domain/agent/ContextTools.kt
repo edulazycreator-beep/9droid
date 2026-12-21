@@ -144,6 +144,36 @@ class ConversationSummarizer(private val router: ApiRouterEngine) {
             .trim('"', '\'', '*', '“', '”', '`', '#', ' ').trimEnd('.').take(60)
     }
 
+    /** 2–3 saran pesan lanjutan yang pendek untuk diketuk pengguna (seperti saran lanjutan di Claude). */
+    suspend fun followUps(groupId: String?, question: String, answer: String): List<String> {
+        val out = StringBuilder()
+        router.stream(
+            groupId = groupId,
+            request = LlmRequest(
+                messages = listOf(
+                    LlmMessage.System(
+                        "Kamu menulis saran pesan lanjutan yang mungkin ingin dikirim PENGGUNA setelah membaca jawaban asisten. " +
+                            "Balas HANYA 3 baris, satu saran per baris, masing-masing 2–7 kata, ditulis dari sudut pengguna " +
+                            "(mis. \"Buatkan versi lebih singkat\"), bahasa sama dengan percakapan, spesifik pada isi jawaban, " +
+                            "tanpa nomor, tanpa tanda kutip, tanpa emoji. Jika jawaban hanya sapaan atau sudah tuntas tanpa tindak lanjut, balas: -"
+                    ),
+                    LlmMessage.User("Pengguna: ${question.take(1500)}\n\nAsisten: ${answer.take(3000)}\n\nSaran lanjutan:")
+                ),
+                temperature = 0.4f,
+                maxTokens = 80
+            ),
+            listener = object : ApiRouterEngine.Listener {
+                override suspend fun onEvent(event: StreamEvent) {
+                    if (event is StreamEvent.TextDelta) out.append(event.text)
+                }
+            }
+        )
+        return out.toString().lineSequence()
+            .map { it.trim().trimStart('-', '•', '*', ' ').replace(Regex("^\\d+[.)]\\s*"), "").trim('"', '\'', '“', '”', '`', ' ') }
+            .filter { it.length in 3..60 && it != "-" }
+            .distinct().take(3).toList()
+    }
+
     companion object {
         /** Ambang estimasi token riwayat sebelum diringkas. */
         const val THRESHOLD_TOKENS = 12_000

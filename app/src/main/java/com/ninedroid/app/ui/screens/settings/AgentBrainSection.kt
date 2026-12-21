@@ -88,6 +88,14 @@ fun AgentBrainRows(part: String = "all") {
         { v -> container.settingsRepository.update { it.copy(unlimitedSteps = v) } },
         horizontalPadding = 18.dp
     )
+    Divider(inset = 18.dp)
+    com.ninedroid.app.ui.components.SwitchRow(
+        "Saran lanjutan",
+        "2–3 tombol pesan lanjutan di bawah jawaban terakhir. Memakai satu panggilan model kecil per jawaban (grup Utilitas bila diatur).",
+        settings.followUps,
+        { v -> container.settingsRepository.update { it.copy(followUps = v) } },
+        horizontalPadding = 18.dp
+    )
     if (!settings.unlimitedSteps) {
     Divider(inset = 18.dp)
     StepperRow(

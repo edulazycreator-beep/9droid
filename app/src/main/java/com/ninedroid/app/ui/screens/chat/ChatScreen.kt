@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -192,7 +193,9 @@ data class ChatActions(
     val onSteer: () -> Unit = {},
     val onSchedule: () -> Unit = {},
     val onFiles: () -> Unit = {},
-    val onPlayground: () -> Unit = {}
+    val onPlayground: () -> Unit = {},
+    val onArchive: (Set<String>, Boolean) -> Unit = { _, _ -> },
+    val onToggleIncognito: () -> Unit = {}
 )
 
 @Composable
@@ -415,6 +418,8 @@ fun ChatRoute(viewModel: ChatViewModel, onOpenKeys: () -> Unit) {
                 onRetryOtherModel = { viewModel.retryOtherGroup() },
                 onRenameSession = viewModel::renameSession,
                 onTogglePin = viewModel::togglePin,
+                onArchive = viewModel::setArchived,
+                onToggleIncognito = viewModel::toggleIncognito,
                 onExportSession = { id ->
                     exportTarget = id
                     val title = state.sessions.firstOrNull { it.id == id }?.title ?: "chat"
@@ -478,6 +483,15 @@ fun ChatScreen(
     var showResults by remember { mutableStateOf(false) }
     // Tahan nama agent di bilah atas → pengaturan cepat (gaya, bahasa, model, berpikir dalam).
     var showQuick by remember { mutableStateOf(false) }
+    // Cari di dalam chat yang sedang dibuka.
+    var finding by remember(state.currentSession?.id) { mutableStateOf(false) }
+    var findQuery by remember(state.currentSession?.id) { mutableStateOf("") }
+    var findPos by remember(state.currentSession?.id) { mutableIntStateOf(0) }
+    val findHits = remember(findQuery, state.messages) {
+        val q = findQuery.trim()
+        if (q.length < 2) emptyList() else state.messages.filter { it.content.contains(q, ignoreCase = true) }.map { it.id }
+    }
+    LaunchedEffect(findHits.size) { findPos = (findHits.size - 1).coerceAtLeast(0) }
     val appSettings = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication)
         .container.settingsRepository.settings.collectAsState().value
     val mascotPos = appSettings.mascotPosition
@@ -492,7 +506,13 @@ fun ChatScreen(
                 .fillMaxSize()
                 .imePadding()
         ) {
-            ChatTopBar(
+            if (finding) FindBar(
+                query = findQuery, onQuery = { findQuery = it },
+                pos = findPos, total = findHits.size,
+                onPrev = { if (findHits.isNotEmpty()) findPos = (findPos - 1 + findHits.size) % findHits.size },
+                onNext = { if (findHits.isNotEmpty()) findPos = (findPos + 1) % findHits.size },
+                onClose = { finding = false; findQuery = "" }
+            ) else ChatTopBar(
                 agent = state.selectedAgent,
                 groupName = state.routerGroupName,
                 canSwitch = state.agents.size > 1,
@@ -503,8 +523,24 @@ fun ChatScreen(
                 onNewChat = actions.onNewChat,
                 showMore = state.currentSession != null || state.vpsActive,
                 mascotMood = if (mascotPos == "top") com.ninedroid.app.ui.mascot.MascotMoods.remap(com.ninedroid.app.ui.mascot.MascotMood.from(state), appSettings.mascotMoods) else null,
-                onAgentLong = { showQuick = true }
+                onAgentLong = { showQuick = true },
+                onFind = { finding = true },
+                incognito = state.incognito,
+                onIncognito = actions.onToggleIncognito
             )
+            AnimatedVisibility(visible = state.incognito) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)
+                        .background(NineColors.Surface, Radius.Field).padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(NineIcons.Eye, null, tint = NineColors.SecondaryText, modifier = Modifier.size(16.dp))
+                    Text(
+                        "Chat samaran · tidak masuk riwayat, sinkron VPS, atau ingatan. Terhapus saat kamu pindah chat.",
+                        style = MaterialTheme.typography.labelMedium, color = NineColors.SecondaryText
+                    )
+                }
+            }
             if (showQuick) QuickChatSettings(state, actions, onDismiss = { showQuick = false })
             // Tugas di chat lain yang masih berjalan: satu ketuk untuk melihat / berpindah / menghentikan.
             val otherRuns = state.activeRuns.values.filter { it.sessionId != state.currentSession?.id }
@@ -533,7 +569,10 @@ fun ChatScreen(
             Box(Modifier.weight(1f)) {
                 // Maskot memudar saat pesan digulir supaya tidak menutupi isi chat.
                 var scrolling by remember { mutableStateOf(false) }
-                MessageList(state = state, actions = actions, onScrolling = { scrolling = it })
+                MessageList(
+                    state = state, actions = actions, onScrolling = { scrolling = it },
+                    findTarget = if (finding) findHits.getOrNull(findPos) else null
+                )
                 if (mascotPos != "top") com.ninedroid.app.ui.mascot.ChatMascot(
                     state, Modifier.align(Alignment.BottomEnd),
                     hidden = scrolling || (mascotPos == "hide_typing" && input.isNotEmpty())
@@ -587,6 +626,44 @@ fun ChatScreen(
     if (showVps) com.ninedroid.app.ui.screens.settings.VpsPanel(onDismiss = { showVps = false })
 }
 
+/** Bilah cari di dalam chat: kolom kata + posisi hasil + ↑/↓. */
+@Composable
+private fun FindBar(query: String, onQuery: (String) -> Unit, pos: Int, total: Int, onPrev: () -> Unit, onNext: () -> Unit, onClose: () -> Unit) {
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    androidx.activity.compose.BackHandler(onBack = onClose)
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            Modifier.weight(1f).background(NineColors.Surface, Radius.Pill).padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(NineIcons.Search, null, tint = NineColors.TertiaryText, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.weight(1f)) {
+                if (query.isEmpty()) Text("Cari di chat ini", style = MaterialTheme.typography.bodyMedium, color = NineColors.TertiaryText)
+                androidx.compose.foundation.text.BasicTextField(
+                    value = query, onValueChange = onQuery, singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = NineColors.PrimaryText),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(NineColors.PrimaryText),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onNext() }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus)
+                )
+            }
+            if (query.trim().length >= 2) Text(
+                if (total == 0) "0" else "${pos + 1}/$total",
+                style = MaterialTheme.typography.labelMedium, color = NineColors.SecondaryText, maxLines = 1
+            )
+        }
+        IconCircleButton(NineIcons.ChevronUp, "Hasil sebelumnya", onPrev, size = 40.dp, iconSize = 18.dp)
+        IconCircleButton(NineIcons.ChevronDown, "Hasil berikutnya", onNext, size = 40.dp, iconSize = 18.dp)
+        IconCircleButton(NineIcons.Close, "Tutup pencarian", onClose, size = 40.dp, iconSize = 18.dp)
+    }
+}
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ChatTopBar(
@@ -600,7 +677,10 @@ private fun ChatTopBar(
     onNewChat: () -> Unit,
     showMore: Boolean = hasSession,
     mascotMood: com.ninedroid.app.ui.mascot.MascotMood? = null,
-    onAgentLong: () -> Unit = {}
+    onAgentLong: () -> Unit = {},
+    onFind: () -> Unit = {},
+    incognito: Boolean = false,
+    onIncognito: () -> Unit = {}
 ) {
     Row(
         Modifier
@@ -655,7 +735,13 @@ private fun ChatTopBar(
                     .pressable { exitGuest = true }
                     .padding(horizontal = 12.dp, vertical = 7.dp)
             )
-        } else if (showMore) IconCircleButton(NineIcons.More, "Opsi", onMore)
+        } else {
+            // Chat baru: tombol chat samaran. Di dalam chat: cari di chat ini.
+            if (hasSession) IconCircleButton(NineIcons.Search, "Cari di chat ini", onFind)
+            else IconCircleButton(NineIcons.Eye, if (incognito) "Matikan chat samaran" else "Chat samaran", onIncognito,
+                tonal = incognito, tint = if (incognito) NineColors.PrimaryText else NineColors.SecondaryText)
+            if (showMore) IconCircleButton(NineIcons.More, "Opsi", onMore)
+        }
         IconCircleButton(NineIcons.Plus, "Chat baru", onNewChat)
     }
 }
@@ -678,6 +764,8 @@ private fun HistorySheet(
     val folders by folderStore.folders.collectAsState()
     val links by folderStore.links.collectAsState()
     var folderFilter by remember { mutableStateOf<String?>(null) }
+    // Tampilan "Arsip": hanya chat yang diarsipkan.
+    var archiveView by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<ChatSessionEntity?>(null) }
     // Mode pilih banyak: tahan satu chat untuk mulai memilih.
     var picked by remember { mutableStateOf(emptySet<String>()) }
@@ -716,6 +804,10 @@ private fun HistorySheet(
                             picked = emptySet()
                         })
                         IconCircleButton(NineIcons.Folder, "Pindahkan ke folder", { pickFolderFor = picked })
+                        IconCircleButton(NineIcons.Download, if (archiveView) "Keluarkan dari arsip" else "Arsipkan", {
+                            actions.onArchive(picked, !archiveView)
+                            picked = emptySet()
+                        })
                         IconCircleButton(NineIcons.Trash, "Hapus", { confirmBulkDelete = true })
                         IconCircleButton(NineIcons.Close, "Batal", { picked = emptySet() })
                     }
@@ -731,8 +823,10 @@ private fun HistorySheet(
     ) {
         // Folder proyek: filter + buat/atur folder.
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            FolderChip("Semua", folderFilter == null) { folderFilter = null }
-            folders.forEach { f -> FolderChip("${f.emoji} ${f.name}", folderFilter == f.id) { folderFilter = f.id } }
+            FolderChip("Semua", folderFilter == null && !archiveView) { folderFilter = null; archiveView = false }
+            folders.forEach { f -> FolderChip("${f.emoji} ${f.name}", folderFilter == f.id && !archiveView) { folderFilter = f.id; archiveView = false } }
+            val archivedCount = state.sessions.count { it.id in state.archived }
+            if (archivedCount > 0 || archiveView) FolderChip("🗄 Arsip ($archivedCount)", archiveView) { archiveView = !archiveView; folderFilter = null }
             FolderChip("＋ Folder", false) { editingFolder = com.ninedroid.app.data.repository.FolderStore.Folder("", "", "📁", "") }
         }
         if (activeFolder != null) {
@@ -786,7 +880,15 @@ private fun HistorySheet(
                         onOpen = { onOpen(r.sessionId) }, onStop = { actions.onStopSession(r.sessionId) })
                 }
             }
-            val visible = state.filteredSessions.filter { folderFilter == null || links[it.id] == folderFilter }
+            val visible = state.filteredSessions.filter { s ->
+                (folderFilter == null || links[s.id] == folderFilter) &&
+                    // Arsip tersembunyi dari daftar biasa, tetapi tetap ditemukan lewat pencarian.
+                    (if (archiveView) s.id in state.archived else s.id !in state.archived || query.isNotBlank())
+            }
+            if (archiveView && visible.isEmpty()) {
+                Text("Belum ada chat yang diarsipkan.", style = MaterialTheme.typography.bodyMedium, color = NineColors.TertiaryText,
+                    modifier = Modifier.padding(12.dp))
+            }
             // Dikelompokkan per waktu seperti Claude; yang disematkan selalu di atas.
             historyGroups(visible).forEach { (label, items) ->
                 Text(
@@ -1005,6 +1107,12 @@ private fun SessionMenu(
                     onDismiss()
                 }
                 MenuRow(NineIcons.Edit, "Ganti judul") { renaming = true }
+                val archivedNow = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication)
+                    .container.folderStore.archived.collectAsState().value.contains(session.id)
+                MenuRow(NineIcons.Download, if (archivedNow) "Keluarkan dari arsip" else "Arsipkan") {
+                    actions.onArchive(setOf(session.id), !archivedNow)
+                    onDismiss()
+                }
                 MenuRow(NineIcons.Folder, "Pindahkan ke folder…") { pickFolder = true }
                 MenuRow(NineIcons.Share, "Bagikan sebagai link (via VPS)") {
                     actions.onShareLink(session.id)
@@ -1185,7 +1293,7 @@ private fun DiffPreview(diff: String) {
 // ---------------------------------------------------------------------
 
 @Composable
-private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (Boolean) -> Unit = {}) {
+private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (Boolean) -> Unit = {}, findTarget: String? = null) {
     val listState = rememberLazyListState()
     // Chat panjang: tampilkan 60 pesan terakhir dulu; yang lebih lama dimuat saat diminta.
     var shown by remember(state.currentSession?.id) { mutableIntStateOf(60) }
@@ -1225,6 +1333,19 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
 
     val summarized = state.currentSession?.summarizedCount ?: 0
     val scope = rememberCoroutineScope()
+    // Cari di chat: berhenti mengikuti ujung bawah lalu loncat ke pesan yang cocok.
+    LaunchedEffect(findTarget) {
+        val target = findTarget ?: return@LaunchedEffect
+        val pos = state.messages.indexOfFirst { it.id == target }
+        if (pos < 0) return@LaunchedEffect
+        val fromEnd = state.messages.size - pos
+        if (fromEnd > shown) shown = fromEnd
+        follow = false
+        kotlinx.coroutines.yield()
+        val visible = state.messages.takeLast(shown)
+        val idx = visible.indexOfFirst { it.id == target }
+        if (idx >= 0) listState.scrollToItem(idx + 1 + (if (state.messages.size > shown) 1 else 0))
+    }
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = listState,
@@ -1249,7 +1370,13 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
             }
         }
         items(state.messages.takeLast(shown), key = { it.id }) { msg ->
-            Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)) {
+            Box(
+                Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+                    .then(
+                        if (msg.id == findTarget) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, Radius.Field).padding(8.dp)
+                        else Modifier
+                    )
+            ) {
                 when (msg.role) {
                     MessageRole.USER -> UserBubble(msg, busy = streaming.active, actions = actions)
                     else -> AssistantMessage(
@@ -1265,6 +1392,26 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
                             if (pos >= 0) "${s.id}#$pos" else null
                         }
                     )
+                }
+            }
+        }
+        if (state.followUps.isNotEmpty() && !streaming.active) {
+            item(key = "follow-ups") {
+                // Saran lanjutan: sekali ketuk langsung terkirim.
+                com.ninedroid.app.ui.components.WrapRow(Modifier.fillMaxWidth()) {
+                    state.followUps.forEach { f ->
+                        Row(
+                            Modifier.padding(bottom = 8.dp)
+                                .border(1.dp, NineColors.FaintText.copy(alpha = 0.35f), Radius.Pill)
+                                .clip(Radius.Pill)
+                                .clickable { actions.onSendText(f) }
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("↳", style = MaterialTheme.typography.labelLarge, color = NineColors.TertiaryText)
+                            Text(f, style = MaterialTheme.typography.labelLarge, color = NineColors.SecondaryText)
+                        }
+                    }
                 }
             }
         }
