@@ -26,6 +26,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.IOException
@@ -257,6 +258,7 @@ class ApiRouterEngine(
             previous?.let { listener.onFallback(it, failures.lastOrNull() ?: "gagal") }
             listener.onAttempt(route)
 
+            learnLimits(endpoint)
             var sameKeyRetries = 0
             var tokenCap: Int? = null
             attempt@ while (true) {
@@ -317,6 +319,11 @@ class ApiRouterEngine(
                 // max_tokens terlalu besar untuk model ini: turunkan lalu ulangi key yang sama.
                 if (!emittedContent && tokenCap == null && isTokenLimitError(failure.message) && effective > 1_024) {
                     tokenCap = suggestedCap(failure.message, effective)
+                    // Batas asli dari pesan penyedia diingat supaya permintaan berikutnya langsung pas.
+                    if (!failure.message.contains("context", true) && tokenCap != effective / 4) {
+                        PricingCatalog.learn(endpoint.model, null, tokenCap)
+                        PricingCatalog.saveLearned()
+                    }
                     logs.log(
                         RoutingEvent.FALLBACK,
                         "max_tokens $effective ditolak model ${endpoint.model} → coba $tokenCap",
@@ -379,6 +386,15 @@ class ApiRouterEngine(
             "Semua rute gagal (${failures.size} percobaan):\n" + failures.joinToString("\n") { "• $it" },
             failures
         )
+    }
+
+    private val limitsAsked = ConcurrentHashMap.newKeySet<String>()
+    private val background = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+
+    /** Batas model belum diketahui → ambil daftar model penyedia sekali di latar (tidak menunda jawaban). */
+    private fun learnLimits(endpoint: ResolvedEndpoint) {
+        if (PricingCatalog.hasLearned(endpoint.model) || !limitsAsked.add(endpoint.providerId)) return
+        background.launch { runCatching { client.listModels(endpoint) } }
     }
 
     private fun estimatePromptTokens(request: LlmRequest): Int {

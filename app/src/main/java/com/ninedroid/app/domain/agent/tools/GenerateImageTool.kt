@@ -30,6 +30,12 @@ class RunArtifacts(val groupId: String?) : AbstractCoroutineContextElement(RunAr
 
     /** true hanya pada kunjungan pertama ke [key] dalam run ini. */
     fun firstVisit(key: String): Boolean = synchronized(seen) { seen.add(key) }
+    /** Kanvas yang sudah disentuh dalam permintaan ini (satu permintaan = satu versi). */
+    private val canvases = mutableSetOf<String>()
+    fun canvasTouched(id: String): Boolean = synchronized(canvases) { id in canvases }
+    fun touchCanvas(id: String) { synchronized(canvases) { canvases.add(id) } }
+    fun touchedCanvases(): Set<String> = synchronized(canvases) { canvases.toSet() }
+
     fun add(a: Attachment) = synchronized(items) { items += a }
 
     /** Gambar dari tool (mis. screenshot browser) yang perlu DILIHAT model: (mime, base64). */

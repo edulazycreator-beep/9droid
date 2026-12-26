@@ -76,7 +76,7 @@ class RemoteChat(
         // Berpikir dalam otomatis untuk tugas besar (sama seperti di HP).
         val deepThink = deepThinkRequested || com.ninedroid.app.domain.agent.TaskClassifier.isHeavy(input)
         // Jendela konteks tiap endpoint ikut dikirim: runner memakai jendela model yang benar-benar melayani (ala Hermes).
-        val eps = vps.endpoints(agent.routerGroupId, max = 5).map { ep ->
+        val eps = vps.endpoints(agent.routerGroupId, max = 5, maxTokens = agent.maxTokens).map { ep ->
             val w = (ep["model"] as? String)?.takeIf { com.ninedroid.app.domain.pricing.PricingCatalog.isKnown(it) }
                 ?.let { com.ninedroid.app.domain.pricing.PricingCatalog.contextWindow(it) } ?: 0
             if (w > 0) ep + ("context_window" to w) else ep
@@ -139,7 +139,7 @@ class RemoteChat(
             "knowledge" to withContext(Dispatchers.IO) { runCatching { knowledge.exportChunks(agent.id) }.getOrDefault(emptyList()) },
             "canvases" to canvases.forSession(session.id).takeLast(6).map {
                 mapOf("id" to it.id, "title" to it.title, "type" to it.type, "language" to it.language,
-                    "content" to canvases.content(it.id).orEmpty().take(60_000))
+                    "content" to canvases.content(it.id).orEmpty().take(400_000))
             }
         )
         val id = api.rpc("POST", "/api/chat/run", body).str("id") ?: error("Runner tidak mengembalikan id")

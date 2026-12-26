@@ -239,7 +239,7 @@ object OpenAiAdapter : WireAdapter {
 
     override fun parseModels(body: String): List<String> =
         (LlmJson.parseToJsonElement(body).obj()?.get("data").arr() ?: JsonArray(emptyList()))
-            .mapNotNull { it.obj()?.get("id").str() }
+            .mapNotNull { it.obj()?.let { o -> o["id"].str()?.also { id -> learnLimits(id, o) } } }
             .sorted()
 
     override fun newParser(): StreamParser = Parser()
@@ -449,7 +449,7 @@ object AnthropicAdapter : WireAdapter {
 
     override fun parseModels(body: String): List<String> =
         (LlmJson.parseToJsonElement(body).obj()?.get("data").arr() ?: JsonArray(emptyList()))
-            .mapNotNull { it.obj()?.get("id").str() }
+            .mapNotNull { it.obj()?.let { o -> o["id"].str()?.also { id -> learnLimits(id, o) } } }
 
     override fun newParser(): StreamParser = Parser()
 
@@ -667,7 +667,7 @@ object GeminiAdapter : WireAdapter {
                 val o = el.obj() ?: return@mapNotNull null
                 val methods = o["supportedGenerationMethods"].arr()?.mapNotNull { it.str() }.orEmpty()
                 if (methods.isNotEmpty() && "generateContent" !in methods) null
-                else o["name"].str()?.removePrefix("models/")
+                else o["name"].str()?.removePrefix("models/")?.also { learnLimits(it, o) }
             }
 
     override fun newParser(): StreamParser = Parser()
@@ -793,4 +793,15 @@ object Schema {
             }
         } else cleaned
     }
+}
+
+/** Banyak penyedia menyertakan batas konteks & output di daftar modelnya (nama kolomnya berbeda-beda). */
+private fun learnLimits(id: String, o: JsonObject) {
+    val top = o["top_provider"].obj()
+    fun pick(vararg keys: String) = keys.firstNotNullOfOrNull { k -> o[k].int() ?: top?.get(k).int() }
+    com.ninedroid.app.domain.pricing.PricingCatalog.learn(
+        id,
+        context = pick("context_length", "context_window", "max_context_length", "max_model_len", "max_input_tokens", "inputTokenLimit"),
+        output = pick("max_completion_tokens", "max_output_tokens", "outputTokenLimit")
+    )
 }

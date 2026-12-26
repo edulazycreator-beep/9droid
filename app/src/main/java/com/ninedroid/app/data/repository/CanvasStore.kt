@@ -64,6 +64,21 @@ class CanvasStore(context: Context) {
         return next
     }
 
+    /**
+     * Ubah isi secara aman (beberapa edit bersamaan tidak saling menimpa). [newVersion] = false menimpa versi terbaru:
+     * dipakai agar satu permintaan pengguna = satu versi, walau agent mengubahnya berkali-kali.
+     */
+    @Synchronized
+    fun modify(id: String, newVersion: Boolean, title: String? = null, change: (String) -> String): Meta? {
+        val m = get(id) ?: return null
+        val next = change(content(id).orEmpty())
+        if (newVersion) return addVersion(id, next, title)
+        val meta = m.copy(title = title?.takeIf { it.isNotBlank() }?.take(80) ?: m.title, updatedAt = System.currentTimeMillis())
+        File(dir(id), "v${m.versions}.txt").writeText(next)
+        metaFile(id).writeText(json.encodeToString(Meta.serializer(), meta))
+        return meta
+    }
+
     /** Buat dengan id tertentu (dari VPS) atau tambah versi bila sudah ada. */
     @Synchronized
     fun upsert(id: String, title: String, type: String, language: String, content: String, sessionId: String): Meta {
@@ -93,6 +108,9 @@ class CanvasStore(context: Context) {
     }
 
     companion object {
+        /** Potongan file yang terpotong saat ditulis (belum tampil ke pengguna, tidak ikut sinkron). */
+        const val DRAFT_SESSION = "_draft"
+
         fun normType(t: String): String = when (t.lowercase().trim()) {
             "html", "web", "website" -> "html"
             "code", "kode" -> "code"

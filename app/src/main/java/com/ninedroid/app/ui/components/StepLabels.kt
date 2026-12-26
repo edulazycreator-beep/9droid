@@ -50,7 +50,12 @@ object StepLabels {
             "image_transform" -> "Mengubah ukuran gambar"
             "update_todos" -> "Memperbarui daftar tugas"
             "memory" -> if (a.s("action") == "delete") "Menghapus dari ingatan" else "Mengingat hal penting"
-            "canvas" -> "Menulis kanvas ${a.s("title")?.let { "\"${short(it, 30)}\"" } ?: ""}".trim()
+            "canvas" -> when (a.s("action")) {
+                "read" -> "Membaca kanvas"
+                "edit" -> "Mengubah kanvas"
+                "append" -> "Menyambung isi kanvas"
+                else -> "Menulis kanvas ${a.s("title")?.let { "\"${short(it, 30)}\"" } ?: ""}".trim()
+            }
             "ask_user" -> "Bertanya ke kamu"
             "load_skill" -> "Memuat skill /${a.s("name") ?: ""}"
             "search_knowledge" -> "Mencari di dokumen: ${short(a.s("query"), 36)}"

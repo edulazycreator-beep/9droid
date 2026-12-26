@@ -276,7 +276,7 @@ class StreamingLlmClient(
         testClient.newCall(adapter.buildModelsRequest(endpoint)).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) throw LlmHttpException(resp.code, body)
-            adapter.parseModels(body).distinct()
+            adapter.parseModels(body).distinct().also { com.ninedroid.app.domain.pricing.PricingCatalog.saveLearned() }
         }
     }
 

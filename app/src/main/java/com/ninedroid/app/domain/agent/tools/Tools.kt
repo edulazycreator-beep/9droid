@@ -189,6 +189,10 @@ class ToolRegistry(
         if (runCatching { imageAvailable() }.getOrDefault(false)) {
             builtins.filter { it.name == GenerateImageTool.NAME || it.name == EditImageTool.NAME }
                 .forEach { map.putIfAbsent(it.name, it) }
+        } else {
+            // Tanpa key model gambar tool ini pasti gagal: sembunyikan supaya agent tidak membuang langkah.
+            map.remove(GenerateImageTool.NAME)
+            map.remove(EditImageTool.NAME)
         }
         if (runCatching { elevenAvailable() }.getOrDefault(false)) {
             builtins.filter { it.name == ElevenLabsTool.NAME }.forEach { map.putIfAbsent(it.name, it) }

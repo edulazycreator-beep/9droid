@@ -44,6 +44,17 @@ class SkillStore(context: Context) {
             edit.putBoolean(flag, true)
             changed = true
         }
+        // Satu desain per permintaan: ganti aturan lama "buat 2–3 opsi" di skill yang sudah tersimpan (sekali).
+        if (!prefs.getBoolean(K_ONE_DESIGN, false)) {
+            merged = merged.map { sk ->
+                sk.copy(instructions = sk.instructions
+                    .replace(Regex("\\(tawarkan 2–3 opsi pratinjau( di kanvas)?\\)"), "(pilih sendiri yang paling cocok; opsi lain hanya bila pengguna meminta)")
+                    .replace(Regex("PILIHAN VISUAL: bila gaya/warna/tata letak belum jelas, buat 2–3[^\\n]*"),
+                        "PILIHAN VISUAL: bila gaya/warna belum jelas, pilih sendiri yang paling cocok dan sebutkan alasannya. Buat beberapa opsi hanya bila pengguna memintanya."))
+            }
+            edit.putBoolean(K_ONE_DESIGN, true)
+            changed = true
+        }
         if (changed) edit.putString(KEY, json.encodeToString(serializer, merged)).apply()
         return merged
     }
@@ -106,6 +117,7 @@ class SkillStore(context: Context) {
         private const val K_DESIGN2 = "design_skills_v2"
         private const val K_V4 = "skills_v4_agents"
         private const val K_V5 = "skills_v5_claude"
+        private const val K_ONE_DESIGN = "skills_one_design"
         private const val K_V6 = "skills_wave_v6_playground"
 
         /** Gelombang 3: riset mendalam, gaya tulisan, desain dari gambar, diskusi, video, subtitle, produksi live. */
@@ -210,7 +222,7 @@ Bila pengguna minta perubahan tampilan, ubah kode lalu ulangi langkah 3–4 untu
             ),
             Skill(
                 "landing", "Buat landing page/website satu halaman yang rapi lalu publikasikan",
-                """Delegasikan ke agent "Web Builder" (bila kamu bukan Web Builder). Desain modern & responsif (mobile-first), satu file index.html dengan CSS/JS di dalamnya, teks dalam bahasa pengguna. Tampilkan dulu di kanvas (type=html) untuk dicek, lalu publikasikan (GitHub Pages / preview runner) dan beri link."""
+                """Delegasikan ke agent "Web Builder" (bila kamu bukan Web Builder). Desain modern & responsif (mobile-first), satu file index.html dengan CSS/JS di dalamnya, teks dalam bahasa pengguna. Tampilkan dulu di kanvas (type=html) untuk dicek, lalu publikasikan dari kanvas itu (github_write_files dengan canvas_id) dan beri link."""
             ),
             Skill(
                 "riset", "Riset mendalam multi-sumber dengan laporan & daftar sumber",

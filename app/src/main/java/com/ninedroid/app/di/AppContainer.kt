@@ -237,7 +237,7 @@ class AppContainer(context: Context) {
                 GitHubEditFileTool(gitHubFiles),
                 GenerateImageTool(routerEngine, attachmentStore),
                 GitHubCreateRepoTool(gitHubFiles, projectsRepository),
-                GitHubWriteFilesTool(gitHubFiles, projectsRepository),
+                GitHubWriteFilesTool(gitHubFiles, projectsRepository, canvasStore),
                 AndroidScaffoldTool(gitHubFiles, projectsRepository),
                 GitHubActionsStatusTool(gitHubFiles, gitHubApi),
                 AndroidIconTool(routerEngine, gitHubFiles, attachmentStore),

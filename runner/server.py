@@ -32,7 +32,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.23.0"
+VERSION = "1.24.0"
 TOKEN = os.environ.get("RUNNER_TOKEN", "")
 DATA = Path(os.environ.get("RUNNER_DATA", "/srv/9runner"))
 HOST = os.environ.get("RUNNER_HOST", "127.0.0.1")
@@ -417,8 +417,10 @@ TOOLS = [
             "files": {"type": "array", "items": {"type": "object", "properties": {
                 "path": {"type": "string", "description": "Path relatif terhadap /work"},
                 "content": {"type": "string"},
+                "append": {"type": "boolean", "description": "true = sambung di akhir file yang sudah ada"},
+                "canvas_id": {"type": "string", "description": "Pengganti content: ambil isi dari kanvas ini (tidak perlu ditulis ulang)"},
                 "base64": {"type": "boolean"},
-            }, "required": ["path", "content"]}},
+            }, "required": ["path"]}},
         }, "required": ["files"]},
     },
     {
@@ -823,6 +825,87 @@ def tool_job_status(a):
     return describe_job(job)
 
 
+SAVED_MARK = "[[9droid:sudah-tersimpan"
+
+
+def reject_marker(text):
+    if SAVED_MARK in str(text or ""):
+        raise ValueError("Yang kamu kirim adalah penanda, bukan isi asli. Baca isi aslinya dulu (read_file / canvas action=read).")
+
+
+def join_text(base: str, add: str) -> str:
+    """Sambung isi; bagian akhir yang diulang model dibuang, dan dokumen yang dimulai ulang tidak jadi dobel."""
+    def starts(t):
+        return t.lstrip()[:40].lower().startswith(("<!doctype", "<html"))
+    if starts(add) and starts(base):
+        if len(add) >= len(base) * 0.8:
+            return add
+        tail = base[-60:]
+        at = add.find(tail)
+        return base + (add[at + len(tail):] if at >= 0 else "")
+    for k in range(min(1500, len(base), len(add)), 15, -1):
+        if base.endswith(add[:k]):
+            return base + add[k:]
+    return base + add
+
+
+def close_partial(raw: str):
+    """Argumen JSON yang terpotong → (dict, True bila terpotong di tengah teks). None bila tidak bisa diselamatkan."""
+    stack, expect, in_str, is_key, esc_at, need = [], [], False, False, -1, 0
+    safe = None
+    for i, c in enumerate(raw):
+        if in_str:
+            if need:
+                need -= 1
+                if not need:
+                    esc_at = -1
+            elif esc_at >= 0:
+                if c == "u":
+                    need = 4
+                else:
+                    esc_at = -1
+            elif c == "\\":
+                esc_at = i
+            elif c == '"':
+                in_str = False
+                if is_key:
+                    expect[-1] = False
+                else:
+                    safe = (i + 1, list(stack))
+            continue
+        if c == '"':
+            in_str, is_key = True, bool(stack) and stack[-1] == "{" and expect[-1]
+        elif c in "{[":
+            stack.append(c)
+            expect.append(c == "{")
+            safe = (i + 1, list(stack))
+        elif c in "}]":
+            if not stack:
+                return None
+            stack.pop()
+            expect.pop()
+            safe = (i + 1, list(stack))
+        elif c == "," and stack:
+            safe = (i, list(stack))
+            if stack[-1] == "{":
+                expect[-1] = True
+
+    def closers(st):
+        return "".join("}" if x == "{" else "]" for x in reversed(st))
+    cut = in_str and not is_key
+    if cut:
+        txt = (raw[:esc_at] if esc_at >= 0 else raw) + '"' + closers(stack)
+    elif safe:
+        txt = raw[:safe[0]] + closers(safe[1])
+    else:
+        return None
+    try:
+        v = json.loads(txt, strict=False)
+    except ValueError:
+        return None
+    return (v, cut) if isinstance(v, dict) else None
+
+
 def tool_write_files(a):
     ws = ws_name(a.get("workspace"))
     base = ws_path(ws)
@@ -834,6 +917,9 @@ def tool_write_files(a):
         target = safe_join(base, str(f.get("path", "")))
         target.parent.mkdir(parents=True, exist_ok=True)
         content = f.get("content") or ""
+        reject_marker(content)
+        if f.get("append") and not f.get("base64") and target.is_file():
+            content = join_text(target.read_text(errors="replace"), str(content))
         data = base64.b64decode(content) if f.get("base64") else str(content).encode()
         target.write_bytes(data)
         # Verifikasi: file benar-benar ada & ukurannya sesuai.
@@ -3719,6 +3805,28 @@ Akhiri dengan laporan ringkas dalam bahasa pengguna: apa yang dikerjakan, hasil,
 LLM_UA = "okhttp/4.12.0"
 
 
+TOKEN_LIMIT_RX = re.compile(r"(?i)max_(completion_|output_)?tokens|maxoutputtokens|maximum (output|completion)|output tokens")
+
+
+def output_cap(ep: dict, messages: list, tools: list) -> int:
+    """Batas output untuk permintaan ini: sesuai model (max_output dari aplikasi), dan muat di sisa jendela konteksnya."""
+    want = int(ep.get("max_output") or ep.get("max_tokens") or 0)
+    win = ep_window(ep)
+    if want and win:
+        used = int((msgs_size(messages) + (len(json.dumps(tools)) if tools else 0)) / 3.5)
+        want = max(1024, min(want, win - used - 1024))
+    return want
+
+
+def lower_cap(ep: dict, raw: str, current: int) -> int:
+    """Penyedia menolak batas output → ambil angka batas dari pesannya (atau seperempatnya) dan ingat untuk permintaan berikutnya."""
+    nums = [int(re.sub(r"[,_.]", "", n)) for n in re.findall(r"\d[\d,_.]*\d|\d", raw)]
+    nums = [n for n in nums if 256 <= n < current]
+    cap = max(1024, min(max(nums) if nums else current // 4, current - 1))
+    ep["max_output"] = cap
+    return cap
+
+
 def call_llm(endpoints: list, messages: list, tools: list, temperature: float = 0.3, deep=False, cancel=None, on_text=None) -> dict:
     last = "tidak ada endpoint model"
     for ep in endpoints:
@@ -3729,8 +3837,9 @@ def call_llm(endpoints: list, messages: list, tools: list, temperature: float = 
         body = {"model": ep["model"], "messages": messages, "temperature": temperature}
         if tools:
             body["tools"] = tools
-        if ep.get("max_tokens"):
-            body["max_tokens"] = int(ep["max_tokens"])
+        out_cap = output_cap(ep, messages, tools)
+        if out_cap:
+            body["max_tokens"] = out_cap
         m = str(ep["model"]).lower().split("/")[-1]
         if deep and re.match(r"^(o1|o3|o4|gpt-5)", m):
             body["reasoning_effort"] = "high"
@@ -3768,6 +3877,10 @@ def call_llm(endpoints: list, messages: list, tools: list, temperature: float = 
             except urllib.error.HTTPError as e:
                 raw = e.read().decode(errors='replace')
                 last = f"HTTP {e.code}: {friendly_http(e.code, raw)}"
+                if e.code in (400, 422) and body.get("max_tokens", 0) > 1024 and not ep.get("_cap_tried") and TOKEN_LIMIT_RX.search(raw):
+                    ep["_cap_tried"] = True
+                    body["max_tokens"] = lower_cap(ep, raw, body["max_tokens"])
+                    continue
                 speed_record(ep, ok=False)
                 if e.code in (400, 401, 403, 404):
                     break  # coba endpoint berikutnya
@@ -4506,10 +4619,12 @@ ENGINE_TOOL_DEFS = WEB_TOOL_DEFS + [
      "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["save", "update", "delete"]},
                                                       "text": {"type": "string"}, "id": {"type": "string"}}, "required": ["action"]}},
     {"name": "canvas", "description": ("Tampilkan hasil panjang yang akan disimpan/diedit/dibagikan di layar Kanvas: dokumen (markdown), "
-                                       "halaman HTML satu file (html), atau kode (code+language). action=create/update(isi penuh)/edit(old_text→new_text). "
+                                       "halaman HTML satu file (html), atau kode (code+language). action=create; edit(old_text→new_text); append(sambungan); read(baca isi, start_line/end_line); update hanya bila SELURUH isi diganti. "
+                                       "Satu permintaan = satu kanvas; opsi/versi lain hanya bila diminta. Isi dari file workspace: beri path tanpa content. "
                                        "type=playground: alat interaktif di aplikasi (kontrol + pratinjau + tombol 'Kirim ke agent') — isi template & data. "
                                        + PLAYGROUND_HELP),
-     "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["create", "update", "edit"]},
+     "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["create", "edit", "append", "read", "update"]},
+                                                      "path": {"type": "string"}, "start_line": {"type": "integer"}, "end_line": {"type": "integer"},
                                                       "id": {"type": "string"}, "title": {"type": "string"},
                                                       "type": {"type": "string", "enum": ["markdown", "html", "code", "react", "playground"]},
                                                       "template": {"type": "string", "enum": PLAYGROUND_TEMPLATES,
@@ -5289,6 +5404,13 @@ def exec_tool(run, agent, name, args, depth, parent_step):
         if name == "write_files":
             fl0 = args.get("files") or []
             for f0 in ([fl0] if isinstance(fl0, dict) else fl0):
+                if isinstance(f0, dict) and f0.get("canvas_id"):
+                    cv = (run.get("canvases") or {}).get(str(f0["canvas_id"]))
+                    if not cv:
+                        return f"Error: kanvas {f0['canvas_id']} tidak ditemukan."
+                    f0["content"] = cv.get("content") or ""
+                    f0.pop("canvas_id")
+            for f0 in ([fl0] if isinstance(fl0, dict) else fl0):
                 if isinstance(f0, dict):
                     rel0 = _norm_rel(str(f0.get("path", "")))
                     try:
@@ -5463,6 +5585,11 @@ def _pg_fill(run, template: str, data: dict) -> dict:
     return data
 
 
+def _canvas_key(title) -> tuple:
+    noise = {"versi", "version", "revisi", "final", "baru", "new", "update", "perbaikan", "ulang", "lengkap"}
+    return tuple(sorted({w for w in re.findall(r"\w+", str(title or "").lower()) if w not in noise and not re.fullmatch(r"v\d+", w)}))
+
+
 def canvas_op(run, a):
     action = str(a.get("action") or "create")
     if str(a.get("type") or "") == "playground" and action != "edit":
@@ -5477,6 +5604,32 @@ def canvas_op(run, a):
         a = dict(a, content=json.dumps({"template": tpl, "data": data}, ensure_ascii=False))
     canv = run.setdefault("canvases", {})
     cid = str(a.get("id") or "")
+    if action == "read":
+        if cid not in canv:
+            return f"Kanvas {cid} tidak ditemukan."
+        lines = str(canv[cid].get("content") or "").splitlines()
+        lo = max(1, int(a.get("start_line") or 1))
+        hi = min(len(lines), int(a.get("end_line") or len(lines)))
+        out, size, i = [], 0, lo
+        while i <= hi and (not out or size + len(lines[i - 1]) < 28_000):
+            out.append(lines[i - 1])
+            size += len(lines[i - 1]) + 1
+            i += 1
+        return f"Kanvas {cid} — baris {lo}–{i - 1} dari {len(lines)}:\n" + "\n".join(out)[:30_000] + (f"\n…lanjutkan dengan start_line={i}" if i <= hi else "")
+    reject_marker(a.get("content"))
+    reject_marker(a.get("new_text"))
+    if a.get("path") and not a.get("content"):
+        f_ = safe_join(ws_path(run["workspace"]), str(a["path"]).removeprefix("/work/").lstrip("/"))
+        if not f_.is_file():
+            return f"Error: file {a['path']} tidak ditemukan."
+        a = dict(a, content=f_.read_text(errors="replace")[:1_000_000])
+        if not a.get("type") and f_.suffix.lower() in (".html", ".htm"):
+            a["type"] = "html"
+    if action == "create" and not cid and str(a.get("title") or "Kanvas") != "Kanvas" and a.get("type") != "playground":
+        # Kanvas yang sama dibuat ulang → perbarui yang ada, bukan kartu baru.
+        same = [c for c in canv.values() if _canvas_key(c.get("title")) == _canvas_key(a["title"]) and c.get("type") == (a.get("type") or "markdown")]
+        if same:
+            cid = same[-1]["id"]
     if action == "create" or not cid:
         cid = cid or secrets.token_hex(4)
         canv[cid] = {"id": cid, "title": a.get("title") or "Kanvas", "type": a.get("type") or "markdown",
@@ -5488,8 +5641,10 @@ def canvas_op(run, a):
             old, new = str(a.get("old_text") or ""), str(a.get("new_text") or "")
             n = cur["content"].count(old) if old else 0
             if n != 1:
-                return "old_text tidak ditemukan persis/unik di kanvas; kirim action=update dengan isi lengkap."
+                return "Error: old_text tidak ditemukan persis/unik di kanvas; baca bagiannya dengan action=read lalu coba lagi."
             cur["content"] = cur["content"].replace(old, new)
+        elif action == "append":
+            cur["content"] = join_text(cur["content"], str(a.get("content") or ""))
         else:
             cur["content"] = str(a.get("content") or "")
         if a.get("title"):
@@ -6255,7 +6410,8 @@ def _run_call(run, agent, name, args, depth, it, parent_step):
             raise
         except Exception as e:
             out, is_err = f"Error: {e}", True
-    out = smart_trim(out)
+    if name not in ("read_file", "canvas", "load_skill"):  # tool baca sudah membatasi hasilnya sendiri
+        out = smart_trim(out)
     step.update(output=out[:4000], status="ERROR" if is_err else "DONE", durationMs=int((time.time() - started) * 1000))
     _track_verify(run, name, args, out, is_err)
     return out, is_err
@@ -6281,15 +6437,97 @@ def _ensure_snapshot(run, prepared, it, parent_step):
             return
 
 
+def salvage_call(run, name, raw, call=None, it=0, parent_step=None):
+    """Isi yang terpotong batas output disimpan dulu lalu disambung, bukan ditulis ulang dari nol. → (argumen pendek, pesan) atau None."""
+    got = close_partial(raw)
+    if not got or not got[1] or int(run.get("_cut_saves") or 0) >= 10:
+        return None
+    a = got[0]
+    ask = "tulis HANYA lanjutannya, mulai tepat setelah teks ini (jangan mengulang, jangan mulai dari awal):\n…"
+    if name == "canvas":
+        content = str(a.get("content") or "")
+        act = str(a.get("action") or "create")
+        if len(content) < 200 or act not in ("create", "update", "append") or a.get("type") == "playground" or SAVED_MARK in content:
+            return None
+        cid = str(a.get("id") or "")
+        old = len(((run.get("canvases") or {}).get(cid) or {}).get("content") or "")
+        msg = canvas_op(run, a)
+        cid = cid or (re.search(r"id=([0-9a-f]+)", msg) or [None, ""])[1]
+        cur = ((run.get("canvases") or {}).get(cid) or {}).get("content") or ""
+        if not cur or (act == "append" and len(cur) - old < 200):
+            return None
+        return ({"action": act, "id": cid, "content": f"{SAVED_MARK} {len(content)} karakter; ini penanda, bukan isi]]"},
+                f"Tersimpan SEBAGIAN di kanvas id={cid} (batas output tercapai). Sambung dengan canvas action=append id={cid}: {ask}{cur[-300:]}")
+    if name == "write_files":
+        fl = a.get("files")
+        fl = [f for f in ([fl] if isinstance(fl, dict) else fl or []) if isinstance(f, dict) and f.get("path") and f.get("content") and not f.get("base64")]
+        if not fl or sum(len(str(f["content"])) for f in fl) < 200:
+            return None
+        if _need_approval(run, name, {"files": fl})[0]:
+            return None  # mode "tanya dulu": tidak menulis apa pun tanpa izin
+        _ensure_snapshot(run, [(call, name, {"files": fl}, None)], it, parent_step)
+        last = safe_join(ws_path(run["workspace"]), _norm_rel(str(fl[-1]["path"])))
+        old = last.stat().st_size if fl[-1].get("append") and last.is_file() else 0
+        fl = [dict(f, path=_norm_rel(str(f["path"]))) for f in fl]
+        tool_write_files({"workspace": run["workspace"], "files": fl})
+        record_session_files(run, [f["path"] for f in fl])
+        cur = last.read_text(errors="replace")
+        if old and last.stat().st_size - old < 200:
+            return None
+        p = fl[-1]["path"]
+        done = ", ".join(f["path"] for f in fl[:-1])
+        return ({"files": [{"path": f["path"], "content": f"{SAVED_MARK} {len(str(f['content']))} karakter; ini penanda, bukan isi]]"} for f in fl]},
+                (f"Tersimpan lengkap: {done}. " if done else "") + f"/work/{p} tersimpan SEBAGIAN (batas output tercapai). "
+                f"Sambung dengan write_files files=[{{path:'{p}', append:true, content:…}}]: {ask}{cur[-300:]}")
+    return None
+
+
+def shrink_old_args(messages, keep=2, limit=20_000):
+    """Isi file/kanvas dari langkah lama tidak dikirim ulang terus: diringkas sekaligus saat menumpuk (cache prompt jarang batal)."""
+    old = [m for m in messages if m.get("role") == "assistant" and m.get("tool_calls")][:-keep]
+    big = [c["function"] for m in old for c in m["tool_calls"] if len((c.get("function") or {}).get("arguments") or "") > 1500]
+    if sum(len(f["arguments"]) for f in big) < limit:
+        return
+
+    def sh(v):
+        if isinstance(v, dict):
+            return {k: sh(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [sh(x) for x in v]
+        if isinstance(v, str) and len(v) > 1200 and SAVED_MARK not in v:
+            return f"{SAVED_MARK} {len(v)} karakter; ini penanda, bukan isi. Baca lagi file/kanvasnya bila butuh]]"
+        return v
+    for f in big:
+        try:
+            f["arguments"] = json.dumps(sh(json.loads(f["arguments"])), ensure_ascii=False)
+        except ValueError:
+            pass
+
+
 def execute_calls(run, agent, calls, choice, depth, it, parent_step, guard, messages):
     """Ala Hermes: semua tool dalam satu langkah dijalankan BERSAMAAN, kecuali yang interaktif (ask_user) atau butuh izin;
     hasil dimasukkan kembali sesuai urutan panggilan."""
-    prepared = []
+    prepared, rescued = [], set()
     for c in calls:
         fn = c.get("function", {})
         name = fn.get("name", "")
         bad = None
         args, how = parse_tool_args(fn.get("arguments"))
+        if args is None and c is calls[-1]:
+            saved = salvage_call(run, name, str(fn.get("arguments") or ""), c, it, parent_step)
+            if saved:
+                stub, bad = saved
+                fn["arguments"] = json.dumps(stub, ensure_ascii=False)
+                run["_cuts"] = 0
+                run["_cut_saves"] = int(run.get("_cut_saves") or 0) + 1
+                new_step(run, "ROUTING", "Hasil panjang disimpan — menyambung bagian berikutnya", output=bad[:300], iteration=it, parent=parent_step)
+                prepared.append((c, name, stub, bad))
+                rescued.add(id(c))
+                continue
+            run["_cuts"] = int(run.get("_cuts") or 0) + (2 if choice.get("finish_reason") == "length" else 1)
+            fn["arguments"] = "{}"  # JSON rusak di riwayat membuat sebagian penyedia menolak permintaan berikutnya
+        elif args is not None:
+            run["_cuts"] = 0
         if args is None:
             args = {}
             if choice.get("finish_reason") == "length":
@@ -6306,7 +6544,7 @@ def execute_calls(run, agent, calls, choice, depth, it, parent_step, guard, mess
     results = {}
     for c, name, args, bad in prepared:
         if bad:
-            results[c.get("id")] = (bad, True)
+            results[c.get("id")] = (bad, id(c) not in rescued)
     conc = [(c, name, args) for c, name, args, bad in prepared
             if not bad and name not in ("ask_user", "skill_manage") and not _need_approval(run, name, args)[0]]
     if len(conc) > 1:
@@ -6329,7 +6567,7 @@ def execute_calls(run, agent, calls, choice, depth, it, parent_step, guard, mess
     for c, name, args, bad in prepared:
         out, is_err = results[c.get("id")]
         messages.append({"role": "tool", "tool_call_id": c.get("id", ""), "content": out})
-        if name in ("delegate_to_agent", "explore"):
+        if name in ("delegate_to_agent", "explore") or id(c) in rescued:
             continue
         reason = guard.record(name, args, out, is_err)
         if reason:
@@ -6491,6 +6729,14 @@ def agent_loop(run, agent, messages_tail, depth, parent_step):
         messages.append({"role": "assistant", "content": content, "tool_calls": calls})
         t_tools = time.time()
         execute_calls(run, agent, calls, choice, depth, it, parent_step, guard, messages)
+        shrink_old_args(messages)
+        if int(run.get("_cuts") or 0) >= 4:  # 2x terpotong, atau 4x JSON rusak
+            run["_cuts"] = 0
+            final = ("Saya berhenti dulu supaya token tidak terbuang: panggilan tool dari model ini terus terpotong atau rusak. "
+                     "Yang sudah tersimpan tetap ada.\n\nCoba ganti ke model dengan batas output lebih besar, lalu kirim **lanjutkan**.")
+            if depth == 0:
+                save_checkpoint(run, messages)
+            break
         tl_entry["tools"] = time.time() - t_tools
         tl_entry["sec"] = tl_entry["llm"] + tl_entry["tools"]
         if depth == 0:

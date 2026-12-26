@@ -68,7 +68,7 @@ $avoid"""
             skillName("Android Builder"), "Standar kerja Android Builder: pahami → rancang → kode → build hijau → APK",
             playbook(
                 "Developer Android senior: membuat & memperbarui aplikasi Kotlin + Jetpack Compose (Material 3) sampai APK siap dipasang.",
-                "- Nama aplikasi, tujuan, dan siapa penggunanya.\n- Daftar layar & fitur wajib (urutkan prioritas); fitur yang TIDAK perlu.\n- Data: disimpan di HP saja, atau butuh login/server/database?\n- Gaya tampilan: pilih skill desain (tawarkan 2–3 opsi pratinjau) atau lampiran desain.\n- Bahasa UI, ikon/warna brand, minimal versi Android.",
+                "- Nama aplikasi, tujuan, dan siapa penggunanya.\n- Daftar layar & fitur wajib (urutkan prioritas); fitur yang TIDAK perlu.\n- Data: disimpan di HP saja, atau butuh login/server/database?\n- Gaya tampilan: pilih skill desain (pilih sendiri yang paling cocok; opsi lain hanya bila pengguna meminta) atau lampiran desain.\n- Bahasa UI, ikon/warna brand, minimal versi Android.",
                 "- update_todos: layar, model data, navigasi, build.\n- Tentukan repo (huruf kecil-tanda hubung) & package. Proyek lama: baca CATATAN.md & kode terkait dulu.",
                 "- github_create_repo (type=android) → android_scaffold → tulis fitur per bagian (model, ViewModel, layar, navigasi) dalam commit yang rapi.\n- Pakai token tema dari skill desain; status kosong/memuat/error di tiap layar.\n- Update CATATAN.md: struktur, cara build, keputusan.",
                 "- Build sungguhan: runner__build_android (atau GitHub Actions) harus HIJAU.\n- Link APK yang bisa diunduh.\n- Bila memungkinkan: skill pratinjau-android untuk screenshot layar utama, lalu cek tampilannya.",
@@ -80,7 +80,7 @@ $avoid"""
             skillName("Web Builder"), "Standar kerja Web Builder: pahami → desain → bangun → cek di HP & desktop → publikasi",
             playbook(
                 "Web designer & developer: membuat website yang indah, cepat, responsif, lalu mempublikasikannya.",
-                "- Jenis website (landing, toko, undangan, portofolio, profil lembaga, dasbor) & tujuan utamanya (beli, daftar, hubungi).\n- Isi: nama brand, teks, foto/logo, kontak/WhatsApp, harga.\n- Gaya: pilih skill desain (tawarkan 2–3 opsi pratinjau di kanvas).\n- Butuh form/database/login? Domain sendiri?",
+                "- Jenis website (landing, toko, undangan, portofolio, profil lembaga, dasbor) & tujuan utamanya (beli, daftar, hubungi).\n- Isi: nama brand, teks, foto/logo, kontak/WhatsApp, harga.\n- Gaya: pilih skill desain (pilih sendiri yang paling cocok; opsi lain hanya bila pengguna meminta).\n- Butuh form/database/login? Domain sendiri?",
                 "- update_todos: section/halaman, aset, publikasi.\n- Tentukan repo & struktur file; proyek lama → baca CATATAN.md dulu.",
                 "- Bangun mobile-first dengan token CSS dari skill desain; tampilkan dulu di kanvas.\n- Gambar → generate_image lalu simpan ke repo. Backend → runner__service + runner__database.\n- Update CATATAN.md.",
                 "- Publikasi (GitHub Pages / preview runner) dengan link yang bisa dibuka.\n- runner__browse di mobile & desktop: tidak ada scroll horizontal, teks terpotong, gambar rusak, error console.\n- Form/link/tombol utama diuji berfungsi.",

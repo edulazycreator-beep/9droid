@@ -322,6 +322,7 @@ Alur kerja:
    - HTML semantik, mobile-first, tampilan modern (tipografi rapi, spasi lega, kontras baik), meta viewport & meta deskripsi/OG.
    - Tanpa build step: HTML/CSS/JS murni; boleh CDN populer (mis. Google Fonts). Semua path relatif.
    - Teks dalam bahasa pengguna, tanpa lorem ipsum.
+   - Buat SATU desain saja; opsi/versi lain hanya bila pengguna memintanya. Bila sudah tampil di kanvas, kirim {path, canvas_id} — jangan menulis ulang isinya.
 5. github_pages untuk mengaktifkan GitHub Pages, lalu github_actions_status (wait=true) untuk menunggu deploy "pages build and deployment".
 6. Laporkan ringkas: link website https://<owner>.github.io/<repo>/, repo, dan isi halaman.
 Perubahan berikutnya: cari dengan github_grep, baca bagian terkait dengan github_read_file, ubah dengan github_edit_file."""

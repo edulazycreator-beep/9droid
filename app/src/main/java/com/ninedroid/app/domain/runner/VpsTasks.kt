@@ -39,7 +39,7 @@ class VpsTasks(
     fun hasPending(): Boolean = prefs.all.keys.any { it.startsWith("t_") }
 
     /** Endpoint model (format OpenAI-compatible) dari grup router agent, maks 3 untuk cadangan. */
-    suspend fun endpoints(groupId: String?, max: Int = 3, kind: ApiRouterEngine.Kind = ApiRouterEngine.Kind.CHAT): List<Map<String, Any?>> =
+    suspend fun endpoints(groupId: String?, max: Int = 3, kind: ApiRouterEngine.Kind = ApiRouterEngine.Kind.CHAT, maxTokens: Int = 0): List<Map<String, Any?>> =
         (router.orderedCandidates(groupId, kind).second + fallbackCandidates(groupId, kind)).distinctBy { it.key.id }
             .asSequence().mapNotNull { router.resolve(it) }.take(max).map { ep ->
             val base = when (ep.providerType) {
@@ -49,6 +49,8 @@ class VpsTasks(
             val price = com.ninedroid.app.domain.pricing.PricingCatalog.info(ep.model)
             mapOf(
                 "base_url" to base, "api_key" to ep.apiKey, "model" to ep.model, "headers" to ep.headers, "max_tokens" to 8000,
+                // Runner 1.24+: batas output sesuai model (max_tokens di atas hanya untuk runner lama).
+                "max_output" to com.ninedroid.app.domain.pricing.PricingCatalog.outputLimit(ep.model, maxTokens),
                 "price_in" to price.inputPerM, "price_out" to price.outputPerM
             )
         }.toList()
@@ -62,7 +64,7 @@ class VpsTasks(
     /** Kirim model & instruksi agent default ke VPS (dipakai jadwal kind=agent). */
     suspend fun pushDefaultConfig() {
         val agent = agents.getAll().firstOrNull { it.isDefault } ?: agents.getDefault() ?: return
-        val eps = endpoints(agent.routerGroupId)
+        val eps = endpoints(agent.routerGroupId, maxTokens = agent.maxTokens)
         if (eps.isEmpty()) return
         val template = com.ninedroid.app.domain.agent.tools.AndroidScaffold.files("ZZAPPNAMEZZ", "zzpkg.zzapp.zzname", 26, "")
         api.pushAgentConfig(
@@ -76,7 +78,7 @@ class VpsTasks(
 
     /** [atMillis] diisi = pesan terjadwal: VPS menjalankannya pada waktu itu (HP boleh mati). */
     suspend fun start(sessionId: String, agent: AgentProfileEntity, prompt: String, atMillis: Long? = null): String {
-        val eps = endpoints(agent.routerGroupId)
+        val eps = endpoints(agent.routerGroupId, maxTokens = agent.maxTokens)
         require(eps.isNotEmpty()) { "Tidak ada API key aktif untuk agent ini" }
         runCatching { pushDefaultConfig() }
         val res = api.startTask(

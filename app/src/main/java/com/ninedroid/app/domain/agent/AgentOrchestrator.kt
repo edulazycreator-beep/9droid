@@ -52,6 +52,10 @@ import com.ninedroid.app.domain.router.RouteInfo
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -153,7 +157,8 @@ class AgentOrchestrator(
         userAttachments: List<Attachment> = emptyList(),
         summary: String? = null,
         approver: ToolApprover? = null,
-        deepThink: Boolean = false
+        deepThink: Boolean = false,
+        workNote: String? = null
     ): AgentResult {
         ToolLimits.maxOutput = (settings.current.toolOutputK.coerceIn(4, 200)) * 1000
         val knowledgeDocs = knowledge?.list(profile.id).orEmpty()
@@ -208,6 +213,7 @@ class AgentOrchestrator(
             if (fast) buildSystemPrompt(profile, emptyList(), summary) + claudeLikeNotes(emptySet(), false, sessionId, false) + timeNote()
             else buildSystemPrompt(profile, resolved.tools.keys.toList(), summary) + knowledgeNote +
                 claudeLikeNotes(resolved.tools.keys, useMemory, sessionId, effectiveDeep) +
+                (if ("generate_image" in profile.toolList() && "generate_image" !in resolved.tools) NO_IMAGE_NOTE else "") +
                 timeNote()
         )
         val recent = history
@@ -230,7 +236,7 @@ class AgentOrchestrator(
         }
         // Jam ditempel di pesan terakhir (bukan di instruksi sistem) supaya awalan prompt sama sepanjang hari → cache penyedia kena.
         val clock = if (topLevel) "\n\n[Jam perangkat: " + SimpleDateFormat("HH.mm", Locale("id", "ID")).format(Date()) + "]" else ""
-        messages += userMessage(userInput + clock, userAttachments, includeBinary = true)
+        messages += userMessage(userInput + (if (fast) "" else workNote.orEmpty()) + clock, userAttachments, includeBinary = true)
         val baseCount = messages.size
         // Sub-agent memakai wadah milik agent induk agar gambar tetap sampai ke pengguna.
         val inherited = coroutineContext[RunArtifacts]
@@ -272,6 +278,12 @@ class AgentOrchestrator(
         // Jawaban yang terpotong batas panjang output disambung otomatis.
         val carry = StringBuilder()
         var continuations = 0
+        // Panggilan tool yang terpotong: hasil yang sudah ditulis disimpan lalu disambung.
+        var cutSaves = 0
+        var cutFails = 0
+        // Setelah kehabisan token, penalaran panjang dimatikan supaya jatahnya dipakai untuk hasil.
+        var thinkDeep = effectiveDeep
+        var stepRetries = 0
         var todoNudged = false
         val budgetMicros = (settings.current.budgetPerReplyUsd * 1_000_000).toLong()
             .let { if (settings.current.guestMode && (it == 0L || it > 50_000L)) 50_000L else it } // tamu: maks $0,05/jawaban
@@ -324,7 +336,7 @@ class AgentOrchestrator(
                     tools = toolSpecs,
                     temperature = profile.temperature,
                     maxTokens = profile.maxTokens,
-                    deepThink = effectiveDeep
+                    deepThink = thinkDeep
                 ),
                 listener = object : ApiRouterEngine.Listener {
                     override fun onAttempt(route: RouteInfo) {
@@ -368,7 +380,23 @@ class AgentOrchestrator(
             ) } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (offlineReady && (calls.isEmpty() || iteration == 1)) null else throw e
+                if (offlineReady && (calls.isEmpty() || iteration == 1)) null else {
+                    // Koneksi putus di tengah jawaban: ulangi langkah ini saja, bukan seluruh pekerjaan.
+                    val kind = com.ninedroid.app.domain.router.FailureClassifier.classify(e).kind
+                    val transient = kind == com.ninedroid.app.domain.router.FailureKind.NETWORK || kind == com.ninedroid.app.domain.router.FailureKind.SERVER
+                    if (!transient || e is com.ninedroid.app.domain.router.AllRoutesFailedException || stepRetries >= 2) throw e
+                    stepRetries++
+                    steps += AgentStep(
+                        type = StepType.ROUTING, title = "Koneksi terputus — mengulang langkah ini ($stepRetries/2)",
+                        output = e.message ?: e.javaClass.simpleName, status = StepStatus.ERROR, iteration = iteration
+                    )
+                    listener.onStepsChanged(steps.toList())
+                    listener.onTextDelta(carry.toString())
+                    listener.onReasoningDelta("")
+                    kotlinx.coroutines.delay(1_500L * stepRetries)
+                    iteration--
+                    continue
+                }
             }
             if (routed == null) {
                 steps += AgentStep(
@@ -381,6 +409,7 @@ class AgentOrchestrator(
                 finalText = answer + "\n\n_📴 Dijawab model offline di HP._"
                 break
             }
+            stepRetries = 0
             lastRoute = routed.route
             if (topLevel) timeline += IterTiming(iteration, routed.route.model.orEmpty(), System.currentTimeMillis() - llmStart,
                 routed.promptTokens, routed.completionTokens, calls.map { it.name })
@@ -423,6 +452,7 @@ class AgentOrchestrator(
                 if (text.isBlank() && emptyRetries < MAX_EMPTY_RETRIES && iteration < maxIter) {
                     emptyRetries++
                     val cutOff = finishReason?.lowercase()?.let { it.contains("length") || it.contains("max") } == true
+                    if (cutOff) thinkDeep = false
                     steps += AgentStep(
                         type = StepType.ROUTING,
                         title = "Respons kosong — meminta model melanjutkan ($emptyRetries/$MAX_EMPTY_RETRIES)",
@@ -479,24 +509,51 @@ class AgentOrchestrator(
                 carry.setLength(0)
             }
 
-            // Tool call terpotong batas token output: argumennya tidak utuh, jangan dijalankan.
-            val callCut = finishReason?.lowercase()?.let { it.contains("length") || it.contains("max") } == true
-            if (callCut && continuations < MAX_CONTINUATIONS) {
-                continuations++
-                steps += AgentStep(
-                    type = StepType.ROUTING,
-                    title = "Panggilan tool terpotong — meminta model memecah pekerjaan",
-                    output = "Model berhenti karena batas token output saat menulis argumen ${calls.joinToString { it.name }}.",
-                    status = StepStatus.ERROR,
-                    iteration = iteration
-                )
+            // Tool call terpotong batas token output: jangan dijalankan mentah; selamatkan isi yang sudah ditulis.
+            val lastCall = calls.last()
+            val cutReason = finishReason?.lowercase()?.let { it.contains("length") || it.contains("max") } == true
+            val callCut = (cutReason || lastCall.arguments.length > 1_500) &&
+                runCatching { com.ninedroid.app.domain.llm.LlmJson.parseToJsonElement(lastCall.arguments.ifBlank { "{}" }) }.isFailure
+            if (callCut) {
+                thinkDeep = false
+                val saved = salvage(lastCall, sessionId, CanvasTool.NAME in resolved.tools, artifacts)
+                if (saved != null && cutSaves < MAX_CUT_SAVES) {
+                    cutSaves++
+                    cutFails = 0
+                    steps += AgentStep(
+                        type = StepType.ROUTING,
+                        title = "Hasil panjang disimpan — menyambung bagian berikutnya",
+                        output = "Batas output model tercapai; ${saved.chars} karakter tersimpan dan dilanjutkan dari sana.",
+                        iteration = iteration
+                    )
+                    val skipped = calls.dropLast(1).joinToString { it.name }
+                    messages += LlmMessage.Assistant(text.toString(), listOf(lastCall.copy(arguments = saved.stubArgs)))
+                    messages += LlmMessage.ToolResult(lastCall.id, lastCall.name, saved.message +
+                        if (skipped.isEmpty()) "" else "\nPanggilan lain di langkah itu belum dijalankan: $skipped.")
+                } else {
+                    cutFails++
+                    steps += AgentStep(
+                        type = StepType.ROUTING,
+                        title = "Panggilan tool terpotong — meminta model memecah pekerjaan",
+                        output = "Model berhenti karena batas token output saat menulis argumen ${lastCall.name}.",
+                        status = StepStatus.ERROR,
+                        iteration = iteration
+                    )
+                    if (cutFails >= 2 || saved != null) {
+                        // Berhenti tegas: mengulang terus hanya membakar token.
+                        finalText = "Saya berhenti dulu supaya token tidak terbuang: hasil model ini terus terpotong batas panjang output saat menulis ${lastCall.name}. " +
+                            "Yang sudah tersimpan tetap ada.\n\nCoba ganti ke model dengan batas output lebih besar, atau naikkan batas token di pengaturan agent, lalu kirim **lanjutkan**."
+                        listener.onStepsChanged(steps.toList())
+                        break
+                    }
+                    messages += LlmMessage.User(
+                        "[Sistem] Panggilan ${lastCall.name} terpotong karena batas panjang output, jadi TIDAK dijalankan. " +
+                            "Kirim lebih pendek: satu file per panggilan; file besar ditulis kerangkanya dulu lalu diisi bertahap" +
+                            (if (CanvasTool.NAME in resolved.tools) " (canvas create → canvas append)." else ".")
+                    )
+                }
                 listener.onStepsChanged(steps.toList())
-                messages += LlmMessage.User(
-                    "[Sistem] Panggilan tool terakhirmu terpotong karena batas panjang output, jadi TIDAK dijalankan. " +
-                        "Pecah menjadi beberapa panggilan kecil: maksimal satu file per panggilan, dan file sangat besar dibagi " +
-                        "(tulis kerangka dulu, lalu tambah bagian dengan github_edit_file)."
-                )
-                listener.onTextDelta(carry.toString())
+                listener.onTextDelta("")
                 continue
             }
             // Teks sebelum tool call = langkah berpikir (Thought) ala ReAct.
@@ -591,8 +648,16 @@ class AgentOrchestrator(
             timeline.lastOrNull()?.takeIf { it.iteration == iteration }?.toolMs = System.currentTimeMillis() - toolStart
             calls.forEachIndexed { i, call ->
                 // Hasil panjang (log build, file besar) dipangkas ke bagian penting agar model cepat & fokus.
-                messages += LlmMessage.ToolResult(call.id, call.name, smartTrim(results[i].output))
+                messages += LlmMessage.ToolResult(call.id, call.name, if (call.name in READS_FULL) results[i].output else smartTrim(results[i].output))
             }
+            // Isi yang sudah tersimpan di kanvas tidak dikirim ulang di setiap langkah berikutnya.
+            val callsAt = messages.indexOfLast { it is LlmMessage.Assistant }
+            (messages[callsAt] as LlmMessage.Assistant).let { m ->
+                messages[callsAt] = m.copy(toolCalls = m.toolCalls.mapIndexed { i, c ->
+                    if (c.name == CanvasTool.NAME && results.getOrNull(i)?.isError == false) stubArgs(c) else c
+                })
+            }
+            stubOldArgs(messages, baseCount)
             // Deteksi putaran & batas percobaan: tool/error yang sama berulang → paksa ganti pendekatan.
             guard.record(calls, results)?.let { nudge ->
                 steps += AgentStep(
@@ -603,6 +668,10 @@ class AgentOrchestrator(
                 messages += LlmMessage.User(nudge.message)
             }
             artifacts.drainVision().takeIf { it.isNotEmpty() }?.let { imgs ->
+                // Hanya screenshot terbaru yang ikut dikirim; yang lama cukup catatan.
+                for (i in baseCount until messages.size) (messages[i] as? LlmMessage.User)?.takeIf { it.attachments.isNotEmpty() }?.let {
+                    messages[i] = LlmMessage.User("[Screenshot lama dihapus dari konteks — sudah kamu periksa]")
+                }
                 messages += LlmMessage.User(
                     "[Gambar dari tool di atas (mis. screenshot halaman) — periksa tampilannya secara teliti]",
                     imgs.take(3).mapIndexed { n, (mime, b64) -> LlmAttachment(LlmAttachmentKind.IMAGE, mime, "screenshot-${n + 1}", b64) }
@@ -629,6 +698,63 @@ class AgentOrchestrator(
             usedLightRoute = useLight,
             attachments = if (inherited == null) artifacts.all() else emptyList()
         )
+    }
+
+    private class Saved(val stubArgs: String, val message: String, val chars: Int)
+
+    /** Simpan isi dari panggilan yang terpotong. null = tidak ada yang layak disimpan / tool tidak didukung. */
+    private fun salvage(call: ToolCall, sessionId: String?, canContinue: Boolean, artifacts: RunArtifacts): Saved? {
+        val store = canvases ?: return null
+        if (!canContinue) return null
+        val closed = PartialArgs.close(call.arguments)?.takeIf { it.cutInText } ?: return null
+        val o = runCatching { com.ninedroid.app.domain.llm.LlmJson.parseToJsonElement(closed.json) as? JsonObject }.getOrNull() ?: return null
+        fun JsonObject.s(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
+        fun tail(id: String) = store.content(id).orEmpty().takeLast(300)
+        val next = "Sambung dengan canvas action=append id=%s: tulis HANYA lanjutannya, mulai tepat setelah teks ini (jangan mengulang, jangan mulai dari awal):\n…%s"
+        return when (call.name) {
+            CanvasTool.NAME -> {
+                val content = o.s("content")?.takeIf { it.length >= 200 && !SavedMarker.isMarker(it) } ?: return null
+                val type = o.s("type") ?: "markdown"
+                val action = o.s("action") ?: "create"
+                if (type == "playground" || CanvasStore.looksLikePlayground(content.take(120))) return null
+                val meta = when (action) {
+                    "create" -> CanvasTool.createOrRevise(store, artifacts, o.s("title") ?: "Kanvas", type, o.s("language").orEmpty(), content, sessionId.orEmpty())
+                    "append" -> {
+                        val id = o.s("id") ?: return null
+                        val before = store.content(id)?.length ?: return null
+                        val m = store.modify(id, !artifacts.canvasTouched(id)) { PartialArgs.join(it, content) } ?: return null
+                        if ((store.content(id)?.length ?: 0) - before < 200) return null
+                        m
+                    }
+                    "update" -> o.s("id")?.let { id -> store.modify(id, !artifacts.canvasTouched(id), o.s("title")) { content } } ?: return null
+                    else -> return null
+                }
+                artifacts.touchCanvas(meta.id)
+                CanvasTool.showCard(store, artifacts, meta)
+                Saved(
+                    stubJson("action" to action, "id" to meta.id, "title" to meta.title, "type" to meta.type,
+                        "content" to SavedMarker.of(content.length, "Baca dengan canvas action=read id=${meta.id}")),
+                    "Tersimpan SEBAGIAN di kanvas id=${meta.id} (batas output tercapai, isinya belum selesai). " + next.format(Locale.US, meta.id, tail(meta.id)),
+                    content.length
+                )
+            }
+            "github_write_files" -> {
+                val files = ((o["files"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { it as? JsonObject })
+                    .mapNotNull { f -> f.s("path")?.let { p -> f.s("content")?.takeIf { !SavedMarker.isMarker(it) }?.let { p to it } } }
+                if (files.isEmpty() || files.sumOf { it.second.length } < 200) return null
+                val ids = files.map { (p, c) -> p to store.create(p, "code", p.substringAfterLast('.', ""), c, CanvasStore.DRAFT_SESSION).id }
+                ids.forEach { artifacts.touchCanvas(it.second) }
+                val (lastPath, lastId) = ids.last()
+                Saved(
+                    stubJson("repo" to o.s("repo").orEmpty(), "files" to SavedMarker.of(files.sumOf { it.second.length }, "Lihat hasil tool")),
+                    "BELUM di-commit (batas output tercapai), tetapi isinya tersimpan: " + ids.joinToString { "${it.first} → canvas_id=${it.second}" } +
+                        ". File terakhir ($lastPath) belum selesai. " + next.format(Locale.US, lastId, tail(lastId)) +
+                        "\nSetelah lengkap, panggil github_write_files dengan files=[{path, canvas_id}] untuk semua file itu tanpa menulis ulang isinya.",
+                    files.sumOf { it.second.length }
+                )
+            }
+            else -> null
+        }
     }
 
     private fun userMessage(content: String, items: List<Attachment>, includeBinary: Boolean): LlmMessage.User {
@@ -791,7 +917,7 @@ class AgentOrchestrator(
             append("\nHasil panjang yang akan disimpan/diedit/dibagikan (dokumen, halaman HTML, kode satu file) tulis di canvas, bukan di chat.")
             val list = sessionId?.let { canvases?.forSession(it) }.orEmpty()
             if (list.isNotEmpty()) {
-                append(" Kanvas di chat ini (ubah dengan action=update/edit + id): ")
+                append(" Kanvas di chat ini (revisi: action=read bagian yang perlu lalu action=edit dengan id-nya; jangan membuat kanvas baru atau menulis ulang semuanya): ")
                 append(list.takeLast(8).joinToString("; ") { "id=${it.id} \"${it.title}\" v${it.versions} (${it.type})" })
                 append('.')
             }
@@ -896,6 +1022,7 @@ private class LoopGuard {
     private val calls = HashMap<String, Int>()
     private val errors = HashMap<String, Int>()
     private var nudges = 0
+    private var rewrites = 0
 
     fun record(batch: List<ToolCall>, results: List<ToolExecResult>): Nudge? {
         var reason: String? = null
@@ -903,6 +1030,11 @@ private class LoopGuard {
             val sig = c.name + ":" + c.arguments.replace(Regex("\\s+"), "").take(400)
             val n = (calls[sig] ?: 0) + 1
             calls[sig] = n
+            // Menulis ulang seluruh isi berkali-kali (bukan mengedit) adalah pemborosan terbesar.
+            if (c.arguments.length > 4_000 && (c.name == CanvasTool.NAME && !c.arguments.contains(Regex("\"action\"\\s*:\\s*\"(append|edit|read)")))) {
+                rewrites++
+                if (rewrites >= 3) reason = "Menulis ulang seluruh isi kanvas $rewrites kali; pakai canvas action=edit."
+            }
             if (n >= 3) reason = "Memanggil ${c.name} dengan isi yang sama $n kali."
             val r = results.getOrNull(i)
             if (r != null && r.isError) {
@@ -1002,6 +1134,36 @@ private fun timelineStep(tl: List<IterTiming>): AgentStep {
     )
 }
 private const val MAX_CONTINUATIONS = 3
+private const val MAX_CUT_SAVES = 10
+
+/** Tool baca yang sudah membatasi hasilnya sendiri: jangan dipotong tengahnya, nanti agent harus membaca lagi. */
+private val READS_FULL = setOf("github_read_file", "runner__read_file", "canvas", "load_skill", "web_fetch")
+
+private const val NO_IMAGE_NOTE = "\n\nPembuatan gambar belum aktif (belum ada API key model gambar). Untuk visual di website pakai SVG/CSS buatan sendiri; " +
+    "bila pengguna meminta gambar, beri tahu ia bisa menambahkan key model gambar di Pengaturan."
+
+private fun stubJson(vararg p: Pair<String, String>): String = JsonObject(p.associate { it.first to JsonPrimitive(it.second) }).toString()
+
+/** Ganti teks panjang di argumen tool dengan penanda pendek (JSON tetap valid). */
+private fun stubArgs(c: ToolCall): ToolCall {
+    if (c.arguments.length < 1_500) return c
+    fun shrink(e: JsonElement): JsonElement = when (e) {
+        is JsonObject -> JsonObject(e.mapValues { shrink(it.value) })
+        is kotlinx.serialization.json.JsonArray -> kotlinx.serialization.json.JsonArray(e.map { shrink(it) })
+        is JsonPrimitive -> if (e.isString && e.content.length > 1_200 && !SavedMarker.isMarker(e.content))
+            JsonPrimitive(SavedMarker.of(e.content.length, "Baca lagi filenya/kanvasnya bila butuh isinya")) else e
+    }
+    val o = runCatching { com.ninedroid.app.domain.llm.LlmJson.parseToJsonElement(c.arguments) }.getOrNull() ?: return c
+    return c.copy(arguments = shrink(o).toString())
+}
+
+/** Isi file dari langkah lama (selain dua langkah terakhir) diringkas sekaligus saat menumpuk, agar cache prompt jarang batal. */
+private fun stubOldArgs(messages: MutableList<LlmMessage>, from: Int) {
+    val at = (from until messages.size).filter { (messages[it] as? LlmMessage.Assistant)?.toolCalls?.isNotEmpty() == true }.dropLast(2)
+    val total = at.sumOf { i -> (messages[i] as LlmMessage.Assistant).toolCalls.sumOf { c -> c.arguments.length.takeIf { it > 1_500 } ?: 0 } }
+    if (total < 20_000) return
+    for (i in at) (messages[i] as LlmMessage.Assistant).let { m -> messages[i] = m.copy(toolCalls = m.toolCalls.map { stubArgs(it) }) }
+}
 const val BUDGET_TOOL = "batas_biaya"
 
 /**

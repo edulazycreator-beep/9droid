@@ -84,7 +84,7 @@ class VpsSync(
             // 1) Kirim
             val sessions = dao.allSessions().filter { (it.updatedAt > since || full) && !com.ninedroid.app.data.repository.FolderStore.isIncognito(it.id) }
             val messages = sessions.flatMap { s -> dao.getMessages(s.id) }.filter { !it.isError || it.content.isNotBlank() }
-            val canvasList = canvases.all().filter { it.updatedAt > since || full }
+            val canvasList = canvases.all().filter { (it.updatedAt > since || full) && it.sessionId != CanvasStore.DRAFT_SESSION }
             uploadAttachments(messages)
             val deleted = prefs.getStringSet("deleted", emptySet()).orEmpty()
             val payload = mapOf(

@@ -1175,7 +1175,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 val agent = state.value.selectedAgent ?: agentRepo.getDefault() ?: return@runCatching
-                val eps = container.vpsTasks.endpoints(agent.routerGroupId, max = 3)
+                val eps = container.vpsTasks.endpoints(agent.routerGroupId, max = 3, maxTokens = agent.maxTokens)
                 val sid = state.value.currentSession?.id
                 if (state.value.vpsActive && container.runnerApi.isConnected()) {
                     container.runnerApi.rpc("POST", "/api/warm", mapOf(
@@ -1244,6 +1244,8 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     }
 
     /** Ulangi jawaban terakhir (menghapus balasan error/terakhir). */
+    private val retryNotes = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     fun retryLast(forceLocal: Boolean = false) {
         if (isBusy()) return
         val sessionId = local.value.sessionId ?: return
@@ -1251,6 +1253,10 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             val all = chatRepo.getMessages(sessionId)
             val lastUserIdx = all.indexOfLast { it.role == MessageRole.USER }
             if (lastUserIdx < 0) return@launch
+            // Percobaan yang gagal tetap meninggalkan catatan langkah, supaya tidak dikerjakan dari nol lagi.
+            all.drop(lastUserIdx + 1).lastOrNull { it.role == MessageRole.ASSISTANT }
+                ?.takeIf { com.ninedroid.app.domain.agent.WorkLog.unfinished(it) }
+                ?.let { com.ninedroid.app.domain.agent.WorkLog.note(it) }?.let { retryNotes[sessionId] = it }
             all.drop(lastUserIdx + 1).forEach { chatRepo.deleteMessage(it.id) }
             val agent = state.value.selectedAgent ?: agentRepo.getDefault() ?: return@launch
             val session = chatRepo.getSession(sessionId) ?: return@launch
@@ -1584,7 +1590,9 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
                     userAttachments = attachments,
                     summary = session.summary,
                     approver = approver,
-                    deepThink = local.value.deepThink
+                    deepThink = local.value.deepThink,
+                    workNote = retryNotes.remove(sessionId)
+                        ?: history.lastOrNull()?.takeIf { it.role == MessageRole.ASSISTANT }?.let { com.ninedroid.app.domain.agent.WorkLog.note(it) }
                 )
             }
             val messageId = chatRepo.newId()

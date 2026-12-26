@@ -56,13 +56,15 @@ class GitHubCreateRepoTool(
 /** Tulis banyak file sekaligus dalam satu commit. */
 class GitHubWriteFilesTool(
     private val files: GitHubFiles,
-    private val projects: ProjectsRepository? = null
+    private val projects: ProjectsRepository? = null,
+    private val canvases: com.ninedroid.app.data.repository.CanvasStore? = null
 ) : AgentTool {
     override val name = "github_write_files"
     override val displayName = "Tulis File GitHub (multi)"
     override val description =
         "Buat atau timpa BANYAK file sekaligus dalam satu commit. Pakai untuk file baru atau file yang ditulis ulang " +
-            "seluruhnya. Untuk mengubah sebagian file yang sudah ada, pakai github_edit_file (lebih hemat)."
+            "seluruhnya. Untuk mengubah sebagian file yang sudah ada, pakai github_edit_file (lebih hemat). " +
+            "Isi yang sudah ada di kanvas JANGAN ditulis ulang: kirim {path, canvas_id} tanpa content."
     override val parameters: JsonObject = buildJsonObject {
         put("type", "object")
         putJsonObject("properties") {
@@ -75,10 +77,10 @@ class GitHubWriteFilesTool(
                     putJsonObject("properties") {
                         put("path", Schema.string("Path file, mis. app/src/main/java/com/contoh/app/ui/HomeScreen.kt"))
                         put("content", Schema.string("Isi lengkap file"))
+                        put("canvas_id", Schema.string("Pengganti content: ambil isi langsung dari kanvas ini"))
                     }
                     putJsonArray("required") {
                         add(JsonPrimitive("path"))
-                        add(JsonPrimitive("content"))
                     }
                 }
             }
@@ -92,7 +94,7 @@ class GitHubWriteFilesTool(
     }
 
     override fun risk(args: JsonObject): ToolRisk {
-        val fs = parseFiles(args)
+        val fs = runCatching { parseFiles(args) }.getOrDefault(emptyMap())
         return ToolRisk(
             needsConfirm = true,
             summary = "Commit ${fs.size} file ke ${args.string("repo") ?: "?"}",
@@ -111,6 +113,7 @@ class GitHubWriteFilesTool(
             "'files' kosong atau tidak terbaca. Kemungkinan isinya terlalu panjang untuk satu panggilan sehingga terpotong. " +
                 "Kirim ulang dengan format files=[{path, content}] dan maksimal 1-2 file per panggilan (file besar: satu file per panggilan)."
         )
+        map.values.forEach { com.ninedroid.app.domain.agent.SavedMarker.reject(it) }
         val sha = files.writeFiles(token, repo, branch, map, args.string("message")?.takeIf { it.isNotBlank() } ?: "Update ${map.size} file")
         // Tandai jenis proyek dari isinya bila belum diketahui.
         projects?.let { pr ->
@@ -145,7 +148,9 @@ class GitHubWriteFilesTool(
         arr.forEach { el ->
             val o = el as? JsonObject ?: return@forEach
             val path = (o["path"] as? JsonPrimitive)?.contentOrNull?.trim()?.trimStart('/') ?: return@forEach
-            val content = (o["content"] as? JsonPrimitive)?.contentOrNull ?: return@forEach
+            val cid = (o["canvas_id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val content = if (cid.isNotEmpty()) canvases?.content(cid) ?: throw IllegalArgumentException("Kanvas $cid tidak ditemukan")
+                else (o["content"] as? JsonPrimitive)?.contentOrNull ?: return@forEach
             if (path.isNotEmpty()) out[path] = content
         }
         return out
