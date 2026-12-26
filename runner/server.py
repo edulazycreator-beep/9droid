@@ -572,8 +572,8 @@ TOOLS = [
     },
     {
         "name": "design_studio",
-        "description": ("Studio desain ala Claude: kamu menulis 1–3 VARIASI desain lengkap (masing-masing satu file HTML mandiri, CSS di dalam, "
-                        "konten nyata dalam bahasa pengguna, bukan lorem ipsum) dengan arah gaya yang BENAR-BENAR berbeda. Runner menyimpan, "
+        "description": ("Studio desain ala Claude: kamu menulis SATU desain lengkap (satu file HTML mandiri, CSS di dalam, konten nyata dalam bahasa pengguna, "
+                        "bukan lorem ipsum). 2–3 variasi HANYA bila pengguna memintanya, dengan arah gaya yang benar-benar berbeda. Runner menyimpan, "
                         "merender versi HP (dan desktop bila platform=web), menjalankan audit otomatis (luapan, teks terpotong, kontras, "
                         "target sentuh), lalu screenshot-nya DIKIRIM KE KAMU untuk dilihat. Perbaiki yang kurang lalu panggil lagi dengan id "
                         "yang sama (maks. 2 putaran) sebelum melapor. Hasil tampil di Playground 'studio' tempat pengguna memilih variasi, "
@@ -584,7 +584,7 @@ TOOLS = [
             "title": {"type": "string", "description": "Judul singkat, mis. 'Login aplikasi kopi'"},
             "brief": {"type": "string", "description": "Permintaan pengguna (ringkas)"},
             "platform": {"type": "string", "enum": ["hp", "web"], "description": "hp = layar aplikasi seluler; web = halaman website"},
-            "variants": {"type": "array", "description": "1–3 variasi", "items": {"type": "object", "properties": {
+            "variants": {"type": "array", "description": "1 desain; 2–3 hanya bila pengguna meminta pilihan", "items": {"type": "object", "properties": {
                 "name": {"type": "string", "description": "Nama arah gaya, mis. 'Hangat & organik'"},
                 "note": {"type": "string", "description": "1 kalimat: ide utama desainnya"},
                 "html": {"type": "string", "description": "Dokumen HTML lengkap"}}}},
