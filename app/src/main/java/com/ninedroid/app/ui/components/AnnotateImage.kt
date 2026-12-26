@@ -79,10 +79,7 @@ fun AnnotateImageDialog(path: String, onDismiss: () -> Unit, onSave: (ByteArray)
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     var saving by remember { mutableStateOf(false) }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
+    com.ninedroid.app.ui.components.FullScreenDialog(onDismiss) {
         Column(
             Modifier
                 .fillMaxSize()

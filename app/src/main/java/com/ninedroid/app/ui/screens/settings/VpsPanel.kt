@@ -331,10 +331,14 @@ internal fun TelegramCard() {
     var token by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf<String?>(null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         // Status diperbarui berkala selama kartu terbuka (kode sambung → tersambung).
         while (true) {
-            st = runCatching { api.telegramStatus() }.getOrNull() ?: st
+            runCatching { api.telegramStatus() }.onSuccess { st = it; loadError = null }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                if (st == null) loadError = it.message ?: "VPS tidak menjawab"
+            }
             kotlinx.coroutines.delay(if (st?.bool("connected") == true && st?.bool("paired") != true) 3_000 else 15_000)
         }
     }
@@ -347,7 +351,10 @@ internal fun TelegramCard() {
             NineColors.SecondaryText
         )
         when {
-            s == null -> Body("Memeriksa…", NineColors.TertiaryText)
+            s == null && loadError?.contains("versi lama") == true ->
+                Body("Runner di VPS perlu di-update dulu untuk fitur ini. Buka VPS Runner → Status → Update runner, atau jalankan di VPS:\nsudo 9runner update", NineColors.StatusError)
+            s == null && loadError != null -> Body(loadError.orEmpty(), NineColors.StatusError)
+            s == null -> com.ninedroid.app.ui.components.SkeletonLines()
             !s.bool("connected") -> {
                 Body("1. Buka @BotFather di Telegram → /newbot → salin token bot.\n2. Tempel di sini lalu Hubungkan.", NineColors.SecondaryText)
                 SoftTextField(value = token, onValueChange = { token = it.trim() }, label = "Token bot", placeholder = "123456789:AA…",
@@ -949,7 +956,7 @@ private fun DatabaseTab() {
     }
     val list = dbs
     when {
-        list == null -> Body("Memuat…", NineColors.TertiaryText)
+        list == null -> com.ninedroid.app.ui.components.SkeletonLines()
         list.isEmpty() -> Card {
             Label("Belum ada database")
             Body("Minta agent di chat: \"buat database untuk aplikasi toko\" (atau skill /aplikasi-lengkap). Database PostgreSQL permanen akan muncul di sini.", NineColors.SecondaryText)

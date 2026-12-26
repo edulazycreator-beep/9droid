@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -110,7 +111,8 @@ fun NineDroidNavHost() {
             Modifier
                 .fillMaxSize()
                 .background(NineColors.PageGround)
-        )
+                .windowInsetsPadding(WindowInsets.statusBars)
+        ) { com.ninedroid.app.ui.components.SkeletonChat(Modifier.padding(top = 56.dp)) }
         !settings.onboardingDone && !settings.introSeen -> com.ninedroid.app.ui.screens.onboarding.IntroScreen(
             onDone = { container.settingsRepository.update { it.copy(introSeen = true) } }
         )
@@ -138,7 +140,8 @@ private fun MainShell() {
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val guest = container.settingsRepository.settings.collectAsState().value.guestMode
     // Mode tamu: hanya Chat (tanpa Proyek, Agent, Pengaturan).
-    val showBar = !imeVisible && route != Routes.KEY_POOL && !guest
+    val showBar = !imeVisible && route != Routes.KEY_POOL && !guest &&
+        !(ChatChrome.hideBar && route == Routes.CHAT)
     LaunchedEffect(guest, route) {
         if (guest && route != null && route != Routes.CHAT) navController.navigateTab(Routes.CHAT)
     }
@@ -160,8 +163,8 @@ private fun MainShell() {
         bottomBar = {
             AnimatedVisibility(
                 visible = showBar,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut()
+                enter = androidx.compose.animation.expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                exit = androidx.compose.animation.shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
             ) {
                 NineBottomBar(active = activeTab, onSelect = { navController.navigateTab(it.route) })
             }

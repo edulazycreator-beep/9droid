@@ -354,6 +354,8 @@ fun SettingsScreen(
                         Group {
                             RunnerRow()
                             Divider(inset = 68.dp)
+                            TelegramRow()
+                            Divider(inset = 68.dp)
                             GitHubRow()
                             Divider(inset = 68.dp)
                             ListRow(
@@ -557,7 +559,7 @@ private data class SettingsPage(val first: String, val icon: ImageVector, val th
 private val SETTINGS_PAGES = listOf(
     SettingsPage("models", NineIcons.Key, "Model & API key", "Key, grup model, model murah, batas biaya"),
     SettingsPage("agent", NineIcons.Agents, "Perilaku agent", "Izin, gaya & bahasa jawaban, ingatan, kerja di VPS"),
-    SettingsPage("connect", NineIcons.Router, "Koneksi", "VPS Runner, GitHub, server MCP"),
+    SettingsPage("connect", NineIcons.Router, "Koneksi", "VPS Runner, Telegram, GitHub, server MCP"),
     SettingsPage("look", NineIcons.Sparkle, "Tampilan & suara", "Tema, maskot, suara"),
     SettingsPage("data", NineIcons.Lock, "Data & keamanan", "Ekspor/impor, log aktivitas, hapus data")
 )
@@ -608,6 +610,7 @@ private val SETTINGS_INDEX = listOf(
     SettingHit("Uji kualitas agent", "agent", true),
     SettingHit("Iterasi maksimum, batas hasil tool & timeout", "agent", true),
     SettingHit("VPS Runner (kode sambung, status, perbarui)", "connect"),
+    SettingHit("Telegram (bot, chat dengan agent)", "connect"),
     SettingHit("GitHub (akun & token)", "connect"),
     SettingHit("Server MCP", "connect"),
     SettingHit("Izin tersimpan", "connect", true),

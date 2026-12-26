@@ -89,10 +89,7 @@ fun ImageViewer(a: Attachment, onDismiss: () -> Unit) {
     val full by produceState<ImageBitmap?>(initialValue = null, a.path) {
         value = withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(a.path)?.asImageBitmap() }.getOrNull() }
     }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
+    com.ninedroid.app.ui.components.FullScreenDialog(onDismiss) {
         Column(
             Modifier
                 .fillMaxSize()

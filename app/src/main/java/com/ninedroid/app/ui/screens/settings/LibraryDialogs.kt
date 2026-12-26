@@ -71,10 +71,7 @@ import java.io.File
 
 @Composable
 private fun FullScreen(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
+    com.ninedroid.app.ui.components.FullScreenDialog(onDismiss) {
         Column(
             Modifier
                 .fillMaxSize()

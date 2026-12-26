@@ -316,6 +316,28 @@ object NineIcons {
         }
     }
 
+    /** Arsip: kotak dengan tutup. */
+    val Archive: ImageVector by lazy {
+        icon("Archive") {
+            rect(3f, 4.5f, 21f, 9f)
+            moveTo(5f, 9f); lineTo(5f, 19.5f); lineTo(19f, 19.5f); lineTo(19f, 9f)
+            line(10f, 13f, 14f, 13f)
+        }
+    }
+
+    /** Chat samaran: hantu kecil. */
+    val Incognito: ImageVector by lazy {
+        icon("Incognito") {
+            moveTo(5f, 20f)
+            lineTo(5f, 11f)
+            arcTo(7f, 7f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 19f, y1 = 11f)
+            lineTo(19f, 20f); lineTo(16.7f, 18f); lineTo(14.3f, 20f); lineTo(12f, 18f); lineTo(9.7f, 20f); lineTo(7.3f, 18f)
+            close()
+            line(9.5f, 10.5f, 9.5f, 11.8f)
+            line(14.5f, 10.5f, 14.5f, 11.8f)
+        }
+    }
+
     val Branch: ImageVector by lazy {
         icon("Branch") {
             line(7f, 4f, 7f, 20f)

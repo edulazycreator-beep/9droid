@@ -165,12 +165,7 @@ fun Sheet(
     footer: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        // decorFitsSystemWindows=false: jendela dialog digambar penuh & inset sistem dikirim dengan benar di semua HP
-        // (di sebagian HP, mis. HyperOS/MIUI, tombol bawah sebelumnya tertutup bilah navigasi).
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)
-    ) {
+    FullScreenDialog(onDismiss, dismissOnClickOutside = false) {
         Column(
             modifier = Modifier
                 .fillMaxSize()

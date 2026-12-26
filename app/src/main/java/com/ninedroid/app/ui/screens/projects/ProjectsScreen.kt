@@ -411,7 +411,7 @@ private fun VersionHistory(p: ProjectsRepository.Project, onDismiss: () -> Unit,
         }
         val list = commits
         when {
-            list == null -> Text("Memuat…", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
+            list == null -> com.ninedroid.app.ui.components.SkeletonLines()
             list.isEmpty() -> Text("Riwayat tidak bisa dimuat (cek GitHub tersambung).", style = MaterialTheme.typography.bodySmall, color = NineColors.TertiaryText)
             else -> list.forEachIndexed { i, c ->
                 Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {

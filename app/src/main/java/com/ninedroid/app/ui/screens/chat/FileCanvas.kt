@@ -258,10 +258,7 @@ private fun FileCanvasDialog(target: CanvasTarget, busy: Boolean, onAsk: (String
         }.onFailure { notice = "Tidak ada aplikasi yang bisa membuka file ini" }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
+    com.ninedroid.app.ui.components.FullScreenDialog(onDismiss) {
         Column(Modifier.fillMaxSize().background(NineColors.PageGround).statusBarsPadding().navigationBarsPadding().imePadding()) {
             // Bilah atas
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -514,7 +511,7 @@ private fun PdfPage(pdf: PdfDoc, index: Int, onZoom: (Bitmap) -> Unit) {
 
 @Composable
 private fun ZoomDialog(bmp: Bitmap, onDismiss: () -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    com.ninedroid.app.ui.components.FullScreenDialog(onDismiss, background = Color.Black) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             ZoomableImage(bmp)
             IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding()) {

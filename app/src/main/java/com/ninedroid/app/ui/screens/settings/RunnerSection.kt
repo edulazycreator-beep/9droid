@@ -77,6 +77,37 @@ fun RunnerRow() {
     }
 }
 
+/** Baris "Telegram" di Pengaturan → Koneksi. */
+@Composable
+fun TelegramRow() {
+    val connector = (LocalContext.current.applicationContext as NineDroidApplication).container.runnerConnector
+    var open by remember { mutableStateOf(false) }
+    ListRow(
+        title = "Telegram",
+        subtitle = "Suruh agent lewat bot Telegram pribadimu, walau aplikasi tertutup",
+        subtitleMaxLines = 3,
+        leading = { IconBadge(NineIcons.Send) },
+        trailing = { Icon(NineIcons.ChevronRight, null, tint = NineColors.FaintText, modifier = Modifier.size(16.dp)) },
+        horizontalPadding = 18.dp,
+        onClick = { open = true }
+    )
+    if (open) {
+        var status by remember { mutableStateOf<RunnerConnector.Status?>(null) }
+        LaunchedEffect(Unit) { status = runCatching { connector.status() }.getOrNull() }
+        Sheet(title = "Telegram", onDismiss = { open = false }) {
+            val st = status
+            when {
+                st == null -> com.ninedroid.app.ui.components.SkeletonLines()
+                st.connected -> TelegramCard()
+                else -> Text(
+                    "Bot Telegram dijalankan oleh VPS Runner. Sambungkan VPS dulu di Pengaturan → Koneksi → VPS Runner, lalu buka lagi halaman ini.",
+                    style = MaterialTheme.typography.bodyMedium, color = NineColors.SecondaryText
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun RunnerSheet(
     connector: RunnerConnector,

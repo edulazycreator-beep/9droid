@@ -214,7 +214,7 @@ private fun PlaygroundDialog(o: Open, onSend: (String) -> Unit, onDismiss: () ->
     var reload by remember { mutableStateOf(0) }
     var confirm by remember { mutableStateOf<String?>(null) }
     val custom = o.template == "custom"
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    com.ninedroid.app.ui.components.FullScreenDialog(onDismiss) {
         Column(Modifier.fillMaxSize().background(NineColors.PageGround).statusBarsPadding().navigationBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onDismiss) { Icon(NineIcons.Close, "Tutup", tint = NineColors.PrimaryText) }

@@ -84,7 +84,7 @@ fun MascotStudioDialog(onDismiss: () -> Unit) {
     val map = remember { mutableStateMapOf<MascotMood, MascotMood>().apply { putAll(MascotMoods.parse(settings.mascotMoods)) } }
     var situation by remember { mutableStateOf(MascotMood.WORKING) }
     val shown = map[situation] ?: situation
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    com.ninedroid.app.ui.components.FullScreenDialog(onDismiss) {
         Column(Modifier.fillMaxSize().background(NineColors.PageGround).statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onDismiss) { Icon(NineIcons.Close, "Tutup", tint = NineColors.PrimaryText) }

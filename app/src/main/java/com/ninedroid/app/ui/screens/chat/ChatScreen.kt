@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -73,6 +75,7 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -106,6 +109,7 @@ import com.ninedroid.app.domain.attachments.Attachment
 import com.ninedroid.app.domain.attachments.AttachmentJson
 import com.ninedroid.app.domain.attachments.AttachmentKind
 import com.ninedroid.app.domain.pricing.PricingCatalog
+import com.ninedroid.app.ui.components.markFound
 import com.ninedroid.app.ui.components.AmbientGlowBox
 import com.ninedroid.app.ui.components.ChoiceRow
 import com.ninedroid.app.ui.components.ConfirmDialog
@@ -496,6 +500,13 @@ fun ChatScreen(
         .container.settingsRepository.settings.collectAsState().value
     val mascotPos = appSettings.mascotPosition
 
+    // Bar bawah hilang selama agent bekerja, muncul lagi setelah selesai (atau saat digulir balik).
+    val chrome = com.ninedroid.app.ui.navigation.ChatChrome
+    LaunchedEffect(state.streaming.active, state.currentSession?.id) { chrome.hideBar = state.streaming.active }
+    DisposableEffect(Unit) { onDispose { chrome.hideBar = false } }
+    // Bar bawah tidak tampil (disembunyikan / mode tamu) → chat sendiri yang menjaga jarak ke bilah navigasi HP.
+    val ownInset = chrome.hideBar || appSettings.guestMode
+
     Box(
         Modifier
             .fillMaxSize()
@@ -504,6 +515,7 @@ fun ChatScreen(
         Column(
             Modifier
                 .fillMaxSize()
+                .then(if (ownInset) Modifier.navigationBarsPadding() else Modifier)
                 .imePadding()
         ) {
             if (finding) FindBar(
@@ -534,7 +546,7 @@ fun ChatScreen(
                         .background(NineColors.Surface, Radius.Field).padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(NineIcons.Eye, null, tint = NineColors.SecondaryText, modifier = Modifier.size(16.dp))
+                    Icon(NineIcons.Incognito, null, tint = NineColors.SecondaryText, modifier = Modifier.size(16.dp))
                     Text(
                         "Chat samaran · tidak masuk riwayat, sinkron VPS, atau ingatan. Terhapus saat kamu pindah chat.",
                         style = MaterialTheme.typography.labelMedium, color = NineColors.SecondaryText
@@ -569,10 +581,14 @@ fun ChatScreen(
             Box(Modifier.weight(1f)) {
                 // Maskot memudar saat pesan digulir supaya tidak menutupi isi chat.
                 var scrolling by remember { mutableStateOf(false) }
-                MessageList(
-                    state = state, actions = actions, onScrolling = { scrolling = it },
-                    findTarget = if (finding) findHits.getOrNull(findPos) else null
-                )
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.ninedroid.app.ui.components.LocalFindQuery provides if (finding && findQuery.trim().length >= 2) findQuery.trim() else ""
+                ) {
+                    MessageList(
+                        state = state, actions = actions, onScrolling = { scrolling = it },
+                        findTarget = if (finding) findHits.getOrNull(findPos) else null
+                    )
+                }
                 if (mascotPos != "top") com.ninedroid.app.ui.mascot.ChatMascot(
                     state, Modifier.align(Alignment.BottomEnd),
                     hidden = scrolling || (mascotPos == "hide_typing" && input.isNotEmpty())
@@ -741,7 +757,7 @@ private fun ChatTopBar(
         } else {
             // Chat baru: tombol chat samaran. Di dalam chat: cari di chat ini.
             if (hasSession) IconCircleButton(NineIcons.Search, "Cari di chat ini", onFind)
-            else IconCircleButton(NineIcons.Eye, if (incognito) "Matikan chat samaran" else "Chat samaran", onIncognito,
+            else IconCircleButton(NineIcons.Incognito, if (incognito) "Matikan chat samaran" else "Chat samaran", onIncognito,
                 tonal = incognito, tint = if (incognito) NineColors.PrimaryText else NineColors.SecondaryText)
             if (showMore) IconCircleButton(NineIcons.More, "Opsi", onMore)
         }
@@ -807,7 +823,7 @@ private fun HistorySheet(
                             picked = emptySet()
                         })
                         IconCircleButton(NineIcons.Folder, "Pindahkan ke folder", { pickFolderFor = picked })
-                        IconCircleButton(NineIcons.Download, if (archiveView) "Keluarkan dari arsip" else "Arsipkan", {
+                        IconCircleButton(NineIcons.Archive, if (archiveView) "Keluarkan dari arsip" else "Arsipkan", {
                             actions.onArchive(picked, !archiveView)
                             picked = emptySet()
                         })
@@ -1112,7 +1128,7 @@ private fun SessionMenu(
                 MenuRow(NineIcons.Edit, "Ganti judul") { renaming = true }
                 val archivedNow = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication)
                     .container.folderStore.archived.collectAsState().value.contains(session.id)
-                MenuRow(NineIcons.Download, if (archivedNow) "Keluarkan dari arsip" else "Arsipkan") {
+                MenuRow(NineIcons.Archive, if (archivedNow) "Keluarkan dari arsip" else "Arsipkan") {
                     actions.onArchive(setOf(session.id), !archivedNow)
                     onDismiss()
                 }
@@ -1330,8 +1346,26 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
     }
 
     if (itemCount == 0) {
-        EmptyChat(state, actions)
+        // Chat lama yang sedang dibuka: kerangka dulu, bukan layar sambutan yang berkedip sebentar.
+        val sid = state.currentSession?.id
+        var waited by remember(sid) { mutableStateOf(false) }
+        LaunchedEffect(sid) { kotlinx.coroutines.delay(1_500); waited = true }
+        if (sid != null && !waited) com.ninedroid.app.ui.components.SkeletonChat() else EmptyChat(state, actions)
         return
+    }
+    // Menggulir untuk membaca → bar bawah hilang; digulir balik → muncul lagi.
+    val hideOnScroll = remember(listState) {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            private var acc = 0f
+            override fun onPreScroll(available: Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): Offset {
+                if (source != androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) return Offset.Zero
+                acc = if (acc * available.y < 0f) available.y else acc + available.y
+                val chrome = com.ninedroid.app.ui.navigation.ChatChrome
+                if (acc < -60f && (listState.canScrollForward || listState.canScrollBackward)) chrome.hideBar = true
+                if (acc > 60f) chrome.hideBar = false
+                return Offset.Zero
+            }
+        }
     }
 
     val summarized = state.currentSession?.summarizedCount ?: 0
@@ -1364,7 +1398,7 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().nestedScroll(hideOnScroll),
         contentPadding = PaddingValues(start = NineSpacing.ScreenH, end = NineSpacing.ScreenH, top = 12.dp, bottom = if (mascotOn) 104.dp else 24.dp),
         verticalArrangement = Arrangement.spacedBy(28.dp)
     ) {
@@ -1413,10 +1447,13 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
         if (chips.isNotEmpty() && !streaming.active && state.question == null) {
             item(key = "follow-ups") {
                 // Saran lanjutan: sekali ketuk langsung terkirim.
-                com.ninedroid.app.ui.components.WrapRow(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth().offset(y = (-14).dp).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     chips.forEach { f ->
                         Row(
-                            Modifier.padding(bottom = 8.dp)
+                            Modifier
                                 .border(1.dp, NineColors.FaintText.copy(alpha = 0.35f), Radius.Pill)
                                 .clip(Radius.Pill)
                                 .clickable { actions.onSendText(if (f == SKILL_OFFER_LABEL) SKILL_OFFER_PROMPT else f) }
@@ -1424,7 +1461,7 @@ private fun MessageList(state: ChatUiState, actions: ChatActions, onScrolling: (
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             if (f != SKILL_OFFER_LABEL) Text("↳", style = MaterialTheme.typography.labelLarge, color = NineColors.TertiaryText)
-                            Text(f, style = MaterialTheme.typography.labelLarge, color = NineColors.SecondaryText)
+                            Text(f, style = MaterialTheme.typography.labelLarge, color = NineColors.SecondaryText, maxLines = 1)
                         }
                     }
                 }
@@ -1707,7 +1744,11 @@ private fun UserBubble(message: MessageEntity, busy: Boolean, actions: ChatActio
                 val (head, hidden) = remember(message.content) { com.ninedroid.app.ui.components.LongText.head(message.content, com.ninedroid.app.ui.components.LongText.MAX_CHARS) }
                 var full by remember { mutableStateOf(false) }
                 if (full) com.ninedroid.app.ui.components.LongTextDialog(message.content, onDismiss = { full = false })
-                Text(head, style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText)
+                val find = com.ninedroid.app.ui.components.LocalFindQuery.current
+                Text(
+                    remember(head, find) { AnnotatedString(head).markFound(find) },
+                    style = MaterialTheme.typography.bodyLarge, color = NineColors.PrimaryText
+                )
                 if (hidden > 0) com.ninedroid.app.ui.components.LongTextMore("Pesan panjang · lihat semua") { full = true }
             }
         }

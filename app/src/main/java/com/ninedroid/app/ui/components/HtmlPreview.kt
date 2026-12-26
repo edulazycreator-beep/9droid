@@ -42,10 +42,7 @@ fun isPreviewableHtml(lang: String, code: String): Boolean {
 @Composable
 fun HtmlPreviewDialog(html: String, onDismiss: () -> Unit, url: String? = null) {
     var desktop by remember { mutableStateOf(false) }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
+    com.ninedroid.app.ui.components.FullScreenDialog(onDismiss) {
         Column(
             Modifier
                 .fillMaxSize()

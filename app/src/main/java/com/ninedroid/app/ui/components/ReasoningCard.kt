@@ -158,12 +158,73 @@ fun ReasoningCard(
                         grouped[grouped.lastIndex] = s to (last.second + 1)
                     } else grouped += s to 1
                 }
-                grouped.forEachIndexed { index, (step, n) ->
-                    TraceStep(step, isLast = index == grouped.lastIndex, repeat = n)
+                val rows = foldSteps(grouped, busy)
+                rows.forEachIndexed { index, row ->
+                    val isLast = index == rows.lastIndex
+                    if (row.size == 1) TraceStep(row[0].first, isLast = isLast, repeat = row[0].second)
+                    else FoldedSteps(row, isLast)
                 }
             }
         }
     }
+}
+
+/**
+ * Langkah selesai yang berurutan dilipat jadi satu baris. Yang gagal, pikiran, dan (selama bekerja) dua langkah
+ * terakhir tetap terbuka. Tidak dilipat bila semuanya akan jadi satu lipatan saja.
+ */
+private fun foldSteps(items: List<Pair<AgentStep, Int>>, busy: Boolean): List<List<Pair<AgentStep, Int>>> {
+    val out = mutableListOf<MutableList<Pair<AgentStep, Int>>>()
+    val keepFrom = if (busy) items.size - 2 else items.size
+    var open = false
+    items.forEachIndexed { i, it ->
+        val s = it.first
+        val foldable = i < keepFrom && s.type != StepType.REASONING && s.status == StepStatus.DONE &&
+            s.children.none { c -> c.status == StepStatus.ERROR }
+        if (foldable && open) out.last() += it else out += mutableListOf(it)
+        open = foldable
+    }
+    if (out.size == 1) return items.map { listOf(it) }
+    return out.flatMap { g -> if (g.size >= 3) listOf(g) else g.map { listOf(it) } }
+}
+
+@Composable
+private fun FoldedSteps(steps: List<Pair<AgentStep, Int>>, isLast: Boolean) {
+    var open by rememberSaveable(steps.first().first.id) { mutableStateOf(false) }
+    val tools = steps.filter { it.first.type == StepType.TOOL_CALL }
+    val count = tools.sumOf { it.second }.coerceAtLeast(1)
+    val ms = steps.sumOf { it.first.durationMs }
+    Row(Modifier.height(IntrinsicSize.Min)) {
+        Column(Modifier.width(14.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.height(7.dp))
+            StatusDot(KeyStatus.ACTIVE, size = 7.dp)
+            if (!isLast || open) Box(Modifier.padding(top = 4.dp).width(1.dp).weight(1f).background(NineColors.Divider))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(
+            Modifier
+                .weight(1f)
+                .pressable(scaleTo = 0.99f) { open = !open }
+                .padding(bottom = if (isLast && !open) 0.dp else 14.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "$count langkah" + (stepDuration(ms)?.let { " · $it" } ?: ""),
+                    style = MaterialTheme.typography.labelMedium, color = NineColors.SecondaryText, modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    if (open) NineIcons.ChevronUp else NineIcons.ChevronDown, if (open) "Lipat" else "Lihat langkah",
+                    tint = NineColors.FaintText, modifier = Modifier.size(14.dp)
+                )
+            }
+            if (!open && tools.isNotEmpty()) Text(
+                tools.map { StepLabels.title(it.first) }.distinct().joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall, color = NineColors.FaintText,
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+    if (open) steps.forEachIndexed { i, (s, n) -> TraceStep(s, isLast = isLast && i == steps.lastIndex, repeat = n) }
 }
 
 @Composable
@@ -219,8 +280,8 @@ private fun TraceStep(step: AgentStep, isLast: Boolean, repeat: Int = 1) {
                     color = NineColors.SecondaryText,
                     modifier = Modifier.weight(1f)
                 )
-                if (step.durationMs > 0) {
-                    Text("${step.durationMs} ms", style = MaterialTheme.typography.labelSmall.tabular(), color = NineColors.FaintText)
+                stepDuration(step.durationMs)?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall.tabular(), color = NineColors.FaintText)
                 }
             }
             if (step.type != StepType.TOOL_CALL && step.output.isNotBlank()) {
@@ -247,7 +308,7 @@ private fun TraceStep(step: AgentStep, isLast: Boolean, repeat: Int = 1) {
                 } else {
                     Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Detail teknis · ${step.title}", style = MaterialTheme.typography.labelSmall, color = NineColors.FaintText)
-                        if (step.input.isNotBlank()) MonoPanel(step.input)
+                        if (step.input.isNotBlank()) MonoPanel(StepLabels.rawInput(step))
                         if (step.output.isNotBlank()) MonoPanel(step.output)
                     }
                 }
@@ -282,6 +343,13 @@ private fun MonoPanel(text: String) {
     ) {
         Text(text.take(6000), style = CodeStyle.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize), softWrap = false)
     }
+}
+
+/** "4,2 dtk" · "1 mnt 12 dtk"; di bawah 1 detik tidak ditampilkan. */
+internal fun stepDuration(ms: Long): String? = when {
+    ms < 1_000 -> null
+    ms < 10_000 -> "${ms / 1_000},${ms % 1_000 / 100} dtk"
+    else -> formatDuration(ms)
 }
 
 /** 4 dtk · 1 mnt 12 dtk */

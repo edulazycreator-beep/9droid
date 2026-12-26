@@ -225,14 +225,37 @@ object MarkdownParser {
 data class InlineStyles(
     val codeBg: Color,
     val codeFg: Color,
-    val link: Color
+    val link: Color,
+    /** Kata yang sedang dicari di chat (disorot); kosong = tidak ada. */
+    val find: String = ""
 )
+
+/** Kata yang sedang dicari di chat ini. */
+val LocalFindQuery = androidx.compose.runtime.compositionLocalOf { "" }
+
+private val FindMark = androidx.compose.ui.text.SpanStyle(background = Color(0xFFFFD54A), color = Color(0xFF111111))
+
+/** Sorot semua kemunculan [query] (tanpa membedakan huruf besar/kecil). */
+fun AnnotatedString.markFound(query: String): AnnotatedString {
+    val q = query.trim()
+    if (q.length < 2 || !text.contains(q, ignoreCase = true)) return this
+    val src = this
+    return buildAnnotatedString {
+        append(src)
+        var i = src.text.indexOf(q, ignoreCase = true)
+        while (i >= 0) {
+            addStyle(FindMark, i, i + q.length)
+            i = src.text.indexOf(q, i + q.length, ignoreCase = true)
+        }
+    }
+}
 
 object InlineMarkdown {
 
     private val cache = android.util.LruCache<Pair<String, InlineStyles>, AnnotatedString>(600)
 
     fun render(text: String, styles: InlineStyles): AnnotatedString {
+        if (styles.find.isNotEmpty()) return render(text, styles.copy(find = "")).markFound(styles.find)
         if (text.length < 24) return buildAnnotatedString { appendInline(text, styles) }
         val key = text to styles
         cache.get(key)?.let { return it }
@@ -476,7 +499,8 @@ fun MarkdownText(
     val inlineStyles = InlineStyles(
         codeBg = NineColors.Elevated,
         codeFg = NineColors.SecondaryText,
-        link = NineColors.PrimaryText
+        link = NineColors.PrimaryText,
+        find = LocalFindQuery.current
     )
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         blocks.forEach { block ->
@@ -673,7 +697,8 @@ fun CodeBlock(lang: String, code: String, modifier: Modifier = Modifier) {
             modifier = (if (wrap) Modifier else Modifier.horizontalScroll(rememberScrollState()))
                 .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 2.dp)
         ) {
-            Text(highlighted, style = CodeStyle, softWrap = wrap)
+            val find = LocalFindQuery.current
+            Text(remember(highlighted, find) { highlighted.markFound(find) }, style = CodeStyle, softWrap = wrap)
         }
         if (hiddenLines > 0) Box(Modifier.padding(start = 8.dp, bottom = 8.dp)) {
             LongTextMore("${"%,d".format(hiddenLines).replace(',', '.')} baris lagi · lihat semua") { showAll = true }
@@ -719,10 +744,7 @@ fun LongTextMore(label: String, onClick: () -> Unit) {
 fun LongTextDialog(text: String, onDismiss: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     val chunks = remember(text) { text.lines().chunked(60).map { it.joinToString("\n") } }
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
+    com.ninedroid.app.ui.components.FullScreenDialog(onDismiss) {
         Column(Modifier.fillMaxSize().background(NineColors.PageGround).systemBarsPadding().padding(top = 12.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${text.length} karakter · ${text.count { it == '\n' } + 1} baris",
