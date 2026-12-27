@@ -101,9 +101,13 @@ class ApiRouterEngine(
     suspend fun hasImageModel(): Boolean = orderedCandidates(null, Kind.IMAGE).second.isNotEmpty()
 
     suspend fun orderedCandidates(groupId: String?, kind: Kind = Kind.CHAT): Pair<RouterGroupEntity?, List<Candidate>> {
-        val group = groupId?.let { groupDao.getById(it) }
+        // Pengguna memilih provider + model untuk chat ini: semua key provider itu, dengan model pilihannya.
+        val pick = if (kind == Kind.CHAT) ModelPick.parse(groupId) else null
+        val group = if (pick != null) null else groupId?.let { groupDao.getById(it) }
         val providers = providerDao.getAll().filter { it.enabled }.associateBy { it.id }
-        val allKeys = apiKeyDao.getAll()
+        val allKeys = apiKeyDao.getAll().let { all ->
+            if (pick == null) all else all.filter { it.providerId == pick.providerId }.map { it.copy(modelOverride = pick.model) }
+        }
         val members = group?.let { groupDao.getMembers(it.id) }.orEmpty()
 
         val pool: List<ApiKeyEntity> = if (members.isNotEmpty()) {
@@ -129,7 +133,7 @@ class ApiRouterEngine(
             RoutingStrategy.PRIORITY -> healthy
             RoutingStrategy.ROUND_ROBIN -> {
                 if (healthy.isEmpty()) healthy else {
-                    val counter = roundRobin.getOrPut(group?.id ?: "__all__") { AtomicInteger(0) }
+                    val counter = roundRobin.getOrPut(group?.id ?: pick?.groupId ?: "__all__") { AtomicInteger(0) }
                     val start = Math.floorMod(counter.getAndIncrement(), healthy.size)
                     healthy.drop(start) + healthy.take(start)
                 }
@@ -200,6 +204,7 @@ class ApiRouterEngine(
                     val sec = ((soonest - System.currentTimeMillis()) / 1000).coerceAtLeast(1)
                     "Semua key sedang COOLDOWN. Coba lagi dalam ${sec} detik."
                 }
+                ModelPick.parse(groupId) != null -> "Provider yang dipilih untuk chat ini tidak punya key aktif. Pilih model lain atau Otomatis lewat ⋯ → Model chat ini."
                 else -> "Tidak ada key aktif di Router Group ini."
             }
             throw AllRoutesFailedException(msg, emptyList())
@@ -344,7 +349,9 @@ class ApiRouterEngine(
                     continue@attempt
                 }
                 val (status, until) = cooldown.decide(failure, candidate.key.failureCount, cooldownSec)
-                if (failure.penalizesKey) {
+                // Model pilihan ditolak/dibatasi provider ≠ key rusak: jangan matikan key itu untuk chat lain (kecuali 401).
+                val modelOnly = candidate.key.modelOverride == ModelPick.parse(groupId)?.model && failure.httpCode in setOf(402, 403, 429)
+                if (failure.penalizesKey && !modelOnly) {
                     apiKeyDao.markFailure(endpoint.keyId, status, until, failure.message, failure.httpCode)
                     if (status == KeyStatus.ERROR && candidate.key.status != KeyStatus.ERROR) {
                         alertSink?.onKeyError(endpoint.keyAlias, endpoint.providerName, failure.message)
@@ -354,7 +361,7 @@ class ApiRouterEngine(
                         if (it == KeyStatus.ERROR) KeyStatus.ERROR else KeyStatus.ACTIVE
                     }, 0L, failure.message, failure.httpCode, latency)
                 }
-                if (status == KeyStatus.COOLDOWN) {
+                if (status == KeyStatus.COOLDOWN && !modelOnly) {
                     logs.log(
                         RoutingEvent.COOLDOWN,
                         "${failure.kind.label}: cooldown ${((until - System.currentTimeMillis()) / 1000).coerceAtLeast(1)}s",

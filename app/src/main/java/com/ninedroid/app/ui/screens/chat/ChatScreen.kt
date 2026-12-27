@@ -538,7 +538,9 @@ fun ChatScreen(
                 onAgentLong = { showQuick = true },
                 onFind = { finding = true },
                 incognito = state.incognito,
-                onIncognito = actions.onToggleIncognito
+                onIncognito = actions.onToggleIncognito,
+                pickedModel = if (state.hasKeys && !appSettings.guestMode) (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication)
+                    .container.modelPicks.picks.collectAsState().value[state.currentSession?.id.orEmpty()]?.shortName else null
             )
             AnimatedVisibility(visible = state.incognito) {
                 Row(
@@ -699,7 +701,8 @@ private fun ChatTopBar(
     onAgentLong: () -> Unit = {},
     onFind: () -> Unit = {},
     incognito: Boolean = false,
-    onIncognito: () -> Unit = {}
+    onIncognito: () -> Unit = {},
+    pickedModel: String? = null
 ) {
     Row(
         Modifier
@@ -728,13 +731,23 @@ private fun ChatTopBar(
                     else Text(agent?.emoji ?: "✦", style = MaterialTheme.typography.labelLarge)
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(
-                    agent?.name ?: "9droid",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = NineColors.PrimaryText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Column(Modifier.weight(1f, fill = false)) {
+                    Text(
+                        agent?.name ?: "9droid",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = NineColors.PrimaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    // Model yang dipilih khusus untuk chat ini.
+                    if (pickedModel != null) Text(
+                        pickedModel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NineColors.TertiaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 if (canSwitch) {
                     Spacer(Modifier.width(4.dp))
                     Icon(NineIcons.ChevronDown, null, tint = NineColors.TertiaryText, modifier = Modifier.size(14.dp))
@@ -1051,6 +1064,11 @@ private fun SessionMenu(
     }
     var title by remember(session?.id) { mutableStateOf(session?.title.orEmpty()) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var pickModel by remember { mutableStateOf(false) }
+    if (pickModel && session != null) {
+        ChatModelSheet(session.id, null, onDismiss = { pickModel = false; onDismiss() })
+        return
+    }
     var pickFolder by remember { mutableStateOf(false) }
     if (pickFolder && session != null) {
         val store = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container.folderStore
@@ -1125,6 +1143,8 @@ private fun SessionMenu(
                     actions.onTogglePin(session.id)
                     onDismiss()
                 }
+                if (!(LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication).container.settingsRepository.current.guestMode)
+                    MenuRow(NineIcons.Router, "Model chat ini…") { pickModel = true }
                 MenuRow(NineIcons.Edit, "Ganti judul") { renaming = true }
                 val archivedNow = (LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication)
                     .container.folderStore.archived.collectAsState().value.contains(session.id)
@@ -1598,6 +1618,9 @@ private fun EmptyChat(state: ChatUiState, actions: ChatActions) {
                 Spacer(Modifier.height(8.dp))
                 PrimaryButton("Tambah API key", onClick = actions.onOpenKeys, icon = NineIcons.Key, modifier = Modifier.fillMaxWidth())
             } else {
+                if (!(LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication)
+                        .container.settingsRepository.settings.collectAsState().value.guestMode)
+                    ChatModelPill(state.currentSession?.id, state.routerGroupName)
                 START_GOALS.chunked(2).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         row.forEach { g ->

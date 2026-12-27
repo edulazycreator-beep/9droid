@@ -363,6 +363,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
 
     fun newChat() {
         manualAgent = false
+        container.modelPicks.set(null, null)
         local.update { it.copy(incognitoNext = false) }
         openSession(null)
     }
@@ -495,6 +496,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             }
             chatRepo.deleteSession(id)
             container.answerVariants.clearSession(id)
+            container.modelPicks.set(id, null)
             container.vpsSync.noteDeleted(id)
             com.ninedroid.app.data.repository.UsageStats.clear(id)
             if (local.value.sessionId == id) local.update { it.copy(sessionId = null) }
@@ -1110,7 +1112,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             val whenText = java.text.SimpleDateFormat("EEEE d MMM, HH.mm", java.util.Locale("id", "ID")).format(java.util.Date(atMillis))
             chatRepo.saveMessage(MessageEntity(id = chatRepo.newId(), sessionId = session.id, role = MessageRole.USER, content = "⏰ ($whenText) $prompt"))
             val note = try {
-                container.vpsTasks.start(session.id, agent, prompt, atMillis)
+                container.vpsTasks.start(session.id, withPick(session.id, agent), prompt, atMillis)
                 "⏰ Pesan dijadwalkan **$whenText** dan akan dijalankan agent di VPS — HP boleh mati. Hasilnya dikirim sebagai notifikasi " +
                     "dan muncul di chat ini. Batalkan lewat Panel VPS → Jadwal."
             } catch (e: CancellationException) {
@@ -1132,7 +1134,10 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
         viewModelScope.launch {
             val agent = state.value.selectedAgent ?: agentRepo.getDefault() ?: return@launch
             val session = local.value.sessionId?.let { chatRepo.getSession(it) }
-                ?: chatRepo.createSession("🖥️ " + prompt.take(44), agent.id).also { s -> local.update { it.copy(sessionId = s.id) } }
+                ?: chatRepo.createSession("🖥️ " + prompt.take(44), agent.id).also { s ->
+                    container.modelPicks.adopt(s.id)
+                    local.update { it.copy(sessionId = s.id) }
+                }
             chatRepo.saveMessage(MessageEntity(id = chatRepo.newId(), sessionId = session.id, role = MessageRole.USER, content = input))
             val note = try {
                 val id = container.vpsTasks.start(session.id, agent, prompt + uploadNote(local.value.attachments))
@@ -1218,6 +1223,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             val title = input.lineSequence().firstOrNull()?.take(48)?.ifBlank { null } ?: atts.firstOrNull()?.name ?: "Chat baru"
             val session = local.value.sessionId?.let { chatRepo.getSession(it) }
                 ?: chatRepo.createSession(title, agent.id).also { s ->
+                    container.modelPicks.adopt(s.id)
                     local.update { it.copy(sessionId = s.id) }
                     if (container.settingsRepository.current.guestMode) markGuestSession(s.id)
                     if (local.value.incognitoNext) {
@@ -1378,7 +1384,8 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             saveVariant(sessionId, all, userIdx)
             val session = truncateFrom(chatRepo.getSession(sessionId) ?: return@launch, all, userIdx + 1)
             val user = all[userIdx]
-            runAgent(session, agent, all.take(userIdx), user.content, AttachmentJson.decode(user.attachmentsJson))
+            // Pengguna sengaja memilih grup lain untuk jawaban ini → jangan ditimpa model pilihan chat.
+            runAgent(session, agent, all.take(userIdx), user.content, AttachmentJson.decode(user.attachmentsJson), keepGroup = routerGroupId != null)
         }
     }
 
@@ -1404,6 +1411,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             val copied = all.take(idx + 1)
             val branch = chatRepo.createSession("↳ ${source.title}".take(60), source.agentProfileId)
             copied.forEach { m -> chatRepo.saveMessage(m.copy(id = chatRepo.newId(), sessionId = branch.id)) }
+            container.modelPicks.get(sessionId)?.let { container.modelPicks.set(branch.id, it) }
             val usable = copied.count { !it.isError }
             if (source.summary != null && source.summarizedCount <= usable) {
                 chatRepo.setSummary(branch.id, source.summary, source.summarizedCount)
@@ -1458,14 +1466,21 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
         }
     }
 
+    /** Agent dengan provider + model yang dipilih untuk chat ini (bila ada). */
+    private fun withPick(sessionId: String, agent: AgentProfileEntity): AgentProfileEntity =
+        container.modelPicks.get(sessionId)?.let { agent.copy(routerGroupId = it.groupId, lightRouterGroupId = null) } ?: agent
+
     private suspend fun runAgent(
         initialSession: ChatSessionEntity,
         agent: AgentProfileEntity,
         history: List<MessageEntity>,
         input: String,
         attachments: List<Attachment>,
-        forceLocal: Boolean = false
+        forceLocal: Boolean = false,
+        keepGroup: Boolean = false
     ) {
+        @Suppress("NAME_SHADOWING")
+        val agent = if (keepGroup) agent else withPick(initialSession.id, agent)
         withSlot(initialSession.id) { runAgentInner(initialSession, agent, history, input, attachments, forceLocal) }
         maybeAutoTitle(initialSession.id, agent)
         maybeUpdateProfile(agent)
