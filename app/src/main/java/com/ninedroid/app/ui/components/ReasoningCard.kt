@@ -192,7 +192,7 @@ private fun foldSteps(items: List<Pair<AgentStep, Int>>, busy: Boolean): List<Li
 private fun FoldedSteps(steps: List<Pair<AgentStep, Int>>, isLast: Boolean) {
     var open by rememberSaveable(steps.first().first.id) { mutableStateOf(false) }
     val tools = steps.filter { it.first.type == StepType.TOOL_CALL }
-    val count = tools.sumOf { it.second }.coerceAtLeast(1)
+    val count = if (tools.isEmpty()) steps.sumOf { it.second } else tools.sumOf { it.second }
     val ms = steps.sumOf { it.first.durationMs }
     Row(Modifier.height(IntrinsicSize.Min)) {
         Column(Modifier.width(14.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {

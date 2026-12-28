@@ -171,6 +171,7 @@ class AppContainer(context: Context) {
     val canvasStore: CanvasStore by lazy { CanvasStore(appContext) }
     val userProfileStore: com.ninedroid.app.data.repository.UserProfileStore by lazy { com.ninedroid.app.data.repository.UserProfileStore(appContext) }
     val folderStore: com.ninedroid.app.data.repository.FolderStore by lazy { com.ninedroid.app.data.repository.FolderStore(appContext) }
+    val storyStore: com.ninedroid.app.domain.story.StoryStore by lazy { com.ninedroid.app.domain.story.StoryStore(appContext) }
     /** Provider + model pilihan pengguna per chat. */
     val modelPicks: com.ninedroid.app.domain.router.ModelPicks by lazy { com.ninedroid.app.domain.router.ModelPicks(appContext) }
     val answerVariants: com.ninedroid.app.domain.agent.AnswerVariants by lazy { com.ninedroid.app.domain.agent.AnswerVariants(appContext) }

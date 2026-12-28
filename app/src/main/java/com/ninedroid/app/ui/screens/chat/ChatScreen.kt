@@ -487,6 +487,9 @@ fun ChatScreen(
     var showResults by remember { mutableStateOf(false) }
     // Tahan nama agent di bilah atas → pengaturan cepat (gaya, bahasa, model, berpikir dalam).
     var showQuick by remember { mutableStateOf(false) }
+    // Mode Cerita (/cerita).
+    var showStory by remember { mutableStateOf(false) }
+    if (showStory) StorySheet(onStart = { showStory = false; actions.onSendText(it) }, onDismiss = { showStory = false })
     // Cari di dalam chat yang sedang dibuka.
     var finding by remember(state.currentSession?.id) { mutableStateOf(false) }
     var findQuery by remember(state.currentSession?.id) { mutableStateOf("") }
@@ -598,7 +601,9 @@ fun ChatScreen(
             }
             // "/model" membuka pengaturan cepat (model, gaya, bahasa) untuk chat ini.
             Composer(value = input, state = state, actions = actions.copy(onSend = {
-                if (input.trim().equals("/model", ignoreCase = true)) { actions.onInputChange(""); showQuick = true } else actions.onSend()
+                if (input.trim().equals("/model", ignoreCase = true)) { actions.onInputChange(""); showQuick = true }
+                else if (input.trim().equals(STORY_COMMAND, ignoreCase = true)) { actions.onInputChange(""); showStory = true }
+                else actions.onSend()
             }))
         }
         SoftSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
@@ -1547,6 +1552,7 @@ val START_GOALS = listOf(
         "Berdasarkan dokumen saya, "),
     StartGoal("⚙️", "Bantu di HP", "Alarm, pengingat, pesan, aplikasi", null,
         "Tolong "),
+    StartGoal("📖", "Cerita panjang", "Bab demi bab, sampai 500 ribu karakter", null, STORY_COMMAND),
     StartGoal("💬", "Ngobrol saja", "Tanya apa pun", null, "")
 )
 
@@ -1621,6 +1627,8 @@ private fun EmptyChat(state: ChatUiState, actions: ChatActions) {
                 if (!(LocalContext.current.applicationContext as com.ninedroid.app.NineDroidApplication)
                         .container.settingsRepository.settings.collectAsState().value.guestMode)
                     ChatModelPill(state.currentSession?.id, state.routerGroupName)
+                var showStory by remember { mutableStateOf(false) }
+                if (showStory) StorySheet(onStart = { showStory = false; actions.onSendText(it) }, onDismiss = { showStory = false })
                 START_GOALS.chunked(2).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         row.forEach { g ->
@@ -1628,7 +1636,7 @@ private fun EmptyChat(state: ChatUiState, actions: ChatActions) {
                                 Modifier
                                     .weight(1f)
                                     .background(NineColors.Surface, Radius.Panel)
-                                    .pressable(scaleTo = 0.97f) { actions.onGoal(g) }
+                                    .pressable(scaleTo = 0.97f) { if (g.prompt == STORY_COMMAND) showStory = true else actions.onGoal(g) }
                                     .padding(horizontal = 14.dp, vertical = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -2081,9 +2089,11 @@ private fun AssistantMessage(
         val run = remember(message.content) { if (message.isError) null else ApkInstaller.findRun(message.content) }
         if (isLast && message.content.contains(ITERATION_LIMIT_MARKER)) {
             PrimaryButton("Lanjutkan", onClick = actions.onContinueTask, icon = NineIcons.Send, enabled = !busy)
-        } else if (isLast && message.content.contains("⏹ Dihentikan oleh pengguna")) {
+        } else if (isLast && (message.content.contains("⏹ Dihentikan oleh pengguna") || message.content.startsWith("⚠️ Cerita berhenti"))) {
             // Jawaban yang dihentikan tetap tersimpan; satu ketukan untuk meneruskan dari titik terakhir.
-            SecondaryButton("Lanjutkan", icon = NineIcons.Send, enabled = !busy, onClick = actions.onContinueStopped)
+            SecondaryButton("Lanjutkan", icon = NineIcons.Send, enabled = !busy, onClick = {
+                if (message.content.contains("**lanjutkan cerita**")) actions.onSendText("lanjutkan cerita") else actions.onContinueStopped()
+            })
         }
         val site = remember(message.content) {
             if (message.isError) null

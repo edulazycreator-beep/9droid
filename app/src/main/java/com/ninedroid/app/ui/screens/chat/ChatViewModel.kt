@@ -11,6 +11,7 @@ import com.ninedroid.app.di.AppContainer
 import com.ninedroid.app.domain.agent.AgentListener
 import com.ninedroid.app.domain.agent.AgentStep
 import com.ninedroid.app.domain.agent.StepStatus
+import com.ninedroid.app.domain.agent.StepType
 import com.ninedroid.app.system.AgentRunService
 import com.ninedroid.app.domain.agent.tools.ChatSessionScope
 import com.ninedroid.app.domain.agent.AgentSteps
@@ -497,6 +498,7 @@ class ChatViewModel(private val container: AppContainer) : ViewModel() {
             chatRepo.deleteSession(id)
             container.answerVariants.clearSession(id)
             container.modelPicks.set(id, null)
+            container.storyStore.clearSession(id)
             container.vpsSync.noteDeleted(id)
             com.ninedroid.app.data.repository.UsageStats.clear(id)
             if (local.value.sessionId == id) local.update { it.copy(sessionId = null) }
@@ -1317,7 +1319,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             }
             "/model" -> local.update { it.copy(notice = "Tahan nama agent di bilah atas untuk mengganti model & gaya.") }
             "/perintah", "/help" -> local.update {
-                it.copy(notice = "/baru · /ulang · /batal · /ringkas · /biaya · /model · /vps — atau /nama-skill")
+                it.copy(notice = "/baru · /ulang · /batal · /ringkas · /biaya · /model · /cerita · /vps — atau /nama-skill")
             }
             else -> return false
         }
@@ -1481,7 +1483,11 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
     ) {
         @Suppress("NAME_SHADOWING")
         val agent = if (keepGroup) agent else withPick(initialSession.id, agent)
-        withSlot(initialSession.id) { runAgentInner(initialSession, agent, history, input, attachments, forceLocal) }
+        val story = if (attachments.isEmpty()) storyJob(initialSession.id, input) else null
+        withSlot(initialSession.id) {
+            if (story != null) runStory(initialSession.id, agent, story)
+            else runAgentInner(initialSession, agent, history, input, attachments, forceLocal)
+        }
         maybeAutoTitle(initialSession.id, agent)
         maybeUpdateProfile(agent)
     }
@@ -1515,6 +1521,204 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
                     if (fresh.title == session.title) chatRepo.updateSession(fresh.copy(title = title))
                 }
             }
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // Mode Cerita
+    // -----------------------------------------------------------------
+
+    /** Mulai cerita baru, lanjutkan yang terhenti, atau tambah bab. null = pesan biasa. */
+    private fun storyJob(sessionId: String, input: String): (suspend (com.ninedroid.app.domain.story.StoryEngine) -> com.ninedroid.app.domain.story.StoryState)? {
+        val t = com.ninedroid.app.domain.story.StoryText
+        val last = container.storyStore.latest(sessionId)?.takeIf { container.canvasStore.get(it.canvasId) != null }
+        val ask = t.ask(input)
+        return when {
+            // Pesan yang sama diulang setelah terhenti → teruskan, bukan dari nol.
+            last != null && !last.finished && last.brief == input -> { engine -> engine.resume(last, "") }
+            last != null && t.isContinue(input, !last.finished) ->
+                if (!last.finished) { engine -> engine.resume(last, input) }
+                else { engine -> engine.extend(last, input, (t.length(input) ?: 10_000).coerceIn(t.MIN, t.MAX), t.chapterCount(input)) }
+            ask != null -> { engine -> engine.start(sessionId, input, ask) }
+            else -> null
+        }
+    }
+
+    /**
+     * Mode Cerita berjalan di HP (juga saat mode VPS aktif): router dipanggil langsung per bab, dan tiap bab langsung
+     * disimpan ke kanvas, jadi berhenti di tengah tidak menghilangkan yang sudah ditulis.
+     */
+    private suspend fun runStory(
+        sessionId: String,
+        agent: AgentProfileEntity,
+        work: suspend (com.ninedroid.app.domain.story.StoryEngine) -> com.ninedroid.app.domain.story.StoryState
+    ) {
+        val fmt = com.ninedroid.app.domain.story.StoryText::fmt
+        val slot = kotlin.coroutines.coroutineContext[RunSlot]!!
+        val ctx = container.appContext
+        local.update { it.copy(error = null) }
+        slot.update { it.copy(streaming = StreamingState(active = true)) }
+        slot.onDevice = true
+        val max = container.settingsRepository.current.maxParallelRuns.coerceIn(1, 6)
+        while (slots.value.values.count { it.onDevice && it.running } >= max) {
+            slot.update { it.copy(streaming = it.streaming.copy(status = "Antre — menunggu tugas lain selesai (maks $max bersamaan)")) }
+            delay(700)
+        }
+        slot.running = true
+        slot.update { it.copy(streaming = it.streaming.copy(status = null)) }
+        AgentRunService.start(ctx, "📖 Menulis cerita", "Memulai…")
+        AgentRunService.onCancel = { viewModelScope.launch { stopAll() } }
+
+        val steps = mutableListOf<AgentStep>()
+        var route: RouteInfo? = null
+        var prompt = 0
+        var completion = 0
+        var cost = 0L
+        var budgetLevel = 1
+        val budget = (container.settingsRepository.current.budgetPerReplyUsd * 1_000_000).toLong()
+        var current: com.ninedroid.app.domain.story.StoryState? = null
+        var stepStart = System.currentTimeMillis()
+        var lastPush = 0L
+
+        fun show() {
+            slot.update { it.copy(streaming = it.streaming.copy(steps = steps.toList())) }
+            steps.lastOrNull()?.let { AgentRunService.update(ctx, it.title) }
+        }
+        fun running(title: String) {
+            val i = steps.indexOfLast { it.status == StepStatus.RUNNING }
+            if (i >= 0) { if (steps[i].title == title) return; steps[i] = steps[i].copy(title = title) }
+            else { stepStart = System.currentTimeMillis(); steps += AgentStep(type = StepType.ROUTING, title = title, status = StepStatus.RUNNING) }
+            show()
+        }
+        fun finish(title: String, status: StepStatus = StepStatus.DONE) {
+            val i = steps.indexOfLast { it.status == StepStatus.RUNNING }
+            if (i < 0) return
+            steps[i] = steps[i].copy(title = title, status = status, durationMs = System.currentTimeMillis() - stepStart)
+            show()
+        }
+
+        val io = object : com.ninedroid.app.domain.story.StoryIo {
+            override suspend fun ask(system: String, user: String, live: (String) -> Unit): com.ninedroid.app.domain.story.StoryIo.Reply {
+                if (budget > 0 && cost > budget * budgetLevel) {
+                    val usd = com.ninedroid.app.domain.pricing.PricingCatalog::formatUsd
+                    val ok = approver.approve(ApprovalRequest(
+                        toolName = com.ninedroid.app.domain.agent.BUDGET_TOOL,
+                        summary = "Biaya cerita ini sudah ${usd(cost)} (batas ${usd(budget * budgetLevel)}). Lanjutkan?",
+                        detail = "Yang sudah ditulis tersimpan di kanvas. Atur batas di Pengaturan → Kecerdasan agent."
+                    ))
+                    if (!ok) throw IllegalStateException("Batas biaya ${usd(budget * budgetLevel)} tercapai.")
+                    budgetLevel++
+                }
+                var tries = 0
+                while (true) {
+                    val out = StringBuilder()
+                    var reason: String? = null
+                    try {
+                        val r = container.routerEngine.stream(
+                            agent.routerGroupId,
+                            com.ninedroid.app.domain.llm.LlmRequest(
+                                listOf(com.ninedroid.app.domain.llm.LlmMessage.System(system), com.ninedroid.app.domain.llm.LlmMessage.User(user)),
+                                temperature = 0.85f, maxTokens = 0
+                            ),
+                            object : com.ninedroid.app.domain.router.ApiRouterEngine.Listener {
+                                override fun onAttempt(route: RouteInfo) { out.setLength(0); slot.update { it.copy(streaming = it.streaming.copy(route = route)) } }
+                                override suspend fun onEvent(event: com.ninedroid.app.domain.llm.StreamEvent) {
+                                    when (event) {
+                                        is com.ninedroid.app.domain.llm.StreamEvent.TextDelta -> {
+                                            out.append(event.text)
+                                            // Layar cukup diperbarui beberapa kali per detik.
+                                            val now = android.os.SystemClock.uptimeMillis()
+                                            if (now - lastPush > 250) { lastPush = now; live(out.toString()) }
+                                        }
+                                        is com.ninedroid.app.domain.llm.StreamEvent.Finished -> reason = event.reason
+                                        else -> Unit
+                                    }
+                                }
+                            }
+                        )
+                        route = r.route; prompt += r.promptTokens; completion += r.completionTokens; cost += r.costMicros
+                        val cut = reason?.lowercase()?.let { it.contains("length") || it.contains("max") } == true
+                        if (out.isBlank() && tries++ < 2) continue
+                        return com.ninedroid.app.domain.story.StoryIo.Reply(out.toString(), cut)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Putus setelah sempat menulis → pakai yang ada lalu disambung; selain itu coba lagi sebentar.
+                        if (out.length > 600) return com.ninedroid.app.domain.story.StoryIo.Reply(out.toString(), true)
+                        if (tries++ >= 2) throw e
+                        delay(4_000L * tries)
+                    }
+                }
+            }
+
+            override suspend fun createCanvas(title: String): String =
+                container.canvasStore.create(title, "markdown", "", "# $title", sessionId).id
+
+            override suspend fun append(canvasId: String, text: String) {
+                container.canvasStore.modify(canvasId, newVersion = false) { it.trimEnd() + text }
+                    ?: throw IllegalStateException("Kanvas cerita sudah dihapus.")
+            }
+
+            override suspend fun ending(canvasId: String) = container.canvasStore.content(canvasId).orEmpty().takeLast(4_000)
+
+            override fun save(state: com.ninedroid.app.domain.story.StoryState) { current = state; container.storyStore.save(state) }
+
+            override fun planning(text: String) = running(text)
+
+            override fun chapter(state: com.ninedroid.app.domain.story.StoryState, index: Int, body: String, goal: Int) {
+                current = state
+                running("Menulis bab ${index + 1} dari ${state.chapters.size}: ${state.chapters[index].title}")
+                val total = state.written + body.length
+                slot.update { it.copy(streaming = it.streaming.copy(text =
+                    "**${state.title}** — ${fmt(total)} dari ±${fmt(state.target)} karakter\n\n" + (if (body.length > 1_200) "…" else "") + body.takeLast(1_200))) }
+            }
+
+            override fun chapterDone(state: com.ninedroid.app.domain.story.StoryState, index: Int) =
+                finish("Bab ${index + 1}: ${state.chapters[index].title} · ${fmt(state.chapters[index].chars)} karakter")
+        }
+
+        suspend fun saveMessage(content: String, isError: Boolean) {
+            val card = com.ninedroid.app.domain.agent.tools.RunArtifacts(null).also { art ->
+                current?.takeIf { it.done > 0 }?.let { s -> container.canvasStore.get(s.canvasId) }?.let {
+                    com.ninedroid.app.domain.agent.tools.CanvasTool.showCard(container.canvasStore, art, it)
+                }
+            }
+            chatRepo.saveMessage(
+                MessageEntity(
+                    id = chatRepo.newId(), sessionId = sessionId, role = MessageRole.ASSISTANT, content = content,
+                    stepsJson = AgentSteps.encode(steps), providerName = route?.providerName, keyAlias = route?.keyAlias, model = route?.model,
+                    promptTokens = prompt, completionTokens = completion, costMicros = cost, isError = isError,
+                    attachmentsJson = AttachmentJson.encode(card.all())
+                )
+            )
+        }
+        fun soFar(s: com.ninedroid.app.domain.story.StoryState) =
+            "Bab yang sudah jadi (${s.done} dari ${s.chapters.size}, ${fmt(s.written)} karakter) tersimpan di kanvas. Kirim **lanjutkan cerita** untuk meneruskan."
+
+        try {
+            val s = work(com.ninedroid.app.domain.story.StoryEngine(io))
+            val short = s.written < s.target * 0.9
+            saveMessage(
+                "**${s.title}** selesai: ${s.chapters.size} bab, ${fmt(s.written)} karakter (sekitar ${fmt(s.written * 2 / 13)} kata)." +
+                    (if (short) " Ini masih di bawah target ${fmt(s.target)} karakter karena modelnya cenderung menulis pendek." else "") +
+                    "\n\nKirim **lanjutkan cerita** untuk menambah bab, atau sebutkan bagian yang ingin diubah.",
+                isError = false
+            )
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) {
+                finish("Dihentikan", StepStatus.ERROR)
+                saveMessage("_⏹ Dihentikan oleh pengguna._" + (current?.let { "\n\n" + soFar(it) } ?: ""), isError = false)
+            }
+            throw e
+        } catch (e: Exception) {
+            finish("Berhenti: ${(e.message ?: e.javaClass.simpleName).take(120)}", StepStatus.ERROR)
+            val s = current
+            if (s == null) saveMessage(e.message ?: e.javaClass.simpleName, isError = true)
+            else saveMessage("⚠️ Cerita berhenti sebelum selesai: ${e.message ?: e.javaClass.simpleName}\n\n${soFar(s)}", isError = false)
+        } finally {
+            AgentRunService.stop(ctx)
+            slot.running = false
+            slot.update { SlotState() }
         }
     }
 
@@ -1771,6 +1975,7 @@ a{color:#FAF8F9}hr{border:0;border-top:1px solid #222325;margin:28px 0}blockquot
             SkillStore.Skill("ringkas", "Padatkan riwayat chat ini supaya konteks ringan", ""),
             SkillStore.Skill("biaya", "Token & biaya chat ini", ""),
             SkillStore.Skill("model", "Ganti model / gaya untuk chat ini", ""),
+            SkillStore.Skill("cerita", "Mode Cerita — tulis cerita panjang bab demi bab", ""),
             SkillStore.Skill("perintah", "Daftar perintah", "")
         )
     }

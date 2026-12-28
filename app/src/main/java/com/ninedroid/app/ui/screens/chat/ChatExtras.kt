@@ -285,6 +285,10 @@ private fun CanvasViewer(store: CanvasStore, initial: CanvasStore.Meta, onDismis
     var draft by remember(content) { mutableStateOf(content) }
     // Halaman HTML langsung ditampilkan sebagai pratinjau; kodenya tetap ada di belakang.
     var preview by remember { mutableStateOf(initial.type == "html" || initial.type == "react") }
+    // Dokumen panjang (mis. cerita) dibaca di pembaca khusus: tampilan biasa hanya memuat bagian awalnya.
+    val long = meta.type == "markdown" && content.length > 12_000
+    var reading by remember { mutableStateOf(long) }
+    if (reading) LongReader(meta.title, content, onDismiss = { reading = false })
 
     Sheet(
         title = meta.title,
@@ -319,6 +323,7 @@ private fun CanvasViewer(store: CanvasStore, initial: CanvasStore.Meta, onDismis
         if (!editing) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (meta.type == "html" || meta.type == "react") SecondaryButton(if (meta.type == "react") "Jalankan" else "Pratinjau", icon = NineIcons.Eye, onClick = { preview = true })
+                if (long) SecondaryButton("Baca", icon = NineIcons.Eye, onClick = { reading = true })
                 SecondaryButton("Edit", icon = NineIcons.Edit, onClick = { editing = true })
                 GhostButton("Salin", icon = NineIcons.Copy, onClick = { clipboard.setText(AnnotatedString(content)) })
                 GhostButton("Bagikan", icon = NineIcons.Share, onClick = {
